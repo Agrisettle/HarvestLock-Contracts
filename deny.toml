@@ -21,6 +21,14 @@ ignore = [
     # exists until soroban-env-host moves. Mirrored in audit.toml for
     # `cargo audit` (same list as .github/workflows/test.yml documents).
     "RUSTSEC-2026-0387",
+    # curve25519-dalek 4.1.3: RUSTSEC-2026-0620 (wrong results from the
+    # AVX-512 backend, fixed in >= 5.1.0). 4.1.3 arrives only through
+    # soroban-env-host 29 -> ed25519-dalek 2.2 (requires ^4.1.3), a
+    # test-only host dependency; the 5.x copy in the tree is on the fixed
+    # 5.1.0. In 4.0-4.1.3 the AVX-512 backend is selected only on nightly
+    # and CI builds on stable, so the affected code is never compiled.
+    # Re-check when soroban-sdk moves to ed25519-dalek 3.
+    "RUSTSEC-2026-0620",
 ]
 
 [licenses]
