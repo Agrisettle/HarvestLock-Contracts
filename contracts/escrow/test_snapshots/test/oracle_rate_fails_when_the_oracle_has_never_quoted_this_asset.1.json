@@ -159,6 +159,12 @@
                       "val": {
                         "symbol": "NGN"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "stellar_asset"
+                      },
+                      "val": "void"
                     }
                   ]
                 }
@@ -172,7 +178,7 @@
     []
   ],
   "ledger": {
-    "protocol_version": 29,
+    "protocol_version": 30,
     "sequence_number": 0,
     "timestamp": 0,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -640,6 +646,12 @@
                             "val": {
                               "symbol": "NGN"
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "stellar_asset"
+                            },
+                            "val": "void"
                           }
                         ]
                       }

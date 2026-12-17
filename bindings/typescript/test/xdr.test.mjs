@@ -65,6 +65,15 @@ test("initialize args (with oracle_config) round-trip byte equality", () => {
   });
 });
 
+test("DEX oracle uses the Stellar address in the Rust configuration", () => {
+  const { config } = load("dex_oracle.json");
+  const type = spec.getFunc("replace_oracle_config").inputs()[0].type();
+  const native = spec.scValStrToNative(config, type);
+  assert.equal(native.stellar_asset, TOKEN);
+  assert.equal(native.price_asset, null);
+  assert.equal(spec.nativeToScVal(native, type).toXDR("base64"), config);
+});
+
 test("initialize args (without oracle_config) round-trip byte equality", () => {
   const rust = load("initialize_without_oracle.json");
   const args = {
