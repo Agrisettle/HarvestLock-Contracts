@@ -33,9 +33,7 @@
 mod common;
 
 use common::world;
-use harvestlock_escrow::{
-    ArbiterConfig, DisputeEscalated, DisputeReason, Error, RulingOutcome, Status,
-};
+use harvestlock_escrow::{DisputeEscalated, DisputeReason, Error, RulingOutcome, Status};
 use soroban_sdk::testutils::{Address as _, Events as _};
 use soroban_sdk::{Address, Event as _};
 
@@ -265,10 +263,11 @@ const NEGOTIATION_WINDOW: u64 = 3_600;
 fn disputed_with_arbiter() -> (common::World, Address, u64) {
     let s = world(1_500, 2_000);
     let arbiter = Address::generate(&s.env);
-    s.contract.configure_arbiter(&ArbiterConfig {
-        arbiter: arbiter.clone(),
-        negotiation_window_secs: NEGOTIATION_WINDOW,
-    });
+    s.contract
+        .configure_arbiter(&harvestlock_escrow::EscalationConfig {
+            arbiter: arbiter.clone(),
+            negotiation_window_secs: NEGOTIATION_WINDOW,
+        });
     s.set_time(100);
     s.contract.lock();
     s.contract

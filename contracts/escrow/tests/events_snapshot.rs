@@ -31,14 +31,16 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeEscalated,
-    DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled, EscrowContract, EscrowRolledOver,
-    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, OracleConfigReplaced, Payout,
-    RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed, TrancheReclaimed,
+    AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
+    BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged,
+    DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, EscrowContract,
+    EscrowRolledOver, EvidenceAdded, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
+    OracleConfigReplaced, Payout, RemainderFunded, RulingOutcome, Status, StatusChanged,
+    TrancheClaimed, TrancheReclaimed,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
-use soroban_sdk::{symbol_short, Address, Env, Event};
+use soroban_sdk::{symbol_short, Address, BytesN, Env, Event};
 
 const SNAPSHOT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/events.snapshot");
 
@@ -181,6 +183,7 @@ fn every_event_matches_the_committed_snapshot() {
                 flagger: party.clone(),
                 pre_status: Status::Locked,
                 deadline: 604_800,
+                reason_code: Some(1),
             },
         ),
         line(
@@ -189,6 +192,65 @@ fn every_event_matches_the_committed_snapshot() {
             DisputeEnded {
                 outcome: DisputeOutcome::Resolved,
                 restored: Status::Locked,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            EvidenceAdded {
+                submitter: party.clone(),
+                evidence_hash: BytesN::from_array(&env, &[0xABu8; 32]),
+                index: 0,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeSplitSettled {
+                outcome: DisputeOutcome::Split,
+                cooperative_bps: 6_000,
+                cooperative_amount: 600_000,
+                buyer_amount: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ArbiterConfigured {
+                arbiter: new_party.clone(),
+                fee_amount: 10_000,
+                buyer_fee_bps: 5_000,
+                bond_amount: 20_000,
+                ruling_window_secs: 86_400,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ArbiterFeeFunded {
+                payer: party.clone(),
+                amount: 5_000,
+                fully_funded: false,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ArbiterAccepted {
+                arbiter: new_party.clone(),
+                bond_amount: 20_000,
+                ruling_deadline: 86_400,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ArbiterBondForfeited {
+                arbiter: new_party.clone(),
+                buyer_bond: 10_000,
+                cooperative_bond: 10_000,
+                buyer_fee_refund: 5_000,
+                cooperative_fee_refund: 5_000,
             },
         ),
         line(

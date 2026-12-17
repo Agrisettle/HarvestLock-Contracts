@@ -34,7 +34,7 @@
 mod common;
 
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW};
-use harvestlock_escrow::{ArbiterConfig, DisputeReason, Error, RulingOutcome};
+use harvestlock_escrow::{Error, RulingOutcome};
 use soroban_sdk::testutils::Address as _;
 
 // ---------------------------------------------------------------------------
@@ -104,7 +104,7 @@ fn drive_to_forfeited(w: &World) {
 
 fn drive_to_disputed_from_locked(w: &World) {
     drive_to_locked(w);
-    w.contract.flag_dispute(&w.buyer);
+    w.contract.flag_dispute(&w.buyer, &None, &None);
 }
 
 // ---------------------------------------------------------------------------
@@ -527,7 +527,7 @@ fn reassign_buyer_fails_in_cancelled() {
 fn flag_dispute_fails_in_draft() {
     let w = world(1_500, 2_000);
     assert_eq!(
-        w.contract.try_flag_dispute(&w.buyer.clone()),
+        w.contract.try_flag_dispute(&w.buyer.clone(), &None, &None),
         Err(Ok(Error::InvalidState))
     );
 }
@@ -538,7 +538,7 @@ fn flag_dispute_fails_in_settled() {
     drive_to_settled(&w);
     let buyer = w.buyer.clone();
     assert_eq!(
-        w.contract.try_flag_dispute(&buyer),
+        w.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::InvalidState))
     );
 }
@@ -549,7 +549,7 @@ fn flag_dispute_fails_in_cancelled() {
     drive_to_cancelled(&w);
     let buyer = w.buyer.clone();
     assert_eq!(
-        w.contract.try_flag_dispute(&buyer),
+        w.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::InvalidState))
     );
 }
@@ -560,7 +560,7 @@ fn flag_dispute_fails_in_disputed() {
     drive_to_disputed_from_locked(&w);
     let buyer = w.buyer.clone();
     assert_eq!(
-        w.contract.try_flag_dispute(&buyer),
+        w.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::InvalidState))
     );
 }
@@ -675,10 +675,11 @@ fn assert_all_mutators_blocked(w: &World) {
         Err(Ok(Error::InvalidState))
     );
     assert_eq!(
-        w.contract.try_configure_arbiter(&ArbiterConfig {
-            arbiter: nb,
-            negotiation_window_secs: 3_600,
-        }),
+        w.contract
+            .try_configure_arbiter(&harvestlock_escrow::EscalationConfig {
+                arbiter: nb,
+                negotiation_window_secs: 3_600,
+            }),
         Err(Ok(Error::InvalidState))
     );
     assert_eq!(
@@ -700,7 +701,7 @@ fn all_mutators_blocked_in_settled() {
     assert_eq!(w.contract.try_cancel(), Err(Ok(Error::InvalidState)));
     let buyer = w.buyer.clone();
     assert_eq!(
-        w.contract.try_flag_dispute(&buyer),
+        w.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::InvalidState))
     );
     w.advance(DELIVERY_WINDOW + 1);
@@ -718,7 +719,7 @@ fn all_mutators_blocked_in_cancelled() {
     assert_eq!(w.contract.try_cancel(), Err(Ok(Error::InvalidState)));
     let buyer = w.buyer.clone();
     assert_eq!(
-        w.contract.try_flag_dispute(&buyer),
+        w.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::InvalidState))
     );
     w.advance(DELIVERY_WINDOW + 1);
@@ -736,7 +737,7 @@ fn all_mutators_blocked_in_defaulted() {
     assert_eq!(w.contract.try_cancel(), Err(Ok(Error::InvalidState)));
     let buyer = w.buyer.clone();
     assert_eq!(
-        w.contract.try_flag_dispute(&buyer),
+        w.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::InvalidState))
     );
     w.advance(DELIVERY_WINDOW + 1);
@@ -754,7 +755,7 @@ fn all_mutators_blocked_in_forfeited() {
     assert_eq!(w.contract.try_cancel(), Err(Ok(Error::InvalidState)));
     let buyer = w.buyer.clone();
     assert_eq!(
-        w.contract.try_flag_dispute(&buyer),
+        w.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::InvalidState))
     );
     w.advance(DELIVERY_WINDOW + 1);
@@ -803,7 +804,7 @@ fn disputed_state_blocks_all_mutators_except_dispute_resolution() {
     assert_eq!(w.contract.try_cancel(), Err(Ok(Error::InvalidState)));
     let buyer = w.buyer.clone();
     assert_eq!(
-        w.contract.try_flag_dispute(&buyer),
+        w.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::InvalidState))
     );
     // expire_dispute_window IS valid in Disputed — it just needs the deadline.
@@ -854,11 +855,19 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         "fn expire_fx_shortfall_window(",
         "fn cancel(",
         "fn reassign_buyer(",
+        "fn flag_dispute(",
+        "fn add_evidence(",
         "fn resolve_dispute(",
+        "fn resolve_dispute_split(",
         "fn expire_dispute_window(",
         "fn configure_arbiter(",
         "fn escalate_dispute(",
         "fn arbiter_rule(",
+        "fn configure_arbitration(",
+        "fn fund_arbiter_fee(",
+        "fn accept_arbitration(",
+        "fn arbiter_rule_split(",
+        "fn forfeit_arbiter_bond(",
     ];
     for fn_sig in direct_gated {
         let pos = SRC

@@ -159,7 +159,7 @@ fn drive_to_delivered(w: &World) {
 
 fn drive_to_disputed(w: &World) {
     drive_to_locked(w);
-    w.contract.flag_dispute(&w.buyer);
+    w.contract.flag_dispute(&w.buyer, &None, &None);
 }
 
 // ---------------------------------------------------------------------------
@@ -499,7 +499,7 @@ fn flag_dispute_requires_exactly_the_flagger_for_each_party() {
             _ => w.warehouse.clone(),
         };
         let _ = w.env.auths();
-        w.contract.flag_dispute(&flagger);
+        w.contract.flag_dispute(&flagger, &None, &None);
         assert_exact_signers(
             &w.env,
             &w.contract.address,
@@ -687,10 +687,11 @@ fn configure_arbiter_requires_exactly_buyer_and_cooperative() {
     let w = world(1_500, 2_000);
     let arbiter = Address::generate(&w.env);
     let _ = w.env.auths();
-    w.contract.configure_arbiter(&ArbiterConfig {
-        arbiter,
-        negotiation_window_secs: 3_600,
-    });
+    w.contract
+        .configure_arbiter(&harvestlock_escrow::EscalationConfig {
+            arbiter,
+            negotiation_window_secs: 3_600,
+        });
     assert_exact_signers(
         &w.env,
         &w.contract.address,
@@ -725,10 +726,11 @@ fn flag_dispute_with_reason_requires_exactly_flagger() {
 fn escalate_dispute_is_permissionless() {
     let w = world(1_500, 2_000);
     let arbiter = Address::generate(&w.env);
-    w.contract.configure_arbiter(&ArbiterConfig {
-        arbiter,
-        negotiation_window_secs: 3_600,
-    });
+    w.contract
+        .configure_arbiter(&harvestlock_escrow::EscalationConfig {
+            arbiter,
+            negotiation_window_secs: 3_600,
+        });
     drive_to_locked(&w);
     w.contract
         .flag_dispute_with_reason(&w.buyer, &DisputeReason::NonDelivery);
@@ -747,10 +749,11 @@ fn escalate_dispute_is_permissionless() {
 fn arbiter_rule_requires_exactly_configured_arbiter() {
     let w = world(1_500, 2_000);
     let arbiter = Address::generate(&w.env);
-    w.contract.configure_arbiter(&ArbiterConfig {
-        arbiter: arbiter.clone(),
-        negotiation_window_secs: 3_600,
-    });
+    w.contract
+        .configure_arbiter(&harvestlock_escrow::EscalationConfig {
+            arbiter: arbiter.clone(),
+            negotiation_window_secs: 3_600,
+        });
     drive_to_locked(&w);
     w.contract
         .flag_dispute_with_reason(&w.buyer, &DisputeReason::NonDelivery);
@@ -807,8 +810,8 @@ fn new_views_require_no_auth() {
     let _ = w.contract.get_previous_escrow();
     assert_exact_signers(&w.env, &w.contract.address, &[], "get_previous_escrow");
     let _ = w.env.auths();
-    let _ = w.contract.get_arbiter_config();
-    assert_exact_signers(&w.env, &w.contract.address, &[], "get_arbiter_config");
+    let _ = w.contract.get_escalation_config();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_escalation_config");
     let _ = w.env.auths();
     let _ = w.contract.get_dispute_context();
     assert_exact_signers(&w.env, &w.contract.address, &[], "get_dispute_context");

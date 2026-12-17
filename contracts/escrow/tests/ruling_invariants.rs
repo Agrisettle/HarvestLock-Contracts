@@ -46,8 +46,7 @@ mod common;
 
 use common::{commitment_terms, create_token, Terms, CONTRACTED_QUANTITY};
 use harvestlock_escrow::{
-    ArbiterConfig, DisputeReason, Error, EscrowContract, EscrowContractClient, Payout,
-    RulingOutcome, Status,
+    DisputeReason, Error, EscrowContract, EscrowContractClient, Payout, RulingOutcome, Status,
 };
 use proptest::prelude::*;
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Events as _, Ledger as _};
@@ -143,7 +142,7 @@ impl RulingFixture {
         );
 
         if configure_arbiter {
-            escrow.configure_arbiter(&ArbiterConfig {
+            escrow.configure_arbiter(&harvestlock_escrow::EscalationConfig {
                 arbiter: arbiter.clone(),
                 negotiation_window_secs,
             });
@@ -232,7 +231,7 @@ impl RulingFixture {
             .map(|c| c.to_xdr(&self.env));
         let arbiter_cfg = self
             .escrow
-            .get_arbiter_config()
+            .get_escalation_config()
             .map(|a| a.to_xdr(&self.env));
         let events = self
             .env
@@ -752,30 +751,33 @@ fn exhaustive_dispute_reason_by_ruling_outcome_matrix() {
 fn arbiter_config_and_bps_guard_edge_cases() {
     // 1. Zero negotiation window rejected; double configure rejected.
     let f = RulingFixture::new(1_000_000, 1_500, 2_000, 3_600, 7 * 24 * 3_600, false);
-    assert_eq!(f.escrow.get_arbiter_config(), None);
+    assert_eq!(f.escrow.get_escalation_config(), None);
     assert_eq!(
-        f.escrow.try_configure_arbiter(&ArbiterConfig {
-            arbiter: f.arbiter.clone(),
-            negotiation_window_secs: 0,
-        }),
+        f.escrow
+            .try_configure_arbiter(&harvestlock_escrow::EscalationConfig {
+                arbiter: f.arbiter.clone(),
+                negotiation_window_secs: 0,
+            }),
         Err(Ok(Error::InvalidWindow))
     );
-    f.escrow.configure_arbiter(&ArbiterConfig {
-        arbiter: f.arbiter.clone(),
-        negotiation_window_secs: 3_600,
-    });
-    assert_eq!(
-        f.escrow.try_configure_arbiter(&ArbiterConfig {
+    f.escrow
+        .configure_arbiter(&harvestlock_escrow::EscalationConfig {
             arbiter: f.arbiter.clone(),
-            negotiation_window_secs: 7_200,
-        }),
+            negotiation_window_secs: 3_600,
+        });
+    assert_eq!(
+        f.escrow
+            .try_configure_arbiter(&harvestlock_escrow::EscalationConfig {
+                arbiter: f.arbiter.clone(),
+                negotiation_window_secs: 7_200,
+            }),
         Err(Ok(Error::ArbiterAlreadyConfigured))
     );
 
     // 2. Unconfigured arbiter cannot escalate or rule.
     let no_arb = RulingFixture::new(1_000_000, 1_500, 2_000, 3_600, 7 * 24 * 3_600, false);
     no_arb.drive_stage(0);
-    no_arb.escrow.flag_dispute(&no_arb.buyer);
+    no_arb.escrow.flag_dispute(&no_arb.buyer, &None, &None);
     no_arb.env.ledger().set_timestamp(100_000);
     assert_eq!(
         no_arb.escrow.try_escalate_dispute(),

@@ -501,7 +501,7 @@ proptest! {
         c.contract.lock();
         c.env.ledger().set_timestamp(t);
 
-        let outcome = attempt(|| classify(c.contract.try_flag_dispute(&c.buyer)));
+        let outcome = attempt(|| classify(c.contract.try_flag_dispute(&c.buyer, &None, &None)));
         verify_outcome(outcome, exact_deadline(t, w), t, w, "flag_dispute/remainder_window")?;
 
         match outcome {
@@ -720,7 +720,7 @@ fn dispute_deadline_pinned_boundary() {
     ok.initialize_at(0, WINDOW, 1, DELIVERY_WINDOW);
     ok.contract.lock();
     ok.env.ledger().set_timestamp(u64::MAX - 1);
-    ok.contract.flag_dispute(&ok.buyer.clone());
+    ok.contract.flag_dispute(&ok.buyer.clone(), &None, &None);
     assert_eq!(ok.contract.get_commitment().dispute_deadline, u64::MAX);
 
     let bad = case();
@@ -728,7 +728,7 @@ fn dispute_deadline_pinned_boundary() {
     bad.contract.lock();
     bad.env.ledger().set_timestamp(u64::MAX);
     assert!(matches!(
-        attempt(|| classify(bad.contract.try_flag_dispute(&bad.buyer))),
+        attempt(|| classify(bad.contract.try_flag_dispute(&bad.buyer, &None, &None))),
         Outcome::ContractRefusal | Outcome::Aborted
     ));
     let st = bad.contract.get_commitment();

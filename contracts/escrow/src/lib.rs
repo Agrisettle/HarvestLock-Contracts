@@ -247,6 +247,12 @@ pub const MAX_TOTAL_AMOUNT: i128 = i128::MAX / 10_000;
 /// See `Error::DisputeCapReached`.
 pub const MAX_DISPUTE_FLAGS: u32 = 3;
 
+/// Maximum number of dispute evidence digests that may be anchored on chain
+/// per commitment (#445). Bounds instance storage and iteration cost while
+/// giving all three parties ample room for receipts, inspection reports, and
+/// rebuttals. See `Error::EvidenceCapReached`.
+pub const MAX_DISPUTE_EVIDENCE: u32 = 16;
+
 /// The lifecycle state of a commitment. Advances monotonically through the
 /// main sequence; `Disputed` is a re-entrant pause; `Settled`, `Cancelled`,
 /// `Defaulted`, and `Forfeited` are terminal states from which no further
@@ -291,9 +297,14 @@ pub enum Status {
     /// Commitment frozen by `flag_dispute`. Blocks every other
     /// state-changing call by construction (none of them accept `Disputed`
     /// as a required status). Lifted by `resolve_dispute` (unanimous
-    /// three-party consent) or `expire_dispute_window` (timeout), both of
-    /// which restore `Commitment::dispute_pre_status`.
+    /// three-party consent), `expire_dispute_window` (timeout), or terminated
+    /// by `resolve_dispute_split` / `arbiter_rule_split` into `SettledBySplit`.
     Disputed,
+    /// Dispute terminated by an agreed or arbitrated partial split of the
+    /// remaining escrow balance (#443). Terminal state — no further
+    /// state-changing calls are accepted. Set by `resolve_dispute_split`
+    /// (buyer + cooperative consent) or `arbiter_rule_split` (arbiter ruling).
+    SettledBySplit,
 }
 
 /// Whose authorization a callable action needs, as advertised by
@@ -323,8 +334,11 @@ pub enum AuthParty {
     /// Current buyer, cooperative, **and** the incoming operator supplied as
     /// `new_operator` — the three signatures `reassign_operator` requires.
     BuyerCooperativeAndNewOperator,
-    /// The commitment's configured arbiter (`ArbiterConfig::arbiter`), gated
-    /// on the negotiation window having strictly passed (#444).
+    /// Either the buyer or the cooperative, authenticating as the `payer` it
+    /// passes to `fund_arbiter_fee`. Strangers are refused with `Error::NotAParty`.
+    BuyerOrCooperative,
+    /// The commitment's configured `arbiter` (from `DataKey::ArbiterConfig` or
+    /// `DataKey::EscalationConfig`).
     Arbiter,
 }
 
@@ -537,35 +551,67 @@ pub enum Error {
     /// `extend_delivery_deadline` was asked to move the deadline backwards
     /// or leave it unchanged.
     DeliveryDeadlineNotExtended = 48,
-    /// `configure_arbiter` called when an arbiter escalation configuration is
-    /// already set on this commitment (#444).
-    ArbiterAlreadyConfigured = 49,
-    /// `escalate_dispute` or `arbiter_rule` called on a commitment with no
-    /// arbiter configured via `configure_arbiter` (#444).
-    ArbiterNotConfigured = 50,
+    /// `flag_dispute` (with an `evidence_hash`) or `add_evidence` would exceed
+    /// `MAX_DISPUTE_EVIDENCE` anchored hashes for this commitment (#445).
+    EvidenceCapReached = 49,
+    /// `configure_arbitration` or `configure_arbiter` called a second time —
+    /// terms are one-time and immutable once fixed (#444, #446).
+    ArbiterAlreadyConfigured = 50,
+    /// An arbitration or escalation method was called with no arbiter
+    /// configured (#444, #446).
+    ArbiterNotConfigured = 51,
+    /// `configure_arbitration` received invalid parameters: negative or
+    /// oversized `fee_amount` / `bond_amount` (`> MAX_TOTAL_AMOUNT`),
+    /// `buyer_fee_bps > 10_000`, `ruling_window_secs == 0`, or `arbiter`
+    /// equal to `buyer` or `cooperative` (#446).
+    InvalidArbiterConfig = 52,
+    /// `fund_arbiter_fee` called by a party whose share is already funded, or
+    /// after the full arbitration fee has already been escrowed (#446).
+    ArbiterFeeAlreadyFunded = 53,
+    /// `accept_arbitration` called before both parties' shares of the arbiter
+    /// fee have been funded (#446).
+    ArbiterFeeNotFunded = 54,
+    /// `accept_arbitration` called when the arbiter has already accepted and
+    /// posted the no-show bond (#446).
+    ArbitrationAlreadyAccepted = 55,
+    /// `arbiter_rule_split` or `forfeit_arbiter_bond` called when no arbiter
+    /// has accepted the dispute (#446).
+    ArbitrationNotAccepted = 56,
+    /// `arbiter_rule_split` called strictly after `ruling_deadline` — the
+    /// arbiter's ruling window has closed and the bond is subject to
+    /// `forfeit_arbiter_bond` (#446).
+    RulingWindowPassed = 57,
+    /// `forfeit_arbiter_bond` called at or before `ruling_deadline` — the
+    /// deadline second itself still belongs to the arbiter's ruling window (#446).
+    RulingWindowNotPassed = 58,
+    /// `expire_dispute_window` called while an accepted arbitration holds an
+    /// active arbiter bond — the arbitration must conclude via
+    /// `arbiter_rule_split`, party settlement (`resolve_dispute` /
+    /// `resolve_dispute_split`), or `forfeit_arbiter_bond` first (#446).
+    ArbitrationActive = 59,
     /// `escalate_dispute` or `arbiter_rule` called at or before
     /// `escalation_deadline` (`now <= escalation_deadline`): the negotiation
     /// window is still open and arbiter authority opens strictly after it
     /// (#444).
-    NegotiationWindowNotPassed = 51,
+    NegotiationWindowNotPassed = 60,
     /// `escalate_dispute` called when the active dispute has already been
     /// escalated to the arbiter (#444).
-    DisputeAlreadyEscalated = 52,
+    DisputeAlreadyEscalated = 61,
     /// `flag_dispute_with_reason` called with `DisputeReason::Grade`: per
     /// `docs/dispute-scope.md`, grade disputes are adjudicated exclusively
     /// through the warehouse operator's grading appeals process, not on-chain
     /// escrow arbitration (#449).
-    GradeDisputeUseOperatorAppeals = 53,
+    GradeDisputeUseOperatorAppeals = 62,
     /// `arbiter_rule` requested a `RulingOutcome` that is not permitted for
     /// the active dispute's `DisputeReason` (#449).
-    DisallowedDisputeOutcome = 54,
+    DisallowedDisputeOutcome = 63,
     /// `initialize_rollover` called with a `previous_escrow` that is
     /// self-referential, uninitialized, unreachable, or not in terminal
     /// `Status::Settled` (#450).
-    PredecessorNotSettled = 55,
+    PredecessorNotSettled = 64,
     /// `initialize_rollover` called with a `buyer` or `cooperative` that does
     /// not match the settled predecessor commitment's parties (#450).
-    RolloverPartyMismatch = 56,
+    RolloverPartyMismatch = 65,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -586,11 +632,20 @@ pub enum DataKey {
     OracleConfig,
     /// Present only once `configure_arbiter` has run (#444) — absence means
     /// no arbiter escalation path is configured for this commitment.
-    ArbiterConfig,
+    EscalationConfig,
     /// Present only while `status == Status::Disputed` (#444, #449) — stores
     /// the active dispute's categorized reason, escalation deadline, and
     /// escalation flag. Cleared whenever the dispute ends.
     DisputeContext,
+    /// On-chain anchored dispute evidence digests (`Vec<DisputeEvidence>`),
+    /// bounded by `MAX_DISPUTE_EVIDENCE` (#445).
+    DisputeEvidence,
+    /// Optional arbitration configuration (`ArbiterConfig`) set once in
+    /// `Draft` by buyer + cooperative consent (#446).
+    ArbiterConfig,
+    /// Active arbitration accounting (`ArbitrationState`) while arbitration
+    /// fees or an arbiter no-show bond are held during a dispute (#446).
+    Arbitration,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -601,7 +656,7 @@ pub enum DataKey {
 /// `flag_dispute` / `flag_dispute_with_reason` (`now > escalation_deadline`).
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArbiterConfig {
+pub struct EscalationConfig {
     /// Address authorized to issue a binding ruling via `arbiter_rule` once
     /// the negotiation window has strictly passed.
     pub arbiter: Address,
@@ -714,6 +769,102 @@ pub struct DisputeContext {
     /// `true` once `escalate_dispute` has recorded escalation for the active
     /// dispute window.
     pub escalated: bool,
+}
+
+/// One on-chain anchored dispute evidence digest (#445).
+///
+/// Only the 32-byte digest (e.g. SHA-256 of an off-chain evidence bundle) is
+/// stored on chain; raw documents stay off-chain so PII remains erasable per
+/// NDPA without touching immutable ledger history.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisputeEvidence {
+    /// Named party (`buyer`, `cooperative`, or `warehouse_operator`) that
+    /// anchored this digest.
+    pub submitter: Address,
+    /// Fixed 32-byte digest anchoring the off-chain evidence artifact.
+    pub evidence_hash: BytesN<32>,
+    /// Ledger timestamp when the digest was anchored.
+    pub submitted_at: u64,
+}
+
+/// Pre-agreed arbitration parameters set once in `Draft` by buyer and
+/// cooperative consent (#446).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArbiterConfig {
+    /// Designated arbiter address authorized to accept and rule on a dispute.
+    pub arbiter: Address,
+    /// Total arbitration fee in the settlement token's smallest unit.
+    /// Must be in `0..=MAX_TOTAL_AMOUNT`.
+    pub fee_amount: i128,
+    /// Buyer's share of `fee_amount`, in basis points (`0..=10_000`).
+    /// Buyer pays `fee_amount * buyer_fee_bps / 10_000`; cooperative pays
+    /// `fee_amount - buyer_fee` so both shares sum to `fee_amount` exactly.
+    pub buyer_fee_bps: u32,
+    /// No-show bond posted by the arbiter upon calling `accept_arbitration`.
+    /// Must be in `0..=MAX_TOTAL_AMOUNT`.
+    pub bond_amount: i128,
+    /// Duration (in seconds) after acceptance within which the arbiter must
+    /// issue a ruling before `forfeit_arbiter_bond` becomes callable. Must be > 0.
+    pub ruling_window_secs: u64,
+}
+
+/// Lifecycle phase of an arbitration case inside `Status::Disputed` (#446).
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArbitrationPhase {
+    /// No arbitration is active for the current dispute.
+    None,
+    /// One party has funded its share of the arbiter fee; waiting for the other.
+    Funding,
+    /// Full arbiter fee is escrowed; waiting for the arbiter to accept and post bond.
+    FeeFunded,
+    /// Arbiter has accepted and posted the no-show bond; ruling window is open.
+    Accepted,
+}
+
+/// Active arbitration accounting for the current dispute (#446).
+///
+/// Tracks every arbitration stroop separately from the underlying deal escrow
+/// so arbitration fees and the arbiter's bond can never leak into escrow
+/// sweeps or split calculations.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArbitrationState {
+    /// Current phase of arbitration.
+    pub phase: ArbitrationPhase,
+    /// `true` once the buyer's share of `fee_amount` has been satisfied.
+    pub buyer_fee_funded: bool,
+    /// `true` once the cooperative's share of `fee_amount` has been satisfied.
+    pub cooperative_fee_funded: bool,
+    /// Exact token amount funded by the buyer toward the arbiter fee.
+    pub buyer_fee_paid: i128,
+    /// Exact token amount funded by the cooperative toward the arbiter fee.
+    pub cooperative_fee_paid: i128,
+    /// Exact no-show bond currently escrowed by the arbiter.
+    pub bond_held: i128,
+    /// Ledger timestamp by which the arbiter must issue a ruling (0 unless
+    /// `phase == ArbitrationPhase::Accepted`).
+    pub ruling_deadline: u64,
+}
+
+impl ArbitrationState {
+    fn inactive() -> Self {
+        Self {
+            phase: ArbitrationPhase::None,
+            buyer_fee_funded: false,
+            cooperative_fee_funded: false,
+            buyer_fee_paid: 0,
+            cooperative_fee_paid: 0,
+            bond_held: 0,
+            ruling_deadline: 0,
+        }
+    }
+
+    fn total_held(&self) -> i128 {
+        self.buyer_fee_paid + self.cooperative_fee_paid + self.bond_held
+    }
 }
 
 /// Which Reflector oracle instance and asset symbol `oracle_rate` and
@@ -1512,31 +1663,141 @@ pub struct BuyerReassigned {
     pub new_buyer: Address,
 }
 
-/// Whether a dispute ended by unanimous consent or by the window expiring (#208).
+/// How a dispute ended (#208, #443, #446).
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisputeOutcome {
+    /// Unanimous three-party consent restored the pre-dispute status (`resolve_dispute`).
     Resolved,
+    /// Dispute window expired and restored the pre-dispute status (`expire_dispute_window`).
     Expired,
+    /// Buyer and cooperative agreed on a partial split (`resolve_dispute_split`).
+    Split,
+    /// Configured arbiter ruled a partial split (`arbiter_rule_split`).
+    Arbitrated,
 }
 
-/// Emitted by `flag_dispute` when a named party freezes the commitment (#208).
+/// Emitted by `flag_dispute` when a named party freezes the commitment (#208, #445).
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DisputeFlagged {
+    /// Named party that flagged the dispute.
     #[topic]
     pub flagger: Address,
+    /// Status recorded before entering `Disputed`.
     pub pre_status: Status,
+    /// Ledger timestamp when the dispute window expires.
     pub deadline: u64,
+    /// Optional application-defined dispute reason code (#445).
+    pub reason_code: Option<u32>,
 }
 
-/// Emitted by `resolve_dispute` and `expire_dispute_window` when a dispute ends (#208).
+/// Emitted by `resolve_dispute`, `expire_dispute_window`, `resolve_dispute_split`,
+/// and `arbiter_rule_split` when a dispute ends (#208, #443).
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DisputeEnded {
+    /// How the dispute concluded.
     #[topic]
     pub outcome: DisputeOutcome,
+    /// Status the commitment transitioned into (`dispute_pre_status` on resume,
+    /// or `Status::SettledBySplit` on split/arbitrated termination).
     pub restored: Status,
+}
+
+/// Emitted by `flag_dispute` (when `evidence_hash` is `Some`) and `add_evidence`
+/// whenever a named party anchors a dispute evidence digest on chain (#445).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvidenceAdded {
+    /// Named party that submitted the evidence digest.
+    #[topic]
+    pub submitter: Address,
+    /// Fixed 32-byte digest anchoring the off-chain evidence artifact.
+    pub evidence_hash: BytesN<32>,
+    /// Zero-based index of this entry in the commitment's evidence list.
+    pub index: u32,
+}
+
+/// Emitted by `resolve_dispute_split` and `arbiter_rule_split` when a disputed
+/// commitment terminates by dividing the remaining escrow balance (#443).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeSplitSettled {
+    /// Whether the split came from party agreement (`Split`) or an arbiter ruling (`Arbitrated`).
+    #[topic]
+    pub outcome: DisputeOutcome,
+    /// Cooperative's agreed or ruled share in basis points (`0..=10_000`).
+    pub cooperative_bps: u32,
+    /// Amount transferred to the cooperative (`floor(escrow_balance * cooperative_bps / 10_000)`).
+    pub cooperative_amount: i128,
+    /// Amount transferred to the buyer (`escrow_balance - cooperative_amount`).
+    pub buyer_amount: i128,
+}
+
+/// Emitted by `configure_arbitration` when the buyer and cooperative fix the
+/// arbitration parameters in `Draft` (#446).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArbiterConfigured {
+    /// Designated arbiter address.
+    #[topic]
+    pub arbiter: Address,
+    /// Total arbitration fee.
+    pub fee_amount: i128,
+    /// Buyer's share of the fee in basis points (`0..=10_000`).
+    pub buyer_fee_bps: u32,
+    /// Arbiter's no-show bond amount.
+    pub bond_amount: i128,
+    /// Arbiter's ruling window in seconds.
+    pub ruling_window_secs: u64,
+}
+
+/// Emitted by `fund_arbiter_fee` when a party escrows its share of the
+/// arbitration fee (#446).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArbiterFeeFunded {
+    /// Party (`buyer` or `cooperative`) that funded its share.
+    #[topic]
+    pub payer: Address,
+    /// Token amount transferred into escrow by `payer`.
+    pub amount: i128,
+    /// `true` once both parties' shares are satisfied and the arbiter may accept.
+    pub fully_funded: bool,
+}
+
+/// Emitted by `accept_arbitration` when the arbiter posts the no-show bond and
+/// opens the ruling window (#446).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArbiterAccepted {
+    /// Arbiter address that accepted the case.
+    #[topic]
+    pub arbiter: Address,
+    /// No-show bond amount escrowed by the arbiter.
+    pub bond_amount: i128,
+    /// Ledger timestamp by which the arbiter must issue a ruling.
+    pub ruling_deadline: u64,
+}
+
+/// Emitted by `forfeit_arbiter_bond` when the arbiter fails to rule within
+/// `ruling_deadline`: fees are refunded and the bond is split between the
+/// buyer and cooperative (#446).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArbiterBondForfeited {
+    /// Arbiter whose bond was forfeited.
+    #[topic]
+    pub arbiter: Address,
+    /// Portion of the forfeited bond paid to the buyer.
+    pub buyer_bond: i128,
+    /// Portion of the forfeited bond paid to the cooperative.
+    pub cooperative_bond: i128,
+    /// Fee amount refunded to the buyer.
+    pub buyer_fee_refund: i128,
+    /// Fee amount refunded to the cooperative.
+    pub cooperative_fee_refund: i128,
 }
 
 /// Emitted by `resolve_fx_shortfall` after the FX shortfall amount is computed (#210).
@@ -1758,11 +2019,18 @@ enum Method {
     ReassignBuyer,
     ReassignOperator,
     FlagDispute,
+    AddEvidence,
     ResolveDispute,
+    ResolveDisputeSplit,
     ExpireDisputeWindow,
     ConfigureArbiter,
     EscalateDispute,
     ArbiterRule,
+    ConfigureArbitration,
+    FundArbiterFee,
+    AcceptArbitration,
+    ArbiterRuleSplit,
+    ForfeitArbiterBond,
 }
 
 impl Method {
@@ -1775,7 +2043,9 @@ impl Method {
     /// impossible to exercise.
     const fn allowed_from(self) -> Option<&'static [Status]> {
         match self {
-            Method::SetAllocation | Method::Lock => Some(&[Status::Draft]),
+            Method::SetAllocation | Method::Lock | Method::ConfigureArbitration => {
+                Some(&[Status::Draft])
+            }
             Method::ExtendDeliveryDeadline => Some(LOCKED_THROUGH_READY),
             Method::ReleaseAdvance1 => Some(&[Status::Locked]),
             Method::MarkCheckpoint => Some(&[Status::Advance1Released]),
@@ -1800,10 +2070,16 @@ impl Method {
             Method::Cancel | Method::ReassignBuyer | Method::ReassignOperator => Some(PRE_DELIVERY),
             Method::ConfigureArbiter => Some(DRAFT_THROUGH_DELIVERED),
             Method::FlagDispute => Some(LOCKED_THROUGH_DELIVERED),
-            Method::ResolveDispute
+            Method::AddEvidence
+            | Method::ResolveDispute
+            | Method::ResolveDisputeSplit
             | Method::ExpireDisputeWindow
             | Method::EscalateDispute
-            | Method::ArbiterRule => Some(&[Status::Disputed]),
+            | Method::ArbiterRule
+            | Method::FundArbiterFee
+            | Method::AcceptArbitration
+            | Method::ArbiterRuleSplit
+            | Method::ForfeitArbiterBond => Some(&[Status::Disputed]),
         }
     }
 }
@@ -2018,7 +2294,7 @@ impl EscrowContract {
     /// - [`Error::InvalidState`] — commitment is `Disputed` or in a terminal state.
     /// - [`Error::ArbiterAlreadyConfigured`] — an arbiter was already configured.
     /// - [`Error::InvalidWindow`] — `config.negotiation_window_secs == 0`.
-    pub fn configure_arbiter(env: Env, config: ArbiterConfig) -> Result<(), Error> {
+    pub fn configure_arbiter(env: Env, config: EscalationConfig) -> Result<(), Error> {
         let c = Self::load(&env)?;
         Self::can_configure_arbiter(&env, &c)?;
         if config.negotiation_window_secs == 0 {
@@ -2027,7 +2303,7 @@ impl EscrowContract {
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
         env.storage()
             .instance()
-            .set(&DataKey::ArbiterConfig, &config);
+            .set(&DataKey::EscalationConfig, &config);
         Ok(())
     }
 
@@ -2035,9 +2311,9 @@ impl EscrowContract {
     /// `configure_arbiter` has run (#444).
     ///
     /// No auth required — read-only view, callable by anyone.
-    pub fn get_arbiter_config(env: Env) -> Result<Option<ArbiterConfig>, Error> {
+    pub fn get_escalation_config(env: Env) -> Result<Option<EscalationConfig>, Error> {
         let _ = Self::load(&env)?;
-        Ok(env.storage().instance().get(&DataKey::ArbiterConfig))
+        Ok(env.storage().instance().get(&DataKey::EscalationConfig))
     }
 
     /// The configured oracle, if `initialize` set one.
@@ -3311,8 +3587,21 @@ impl EscrowContract {
     /// - [`Error::NotInitialized`] — `initialize` has not run yet.
     /// - [`Error::InvalidState`] — commitment is not in a disputable status (see precondition above).
     /// - [`Error::NotAParty`] — `flagger` is not the buyer, cooperative, or warehouse operator.
-    pub fn flag_dispute(env: Env, flagger: Address) -> Result<(), Error> {
-        Self::flag_dispute_internal(&env, flagger, DisputeReason::Other)
+    /// - [`Error::DisputeCapReached`] — `MAX_DISPUTE_FLAGS` expired dispute windows have already occurred.
+    /// - [`Error::EvidenceCapReached`] — `evidence_hash` is `Some` and `MAX_DISPUTE_EVIDENCE` digests are already anchored.
+    pub fn flag_dispute(
+        env: Env,
+        flagger: Address,
+        reason_code: Option<u32>,
+        evidence_hash: Option<BytesN<32>>,
+    ) -> Result<(), Error> {
+        Self::flag_dispute_internal(
+            &env,
+            flagger,
+            DisputeReason::Other,
+            reason_code,
+            evidence_hash,
+        )
     }
 
     /// Flags a dispute with an explicit [`DisputeReason`] code (#449).
@@ -3339,7 +3628,7 @@ impl EscrowContract {
         flagger: Address,
         reason: DisputeReason,
     ) -> Result<(), Error> {
-        Self::flag_dispute_internal(&env, flagger, reason)
+        Self::flag_dispute_internal(&env, flagger, reason, None, None)
     }
 
     /// Returns the active dispute's metadata (`reason`, `escalation_deadline`,
@@ -3478,7 +3767,6 @@ impl EscrowContract {
         env.storage().instance().remove(&DataKey::DisputeContext);
         Self::set_status(&env, &mut c, target_status);
         Self::save(&env, &c);
-
         if coop_amount > 0 {
             token_client.transfer(
                 &env.current_contract_address(),
@@ -3514,16 +3802,50 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// Anchors an additional 32-byte evidence digest on chain while the
+    /// commitment is in `Status::Disputed` (#445).
+    ///
+    /// Only the 32-byte hash (e.g. SHA-256 of an off-chain evidence bundle) is
+    /// recorded on chain; raw documents stay off-chain so PII remains erasable
+    /// under NDPA. Total anchored digests across the commitment are capped at
+    /// `MAX_DISPUTE_EVIDENCE`.
+    ///
+    /// **Auth**: any one named party (`caller.require_auth()`; `caller` must
+    /// equal `buyer`, `cooperative`, or `warehouse_operator`).
+    /// **Precondition**: commitment must be in `Disputed`, `caller` must be a
+    /// named party, and fewer than `MAX_DISPUTE_EVIDENCE` digests anchored.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::NotAParty`] — `caller` is not the buyer, cooperative, or warehouse operator.
+    /// - [`Error::EvidenceCapReached`] — `MAX_DISPUTE_EVIDENCE` digests have already been anchored.
+    pub fn add_evidence(env: Env, caller: Address, evidence_hash: BytesN<32>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_add_evidence(&env, &c, &caller)?;
+        caller.require_auth();
+        Self::append_evidence(&env, caller, evidence_hash)?;
+        Ok(())
+    }
+
+    /// Returns all dispute evidence digests anchored on chain for this
+    /// commitment (#445). Returns an empty vector if none have been added yet.
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_dispute_evidence(env: Env) -> Result<Vec<DisputeEvidence>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(Self::load_evidence(&env))
+    }
+
     /// Resolves a dispute by unanimous consent — **all three** named
     /// parties' auth, not a majority or any single one, since resuming
     /// is the mirror of `flag_dispute`'s unilateral freeze and shouldn't
     /// itself be unilateral. Restores `status` to exactly whatever it
-    /// was the moment `flag_dispute` ran — this contract doesn't decide,
-    /// or let the parties redirect it to, a *different* outcome (e.g.
-    /// straight to `Cancelled`) from inside this call; that would be
-    /// arbitration by another name. If the parties' off-chain resolution
-    /// is "unwind the deal," they call the existing `cancel()` next,
-    /// same as they would have without ever disputing.
+    /// was the moment `flag_dispute` ran. If arbitration was initiated or
+    /// accepted before this early settlement, escrowed arbitration fees are
+    /// refunded to the parties who paid them and any posted arbiter bond is
+    /// returned to the arbiter (#446).
     ///
     /// **Deadline-free on purpose**: unlike `expire_dispute_window`, this
     /// carries no `dispute_deadline` check at all, so it stays callable in
@@ -3534,8 +3856,8 @@ impl EscrowContract {
     /// **Auth**: all three named parties (`buyer`, `cooperative`, `warehouse_operator`),
     /// deduplicated — a single address holding multiple roles only signs once.
     /// **Precondition**: commitment must be in `Disputed`.
-    /// **State changes**: restores `status` to `dispute_pre_status`; clears `dispute_pre_status`
-    /// and `dispute_deadline`.
+    /// **State changes**: restores `status` to `dispute_pre_status`; clears `dispute_pre_status`,
+    /// `dispute_deadline`, and any active arbitration state.
     ///
     /// # Errors
     ///
@@ -3546,12 +3868,20 @@ impl EscrowContract {
         Self::can_resolve_dispute(&c)?;
         Self::require_once_each(&[&c.buyer, &c.cooperative, &c.warehouse_operator]);
 
+        let arb = Self::load_arbitration(&env);
         let restored = c.dispute_pre_status;
         c.dispute_pre_status = Status::Draft;
         c.dispute_deadline = 0;
         env.storage().instance().remove(&DataKey::DisputeContext);
+        if arb.phase != ArbitrationPhase::None {
+            Self::save_arbitration(&env, &ArbitrationState::inactive());
+        }
         Self::set_status(&env, &mut c, restored);
         Self::save(&env, &c);
+
+        if arb.phase != ArbitrationPhase::None {
+            Self::refund_arbitration_on_early_exit(&env, &c, &arb);
+        }
         DisputeEnded {
             outcome: DisputeOutcome::Resolved,
             restored,
@@ -3560,49 +3890,457 @@ impl EscrowContract {
         Ok(())
     }
 
-    /// The dispute-side escape hatch, same shape as
-    /// `expire_remainder_window`/`expire_fx_shortfall_window`:
-    /// permissionless, deadline-gated. If the three parties can't reach
-    /// the unanimous consent `resolve_dispute` requires before
-    /// `dispute_deadline`, this does **not** guess who was at fault —
-    /// consistent with `flag_dispute`'s doc comment, this contract still
-    /// isn't arbitrating anything. It just restores the pre-dispute
-    /// status, exactly like `resolve_dispute` would, so the freeze can't
-    /// become permanent by one party simply refusing to ever consent.
-    /// Whatever normal deadline-triggered mechanism would otherwise have
-    /// applied (`expire_remainder_window`, `reclaim_on_nondelivery`,
-    /// etc.) is free to run again from there.
+    /// Terminates a disputed commitment by dividing the remaining escrow
+    /// balance between the cooperative and the buyer according to an agreed
+    /// basis-point split (`cooperative_bps` out of `10_000`) (#443).
     ///
-    /// Deadline-**exclusive**: `now > dispute_deadline` is required, so in
-    /// the deadline second itself this still refuses with
-    /// `DisputeWindowNotPassed` while `resolve_dispute` remains available —
-    /// the boundary second is never a dead zone where neither resume path
-    /// works.
+    /// Rounding rule: the cooperative receives
+    /// `floor(escrow_balance * cooperative_bps / 10_000)` and the buyer
+    /// receives `escrow_balance - cooperative_amount`, so every remaining
+    /// escrow stroop is strictly conserved and any 1-stroop floor remainder
+    /// goes to the buyer (matching `settle`). Already-claimed advances are
+    /// never clawed back.
     ///
-    /// **Auth**: none — permissionless.
-    /// **Precondition**: commitment must be in `Disputed` and `now > dispute_deadline`.
-    /// **State changes**: restores `status` to `dispute_pre_status`; clears `dispute_pre_status`
-    /// and `dispute_deadline`.
+    /// If arbitration fees or an arbiter no-show bond were escrowed before
+    /// the parties agreed to this split (#446), the fees are refunded to the
+    /// parties who paid them and the bond is returned to the arbiter — those
+    /// arbitration funds are segregated from `escrow_balance` and are never
+    /// folded into the split.
+    ///
+    /// **Auth**: buyer and cooperative (`require_once_each(&[&c.buyer, &c.cooperative])`).
+    /// **Precondition**: commitment must be in `Disputed` and `cooperative_bps <= 10_000`.
+    /// **State changes**: transitions to terminal `Status::SettledBySplit`;
+    /// clears dispute and active arbitration state; transfers split payouts.
     ///
     /// # Errors
     ///
     /// - [`Error::NotInitialized`] — `initialize` has not run yet.
     /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::InvalidBps`] — `cooperative_bps` exceeds `10_000`.
+    pub fn resolve_dispute_split(env: Env, cooperative_bps: u32) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_resolve_dispute_split(&c)?;
+        if cooperative_bps > 10_000 {
+            return Err(Error::InvalidBps);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        let arb = Self::load_arbitration(&env);
+        Self::execute_split_settlement(
+            &env,
+            &mut c,
+            cooperative_bps,
+            DisputeOutcome::Split,
+            &arb,
+            false,
+        );
+        Ok(())
+    }
+
+    /// The dispute-side escape hatch, same shape as
+    /// `expire_remainder_window`/`expire_fx_shortfall_window`:
+    /// permissionless, deadline-gated. If the three parties can't reach
+    /// the unanimous consent `resolve_dispute` requires before
+    /// `dispute_deadline`, this restores the pre-dispute status so the freeze
+    /// can't become permanent. If arbitration fees were partially or fully
+    /// funded without an arbiter accepting before expiry, those fees are
+    /// refunded to the parties who paid them (#446). While an arbiter has
+    /// accepted and holds an active bond (`ArbitrationPhase::Accepted`), this
+    /// call refuses with `Error::ArbitrationActive` until the arbiter rules,
+    /// the parties settle, or `forfeit_arbiter_bond` runs after
+    /// `ruling_deadline`.
+    ///
+    /// Deadline-**exclusive**: `now > dispute_deadline` is required, so in
+    /// the deadline second itself this still refuses with
+    /// `DisputeWindowNotPassed` while `resolve_dispute` remains available.
+    ///
+    /// **Auth**: none — permissionless.
+    /// **Precondition**: commitment must be in `Disputed`, no accepted
+    /// arbitration active, and `now > dispute_deadline`.
+    /// **State changes**: restores `status` to `dispute_pre_status`; clears
+    /// `dispute_pre_status`, `dispute_deadline`, and any unaccepted arbitration
+    /// funding; increments `dispute_count`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbitrationActive`] — an accepted arbiter holds an active bond.
     /// - [`Error::DisputeWindowNotPassed`] — `dispute_deadline` has not strictly passed yet.
     pub fn expire_dispute_window(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
-        Self::can_expire_dispute_window(&c, env.ledger().timestamp())?;
+        Self::can_expire_dispute_window(&env, &c, env.ledger().timestamp())?;
 
+        let arb = Self::load_arbitration(&env);
         let restored = c.dispute_pre_status;
         c.dispute_pre_status = Status::Draft;
         c.dispute_deadline = 0;
         c.dispute_count += 1;
         env.storage().instance().remove(&DataKey::DisputeContext);
+        if arb.phase != ArbitrationPhase::None {
+            Self::save_arbitration(&env, &ArbitrationState::inactive());
+        }
         Self::set_status(&env, &mut c, restored);
         Self::save(&env, &c);
+
+        if arb.phase != ArbitrationPhase::None {
+            Self::refund_arbitration_on_early_exit(&env, &c, &arb);
+        }
         DisputeEnded {
             outcome: DisputeOutcome::Expired,
             restored,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Configures optional on-chain arbitration parameters (`arbiter`, fee,
+    /// buyer/cooperative fee split, no-show bond, and ruling window) once in
+    /// `Status::Draft` before funds are locked (#446).
+    ///
+    /// One-time and immutable once recorded. Commitments that do not call
+    /// this operate without an arbiter and pay zero arbitration storage cost.
+    ///
+    /// **Auth**: buyer and cooperative (`require_once_each(&[&c.buyer, &c.cooperative])`).
+    /// **Precondition**: commitment must be in `Draft`, arbitration not yet
+    /// configured, and all `ArbiterConfig` bounds valid.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Draft`.
+    /// - [`Error::ArbiterAlreadyConfigured`] — arbitration was already configured.
+    /// - [`Error::InvalidArbiterConfig`] — invalid fee/bond amount, `buyer_fee_bps > 10_000`, `ruling_window_secs == 0`, or `arbiter` equals `buyer` or `cooperative`.
+    pub fn configure_arbitration(env: Env, config: ArbiterConfig) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_configure_arbitration(&env, &c)?;
+        if config.fee_amount < 0
+            || config.fee_amount > MAX_TOTAL_AMOUNT
+            || config.bond_amount < 0
+            || config.bond_amount > MAX_TOTAL_AMOUNT
+            || config.buyer_fee_bps > 10_000
+            || config.ruling_window_secs == 0
+            || config.arbiter == c.buyer
+            || config.arbiter == c.cooperative
+        {
+            return Err(Error::InvalidArbiterConfig);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        env.storage()
+            .instance()
+            .set(&DataKey::ArbiterConfig, &config);
+        ArbiterConfigured {
+            arbiter: config.arbiter,
+            fee_amount: config.fee_amount,
+            buyer_fee_bps: config.buyer_fee_bps,
+            bond_amount: config.bond_amount,
+            ruling_window_secs: config.ruling_window_secs,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Returns the configured [`ArbiterConfig`], if `configure_arbitration` has run (#446).
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_arbiter_config(env: Env) -> Result<Option<ArbiterConfig>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::ArbiterConfig))
+    }
+
+    /// Returns the current [`ArbitrationState`] for this commitment (#446).
+    /// Returns an inactive state (`ArbitrationPhase::None`, zeroed amounts)
+    /// when no arbitration is active.
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_arbitration_state(env: Env) -> Result<ArbitrationState, Error> {
+        let _ = Self::load(&env)?;
+        Ok(Self::load_arbitration(&env))
+    }
+
+    /// Funds `payer`'s agreed share of the arbiter fee while `Disputed` (#446).
+    ///
+    /// Buyer's share is `floor(fee_amount * buyer_fee_bps / 10_000)` and
+    /// cooperative's share is `fee_amount - buyer_share`, so the two shares
+    /// sum to `fee_amount` with zero rounding dust. If one party's share is 0,
+    /// funding the non-zero share satisfies the full fee immediately; if both
+    /// shares are 0, either party calling this opens the case for arbiter
+    /// acceptance. Once both shares are funded, `phase` transitions to
+    /// `ArbitrationPhase::FeeFunded`.
+    ///
+    /// **Auth**: `payer.require_auth()` (`payer` must be `buyer` or `cooperative`).
+    /// **Precondition**: commitment must be in `Disputed`, `ArbiterConfig` set,
+    /// `payer` is `buyer` or `cooperative`, and `payer`'s share is not already funded.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no `ArbiterConfig` was set.
+    /// - [`Error::NotAParty`] — `payer` is neither `buyer` nor `cooperative`.
+    /// - [`Error::ArbiterFeeAlreadyFunded`] — `payer`'s share (or the full fee) is already funded.
+    pub fn fund_arbiter_fee(env: Env, payer: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_fund_arbiter_fee(&env, &c, &payer)?;
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        payer.require_auth();
+
+        let buyer_share = Self::bps_amount(cfg.fee_amount, cfg.buyer_fee_bps);
+        let coop_share = cfg.fee_amount - buyer_share;
+
+        let mut arb = Self::load_arbitration(&env);
+        let amount = if c.buyer == c.cooperative {
+            let mut due = 0i128;
+            if !arb.buyer_fee_funded {
+                arb.buyer_fee_funded = true;
+                arb.buyer_fee_paid = buyer_share;
+                due += buyer_share;
+            }
+            if !arb.cooperative_fee_funded {
+                arb.cooperative_fee_funded = true;
+                arb.cooperative_fee_paid = coop_share;
+                due += coop_share;
+            }
+            due
+        } else if payer == c.buyer {
+            arb.buyer_fee_funded = true;
+            arb.buyer_fee_paid = buyer_share;
+            if coop_share == 0 {
+                arb.cooperative_fee_funded = true;
+            }
+            buyer_share
+        } else {
+            arb.cooperative_fee_funded = true;
+            arb.cooperative_fee_paid = coop_share;
+            if buyer_share == 0 {
+                arb.buyer_fee_funded = true;
+            }
+            coop_share
+        };
+
+        let fully_funded = arb.buyer_fee_funded && arb.cooperative_fee_funded;
+        arb.phase = if fully_funded {
+            ArbitrationPhase::FeeFunded
+        } else {
+            ArbitrationPhase::Funding
+        };
+
+        // Effects before interaction — see `lock`'s comment for why.
+        Self::save_arbitration(&env, &arb);
+
+        if amount != 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &payer,
+                env.current_contract_address(),
+                &amount,
+            );
+        }
+        ArbiterFeeFunded {
+            payer,
+            amount,
+            fully_funded,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Configured arbiter accepts a fee-funded dispute and posts the no-show
+    /// bond, opening `ruling_deadline = now + ruling_window_secs` (#446).
+    ///
+    /// Also extends `Commitment::dispute_deadline` to at least `ruling_deadline`
+    /// so the dispute freeze cannot expire before the arbiter's ruling window
+    /// closes.
+    ///
+    /// **Auth**: configured arbiter (`config.arbiter.require_auth()`).
+    /// **Precondition**: commitment must be in `Disputed`, `ArbiterConfig` set,
+    /// and `phase == ArbitrationPhase::FeeFunded`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no `ArbiterConfig` was set.
+    /// - [`Error::ArbiterFeeNotFunded`] — full arbiter fee has not yet been funded.
+    /// - [`Error::ArbitrationAlreadyAccepted`] — arbiter has already accepted.
+    pub fn accept_arbitration(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_accept_arbitration(&env, &c)?;
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        cfg.arbiter.require_auth();
+
+        let ruling_deadline = env.ledger().timestamp() + cfg.ruling_window_secs;
+        let mut arb = Self::load_arbitration(&env);
+        arb.phase = ArbitrationPhase::Accepted;
+        arb.bond_held = cfg.bond_amount;
+        arb.ruling_deadline = ruling_deadline;
+
+        // Effects before interaction.
+        if ruling_deadline > c.dispute_deadline {
+            c.dispute_deadline = ruling_deadline;
+            Self::save(&env, &c);
+        }
+        Self::save_arbitration(&env, &arb);
+
+        if cfg.bond_amount != 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &cfg.arbiter,
+                env.current_contract_address(),
+                &cfg.bond_amount,
+            );
+        }
+        ArbiterAccepted {
+            arbiter: cfg.arbiter,
+            bond_amount: cfg.bond_amount,
+            ruling_deadline,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Configured arbiter issues a binding partial-split ruling within
+    /// `ruling_deadline`, receiving the escrowed fee plus their returned
+    /// no-show bond and dividing the remaining escrow balance between the
+    /// cooperative and buyer (#443, #446).
+    ///
+    /// Deadline-**inclusive**: `now <= ruling_deadline` is accepted; strictly
+    /// after `ruling_deadline` returns `Error::RulingWindowPassed` (the exact
+    /// complement of `forfeit_arbiter_bond`).
+    ///
+    /// **Auth**: configured arbiter (`config.arbiter.require_auth()`).
+    /// **Precondition**: commitment must be in `Disputed`, arbitration
+    /// accepted (`ArbitrationPhase::Accepted`), `now <= ruling_deadline`, and
+    /// `cooperative_bps <= 10_000`.
+    /// **State changes**: transitions to terminal `Status::SettledBySplit`;
+    /// clears dispute and arbitration state; pays arbiter (`fee + bond`) and
+    /// splits remaining escrow balance.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no `ArbiterConfig` was set.
+    /// - [`Error::ArbitrationNotAccepted`] — arbiter has not accepted.
+    /// - [`Error::RulingWindowPassed`] — `ruling_deadline` has strictly passed.
+    /// - [`Error::InvalidBps`] — `cooperative_bps` exceeds `10_000`.
+    pub fn arbiter_rule_split(env: Env, cooperative_bps: u32) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_arbiter_rule_split(&env, &c, env.ledger().timestamp())?;
+        if cooperative_bps > 10_000 {
+            return Err(Error::InvalidBps);
+        }
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        cfg.arbiter.require_auth();
+
+        let arb = Self::load_arbitration(&env);
+        Self::execute_split_settlement(
+            &env,
+            &mut c,
+            cooperative_bps,
+            DisputeOutcome::Arbitrated,
+            &arb,
+            true,
+        );
+        Ok(())
+    }
+
+    /// Forfeits an absent arbiter's no-show bond once `ruling_deadline` has
+    /// strictly passed (`now > ruling_deadline`) (#446).
+    ///
+    /// Refunds each party's paid arbitration fee in full and splits the
+    /// arbiter's bond 50/50 between the buyer and cooperative
+    /// (`cooperative_bond = bond_held / 2`, `buyer_bond = bond_held - cooperative_bond`,
+    /// so every bond stroop is strictly conserved). Clears arbitration state
+    /// while leaving the commitment in `Status::Disputed` so the parties can
+    /// settle via `resolve_dispute_split`, unanimously resume via
+    /// `resolve_dispute`, or let `expire_dispute_window` restore the
+    /// pre-dispute status.
+    ///
+    /// **Auth**: none — permissionless.
+    /// **Precondition**: commitment must be in `Disputed`, arbitration
+    /// accepted (`ArbitrationPhase::Accepted`), and `now > ruling_deadline`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no `ArbiterConfig` was set.
+    /// - [`Error::ArbitrationNotAccepted`] — arbiter has not accepted.
+    /// - [`Error::RulingWindowNotPassed`] — `now <= ruling_deadline`.
+    pub fn forfeit_arbiter_bond(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_forfeit_arbiter_bond(&env, &c, env.ledger().timestamp())?;
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        let arb = Self::load_arbitration(&env);
+
+        let buyer_fee_refund = arb.buyer_fee_paid;
+        let cooperative_fee_refund = arb.cooperative_fee_paid;
+        let cooperative_bond = arb.bond_held / 2;
+        let buyer_bond = arb.bond_held - cooperative_bond;
+
+        // Effects before interaction.
+        Self::save_arbitration(&env, &ArbitrationState::inactive());
+
+        let token_client = token::Client::new(&env, &c.token);
+        let contract_addr = env.current_contract_address();
+        if buyer_fee_refund != 0 {
+            token_client.transfer(&contract_addr, &c.buyer, &buyer_fee_refund);
+            Payout {
+                reason: symbol_short!("fee_ref"),
+                to: c.buyer.clone(),
+                amount: buyer_fee_refund,
+            }
+            .publish(&env);
+        }
+        if cooperative_fee_refund != 0 {
+            token_client.transfer(&contract_addr, &c.cooperative, &cooperative_fee_refund);
+            Payout {
+                reason: symbol_short!("fee_ref"),
+                to: c.cooperative.clone(),
+                amount: cooperative_fee_refund,
+            }
+            .publish(&env);
+        }
+        if buyer_bond != 0 {
+            token_client.transfer(&contract_addr, &c.buyer, &buyer_bond);
+            Payout {
+                reason: symbol_short!("bond_forf"),
+                to: c.buyer.clone(),
+                amount: buyer_bond,
+            }
+            .publish(&env);
+        }
+        if cooperative_bond != 0 {
+            token_client.transfer(&contract_addr, &c.cooperative, &cooperative_bond);
+            Payout {
+                reason: symbol_short!("bond_forf"),
+                to: c.cooperative.clone(),
+                amount: cooperative_bond,
+            }
+            .publish(&env);
+        }
+        ArbiterBondForfeited {
+            arbiter: cfg.arbiter,
+            buyer_bond,
+            cooperative_bond,
+            buyer_fee_refund,
+            cooperative_fee_refund,
         }
         .publish(&env);
         Ok(())
@@ -3665,6 +4403,14 @@ impl EscrowContract {
             Self::can_set_allocation(&env, &c),
             "set_allocation",
             AuthParty::Cooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_configure_arbitration(&env, &c),
+            "configure_arbitration",
+            AuthParty::BuyerAndCooperative,
             ActionDeadline::None,
         );
         Self::push_action(
@@ -3893,6 +4639,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_add_evidence(&env, &c, &c.buyer),
+            "add_evidence",
+            AuthParty::AnyNamedParty,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_resolve_dispute(&c),
             "resolve_dispute",
             AuthParty::AllParties,
@@ -3901,7 +4655,15 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
-            Self::can_expire_dispute_window(&c, now),
+            Self::can_resolve_dispute_split(&c),
+            "resolve_dispute_split",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_expire_dispute_window(&env, &c, now),
             "expire_dispute_window",
             AuthParty::Anyone,
             ActionDeadline::Exclusive(c.dispute_deadline),
@@ -3926,6 +4688,41 @@ impl EscrowContract {
                 ActionDeadline::Exclusive(ctx.escalation_deadline),
             );
         }
+        if let Some(payer_auth) = Self::available_arbiter_fee_auth(&env, &c) {
+            Self::push_action(
+                &env,
+                &mut actions,
+                Ok(()),
+                "fund_arbiter_fee",
+                payer_auth,
+                ActionDeadline::None,
+            );
+        }
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_accept_arbitration(&env, &c),
+            "accept_arbitration",
+            AuthParty::Arbiter,
+            ActionDeadline::None,
+        );
+        let arb = Self::load_arbitration(&env);
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_arbiter_rule_split(&env, &c, now),
+            "arbiter_rule_split",
+            AuthParty::Arbiter,
+            ActionDeadline::Inclusive(arb.ruling_deadline),
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_forfeit_arbiter_bond(&env, &c, now),
+            "forfeit_arbiter_bond",
+            AuthParty::Anyone,
+            ActionDeadline::Exclusive(arb.ruling_deadline),
+        );
         actions
     }
 
@@ -4274,12 +5071,31 @@ impl EscrowContract {
         Ok(())
     }
 
+    fn can_add_evidence(env: &Env, c: &Commitment, caller: &Address) -> Result<(), Error> {
+        Self::require_status(c, Method::AddEvidence)?;
+        let caller = caller.clone();
+        if caller != c.buyer && caller != c.cooperative && caller != c.warehouse_operator {
+            return Err(Error::NotAParty);
+        }
+        if Self::load_evidence(env).len() >= MAX_DISPUTE_EVIDENCE {
+            return Err(Error::EvidenceCapReached);
+        }
+        Ok(())
+    }
+
     fn can_resolve_dispute(c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ResolveDispute)
     }
 
-    fn can_expire_dispute_window(c: &Commitment, now: u64) -> Result<(), Error> {
+    fn can_resolve_dispute_split(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::ResolveDisputeSplit)
+    }
+
+    fn can_expire_dispute_window(env: &Env, c: &Commitment, now: u64) -> Result<(), Error> {
         Self::require_status(c, Method::ExpireDisputeWindow)?;
+        if Self::load_arbitration(env).phase == ArbitrationPhase::Accepted {
+            return Err(Error::ArbitrationActive);
+        }
         if now <= c.dispute_deadline {
             return Err(Error::DisputeWindowNotPassed);
         }
@@ -4288,6 +5104,14 @@ impl EscrowContract {
 
     fn can_configure_arbiter(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ConfigureArbiter)?;
+        if env.storage().instance().has(&DataKey::EscalationConfig) {
+            return Err(Error::ArbiterAlreadyConfigured);
+        }
+        Ok(())
+    }
+
+    fn can_configure_arbitration(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::ConfigureArbitration)?;
         if env.storage().instance().has(&DataKey::ArbiterConfig) {
             return Err(Error::ArbiterAlreadyConfigured);
         }
@@ -4298,12 +5122,12 @@ impl EscrowContract {
         env: &Env,
         c: &Commitment,
         now: u64,
-    ) -> Result<(ArbiterConfig, DisputeContext), Error> {
+    ) -> Result<(EscalationConfig, DisputeContext), Error> {
         Self::require_status(c, Method::EscalateDispute)?;
-        let arbiter_cfg: ArbiterConfig = env
+        let arbiter_cfg: EscalationConfig = env
             .storage()
             .instance()
-            .get(&DataKey::ArbiterConfig)
+            .get(&DataKey::EscalationConfig)
             .ok_or(Error::ArbiterNotConfigured)?;
         let ctx: DisputeContext = env
             .storage()
@@ -4326,12 +5150,12 @@ impl EscrowContract {
         env: &Env,
         c: &Commitment,
         now: u64,
-    ) -> Result<(ArbiterConfig, DisputeContext), Error> {
+    ) -> Result<(EscalationConfig, DisputeContext), Error> {
         Self::require_status(c, Method::ArbiterRule)?;
-        let arbiter_cfg: ArbiterConfig = env
+        let arbiter_cfg: EscalationConfig = env
             .storage()
             .instance()
-            .get(&DataKey::ArbiterConfig)
+            .get(&DataKey::EscalationConfig)
             .ok_or(Error::ArbiterNotConfigured)?;
         let ctx: DisputeContext = env
             .storage()
@@ -4351,11 +5175,16 @@ impl EscrowContract {
         env: &Env,
         flagger: Address,
         reason: DisputeReason,
+        reason_code: Option<u32>,
+        evidence_hash: Option<BytesN<32>>,
     ) -> Result<(), Error> {
         let mut c = Self::load(env)?;
         Self::can_flag_dispute(&c, &flagger)?;
         if reason == DisputeReason::Grade {
             return Err(Error::GradeDisputeUseOperatorAppeals);
+        }
+        if evidence_hash.is_some() && Self::load_evidence(env).len() >= MAX_DISPUTE_EVIDENCE {
+            return Err(Error::EvidenceCapReached);
         }
         flagger.require_auth();
 
@@ -4365,7 +5194,7 @@ impl EscrowContract {
         let escalation_deadline = env
             .storage()
             .instance()
-            .get::<_, ArbiterConfig>(&DataKey::ArbiterConfig)
+            .get::<_, EscalationConfig>(&DataKey::EscalationConfig)
             .map_or(0, |cfg| now + cfg.negotiation_window_secs);
         let ctx = DisputeContext {
             reason,
@@ -4375,10 +5204,133 @@ impl EscrowContract {
         Self::set_status(env, &mut c, Status::Disputed);
         Self::save(env, &c);
         env.storage().instance().set(&DataKey::DisputeContext, &ctx);
+        if let Some(hash) = evidence_hash {
+            Self::append_evidence(env, flagger.clone(), hash)?;
+        }
         DisputeFlagged {
             flagger,
             pre_status: c.dispute_pre_status,
             deadline: c.dispute_deadline,
+            reason_code,
+        }
+        .publish(env);
+        Ok(())
+    }
+
+    fn can_fund_arbiter_fee(env: &Env, c: &Commitment, payer: &Address) -> Result<(), Error> {
+        Self::require_status(c, Method::FundArbiterFee)?;
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        let payer = payer.clone();
+        if payer != c.buyer && payer != c.cooperative {
+            return Err(Error::NotAParty);
+        }
+        let arb = Self::load_arbitration(env);
+        if matches!(
+            arb.phase,
+            ArbitrationPhase::FeeFunded | ArbitrationPhase::Accepted
+        ) {
+            return Err(Error::ArbiterFeeAlreadyFunded);
+        }
+        let buyer_share = Self::bps_amount(cfg.fee_amount, cfg.buyer_fee_bps);
+        let coop_share = cfg.fee_amount - buyer_share;
+        if c.buyer != c.cooperative {
+            if payer == c.buyer {
+                if arb.buyer_fee_funded || (buyer_share == 0 && coop_share > 0) {
+                    return Err(Error::ArbiterFeeAlreadyFunded);
+                }
+            } else if arb.cooperative_fee_funded || (coop_share == 0 && buyer_share > 0) {
+                return Err(Error::ArbiterFeeAlreadyFunded);
+            }
+        }
+        Ok(())
+    }
+
+    fn available_arbiter_fee_auth(env: &Env, c: &Commitment) -> Option<AuthParty> {
+        let buyer_ok = Self::can_fund_arbiter_fee(env, c, &c.buyer).is_ok();
+        let coop_ok = Self::can_fund_arbiter_fee(env, c, &c.cooperative).is_ok();
+        match (buyer_ok, coop_ok) {
+            (true, true) => Some(AuthParty::BuyerOrCooperative),
+            (true, false) => Some(AuthParty::Buyer),
+            (false, true) => Some(AuthParty::Cooperative),
+            (false, false) => None,
+        }
+    }
+
+    fn can_accept_arbitration(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::AcceptArbitration)?;
+        if !env.storage().instance().has(&DataKey::ArbiterConfig) {
+            return Err(Error::ArbiterNotConfigured);
+        }
+        match Self::load_arbitration(env).phase {
+            ArbitrationPhase::FeeFunded => Ok(()),
+            ArbitrationPhase::Accepted => Err(Error::ArbitrationAlreadyAccepted),
+            ArbitrationPhase::None | ArbitrationPhase::Funding => Err(Error::ArbiterFeeNotFunded),
+        }
+    }
+
+    fn can_arbiter_rule_split(env: &Env, c: &Commitment, now: u64) -> Result<(), Error> {
+        Self::require_status(c, Method::ArbiterRuleSplit)?;
+        if !env.storage().instance().has(&DataKey::ArbiterConfig) {
+            return Err(Error::ArbiterNotConfigured);
+        }
+        let arb = Self::load_arbitration(env);
+        if arb.phase != ArbitrationPhase::Accepted {
+            return Err(Error::ArbitrationNotAccepted);
+        }
+        if now > arb.ruling_deadline {
+            return Err(Error::RulingWindowPassed);
+        }
+        Ok(())
+    }
+
+    fn can_forfeit_arbiter_bond(env: &Env, c: &Commitment, now: u64) -> Result<(), Error> {
+        Self::require_status(c, Method::ForfeitArbiterBond)?;
+        if !env.storage().instance().has(&DataKey::ArbiterConfig) {
+            return Err(Error::ArbiterNotConfigured);
+        }
+        let arb = Self::load_arbitration(env);
+        if arb.phase != ArbitrationPhase::Accepted {
+            return Err(Error::ArbitrationNotAccepted);
+        }
+        if now <= arb.ruling_deadline {
+            return Err(Error::RulingWindowNotPassed);
+        }
+        Ok(())
+    }
+
+    fn load_evidence(env: &Env) -> Vec<DisputeEvidence> {
+        env.storage()
+            .instance()
+            .get(&DataKey::DisputeEvidence)
+            .unwrap_or_else(|| Vec::new(env))
+    }
+
+    fn append_evidence(
+        env: &Env,
+        submitter: Address,
+        evidence_hash: BytesN<32>,
+    ) -> Result<(), Error> {
+        let mut list = Self::load_evidence(env);
+        let index = list.len();
+        if index >= MAX_DISPUTE_EVIDENCE {
+            return Err(Error::EvidenceCapReached);
+        }
+        list.push_back(DisputeEvidence {
+            submitter: submitter.clone(),
+            evidence_hash: evidence_hash.clone(),
+            submitted_at: env.ledger().timestamp(),
+        });
+        env.storage()
+            .instance()
+            .set(&DataKey::DisputeEvidence, &list);
+        EvidenceAdded {
+            submitter,
+            evidence_hash,
+            index,
         }
         .publish(env);
         Ok(())
@@ -4503,6 +5455,133 @@ impl EscrowContract {
     fn split_bps_safe(amount: i128, bps: u32) -> i128 {
         let bps = i128::from(bps);
         (amount / 10_000) * bps + (amount % 10_000) * bps / 10_000
+    }
+
+    fn load_arbitration(env: &Env) -> ArbitrationState {
+        env.storage()
+            .instance()
+            .get(&DataKey::Arbitration)
+            .unwrap_or_else(ArbitrationState::inactive)
+    }
+
+    fn save_arbitration(env: &Env, arb: &ArbitrationState) {
+        env.storage().instance().set(&DataKey::Arbitration, arb);
+    }
+
+    fn refund_arbitration_on_early_exit(env: &Env, c: &Commitment, arb: &ArbitrationState) {
+        let token_client = token::Client::new(env, &c.token);
+        let contract_addr = env.current_contract_address();
+        if arb.buyer_fee_paid != 0 {
+            token_client.transfer(&contract_addr, &c.buyer, &arb.buyer_fee_paid);
+            Payout {
+                reason: symbol_short!("fee_ref"),
+                to: c.buyer.clone(),
+                amount: arb.buyer_fee_paid,
+            }
+            .publish(env);
+        }
+        if arb.cooperative_fee_paid != 0 {
+            token_client.transfer(&contract_addr, &c.cooperative, &arb.cooperative_fee_paid);
+            Payout {
+                reason: symbol_short!("fee_ref"),
+                to: c.cooperative.clone(),
+                amount: arb.cooperative_fee_paid,
+            }
+            .publish(env);
+        }
+        if arb.bond_held != 0 {
+            if let Some(cfg) = env
+                .storage()
+                .instance()
+                .get::<_, ArbiterConfig>(&DataKey::ArbiterConfig)
+            {
+                token_client.transfer(&contract_addr, &cfg.arbiter, &arb.bond_held);
+                Payout {
+                    reason: symbol_short!("bond_ret"),
+                    to: cfg.arbiter,
+                    amount: arb.bond_held,
+                }
+                .publish(env);
+            }
+        }
+    }
+
+    fn execute_split_settlement(
+        env: &Env,
+        c: &mut Commitment,
+        cooperative_bps: u32,
+        outcome: DisputeOutcome,
+        arb: &ArbitrationState,
+        pay_arbiter: bool,
+    ) {
+        let arb_held = arb.total_held();
+        let token_client = token::Client::new(env, &c.token);
+        let contract_addr = env.current_contract_address();
+        let total_balance = token_client.balance(&contract_addr);
+        let escrow_balance = (total_balance - arb_held).max(0);
+        let coop_amount = Self::bps_amount(escrow_balance, cooperative_bps);
+        let buyer_amount = escrow_balance - coop_amount;
+
+        // Effects before interactions — see `lock`'s comment for why.
+        c.dispute_pre_status = Status::Draft;
+        c.dispute_deadline = 0;
+        env.storage().instance().remove(&DataKey::DisputeContext);
+        if arb.phase != ArbitrationPhase::None {
+            Self::save_arbitration(env, &ArbitrationState::inactive());
+        }
+        Self::set_status(env, c, Status::SettledBySplit);
+        Self::save(env, c);
+
+        if pay_arbiter {
+            if arb_held != 0 {
+                if let Some(cfg) = env
+                    .storage()
+                    .instance()
+                    .get::<_, ArbiterConfig>(&DataKey::ArbiterConfig)
+                {
+                    token_client.transfer(&contract_addr, &cfg.arbiter, &arb_held);
+                    Payout {
+                        reason: symbol_short!("arb_pay"),
+                        to: cfg.arbiter,
+                        amount: arb_held,
+                    }
+                    .publish(env);
+                }
+            }
+        } else if arb.phase != ArbitrationPhase::None {
+            Self::refund_arbitration_on_early_exit(env, c, arb);
+        }
+
+        if coop_amount != 0 {
+            token_client.transfer(&contract_addr, &c.cooperative, &coop_amount);
+            Payout {
+                reason: symbol_short!("spl_coop"),
+                to: c.cooperative.clone(),
+                amount: coop_amount,
+            }
+            .publish(env);
+        }
+        if buyer_amount != 0 {
+            token_client.transfer(&contract_addr, &c.buyer, &buyer_amount);
+            Payout {
+                reason: symbol_short!("spl_buy"),
+                to: c.buyer.clone(),
+                amount: buyer_amount,
+            }
+            .publish(env);
+        }
+        DisputeSplitSettled {
+            outcome,
+            cooperative_bps,
+            cooperative_amount: coop_amount,
+            buyer_amount,
+        }
+        .publish(env);
+        DisputeEnded {
+            outcome,
+            restored: Status::SettledBySplit,
+        }
+        .publish(env);
     }
 
     /// The one place `status` is assigned after `initialize` — assigns and

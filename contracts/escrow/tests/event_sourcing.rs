@@ -195,6 +195,7 @@ fn all_statuses() -> &'static [Status] {
         Status::Forfeited,
         Status::Cancelled,
         Status::Disputed,
+        Status::SettledBySplit,
     ]
 }
 

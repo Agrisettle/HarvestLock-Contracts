@@ -716,7 +716,7 @@ fn run_step(scene: &Scene, step: &Step) -> Outcome {
         "expire_fx_shortfall_window" => classify!(c.try_expire_fx_shortfall_window()),
         "flag_dispute" => {
             let who = scene.addr(party_of(&a(0)));
-            classify!(c.try_flag_dispute(&who))
+            classify!(c.try_flag_dispute(&who, &None, &None))
         }
         "reassign_buyer" => {
             let who = scene.addr(party_of(&a(0)));
@@ -1048,7 +1048,7 @@ fn the_recorded_dispute_freeze_rejection_is_still_a_rejection() {
     let scene = build(&snap);
     let c = &scene.contract;
     c.lock();
-    c.flag_dispute(&scene.cooperative);
+    c.flag_dispute(&scene.cooperative, &None, &None);
     assert_eq!(c.get_status(), Status::Disputed);
     let blocked = match classify!(c.try_release_advance_1()) {
         Outcome::ContractError(e) => e,
