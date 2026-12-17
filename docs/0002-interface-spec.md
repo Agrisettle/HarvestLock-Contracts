@@ -624,14 +624,152 @@ values it reads without renaming a single field.
 
 ---
 
+### 37. `initialize_rollover`
+
+```json
+{
+  "name": "initialize_rollover",
+  "args": [
+    { "name": "previous_escrow", "type": "Address" },
+    { "name": "buyer", "type": "Address" },
+    { "name": "cooperative", "type": "Address" },
+    { "name": "warehouse_operator", "type": "Address" },
+    { "name": "token", "type": "Address" },
+    { "name": "terms", "type": "CommitmentTerms" },
+    { "name": "oracle_config", "type": "Option<OracleConfig>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["AlreadyInitialized", "ZeroAmount", "AmountTooLarge", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidOracleConfig", "PredecessorNotSettled", "RolloverPartyMismatch"],
+  "state_transition": { "from": "Draft", "to": "Draft" },
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Creates a new season's commitment in `Draft` linked to a settled predecessor escrow (#450). Verifies `previous_escrow` is in `Status::Settled` with matching `buyer` and `cooperative`, records `Commitment::previous_escrow`, requires both `buyer` and `cooperative` auth, and emits `EscrowRolledOver`.*
+
+### 38. `get_previous_escrow`
+
+```json
+{
+  "name": "get_previous_escrow",
+  "args": [],
+  "returns": "Result<Option<Address>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view returning `Commitment::previous_escrow` for walking multi-season rollover history (#450).*
+
+### 39. `configure_arbiter`
+
+```json
+{
+  "name": "configure_arbiter",
+  "args": [
+    { "name": "config", "type": "ArbiterConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterAlreadyConfigured", "InvalidWindow"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Configures an optional arbiter and negotiation window (`negotiation_window_secs > 0`) once by mutual buyer + cooperative consent from any active pre-dispute status (`Draft` through `Delivered`) (#444).*
+
+### 40. `get_arbiter_config`
+
+```json
+{
+  "name": "get_arbiter_config",
+  "args": [],
+  "returns": "Result<Option<ArbiterConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view returning the configured `ArbiterConfig`, if any (#444).*
+
+### 41. `flag_dispute_with_reason`
+
+```json
+{
+  "name": "flag_dispute_with_reason",
+  "args": [
+    { "name": "flagger", "type": "Address" },
+    { "name": "reason", "type": "DisputeReason" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "NotAParty", "DisputeCapReached", "GradeDisputeUseOperatorAppeals"],
+  "state_transition": { "from": "Locked|Advance1Released|CheckpointPassed|Advance2Released|ReadyForDelivery|Delivered", "to": "Disputed" },
+  "auth_requirement": "flagger"
+}
+```
+
+*Flags a dispute with an explicit `DisputeReason` (#449). Rejects `DisputeReason::Grade` with `GradeDisputeUseOperatorAppeals` per `docs/dispute-scope.md`. Records `DisputeContext` including `escalation_deadline` when an arbiter is configured.*
+
+### 42. `get_dispute_context`
+
+```json
+{
+  "name": "get_dispute_context",
+  "args": [],
+  "returns": "Result<Option<DisputeContext>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view returning the active dispute's `DisputeContext` (`reason`, `escalation_deadline`, `escalated`), or `None` when not disputed (#444, #449).*
+
+### 43. `escalate_dispute`
+
+```json
+{
+  "name": "escalate_dispute",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "DisputeAlreadyEscalated"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless — marks an active dispute escalated once `now > escalation_deadline` and emits `DisputeEscalated` (#444). Party resolution via `resolve_dispute` remains allowed afterwards.*
+
+### 44. `arbiter_rule`
+
+```json
+{
+  "name": "arbiter_rule",
+  "args": [
+    { "name": "outcome", "type": "RulingOutcome" },
+    { "name": "coop_bps", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "DisallowedDisputeOutcome", "InvalidBps"],
+  "state_transition": { "from": "Disputed", "to": "<previous_status>|Cancelled|Forfeited|Defaulted|Settled" },
+  "auth_requirement": "arbiter"
+}
+```
+
+*Requires the configured arbiter's auth. Allowed only strictly after `escalation_deadline` (`now > escalation_deadline`). Enforces the per-reason `DisputeReason::allows_outcome` matrix (#449), strictly conserves escrowed funds within `{buyer, cooperative}` (#448), emits `DisputeEscalated` (if not already emitted), any `Payout` legs, and `DisputeRuled`.*
+
+---
+
 ## Summary
 
-| Total Methods | 36 public methods |
+| Total Methods | 44 public methods |
 |---|---|
-| Auth-gated | 20 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger) |
-| Permissionless | 16 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 17 methods declare a `state_transition`, 7 are read-only views |
-| Error variants | 45 distinct `Error` variants across all methods |
+| Auth-gated | 24 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter) |
+| Permissionless | 20 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 20 methods declare a `state_transition`, 10 are read-only views |
+| Error variants | 55 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

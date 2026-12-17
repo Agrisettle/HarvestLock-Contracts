@@ -33,7 +33,11 @@
 mod common;
 
 use common::world;
-use harvestlock_escrow::{Error, Status};
+use harvestlock_escrow::{
+    ArbiterConfig, DisputeEscalated, DisputeReason, Error, RulingOutcome, Status,
+};
+use soroban_sdk::testutils::{Address as _, Events as _};
+use soroban_sdk::{Address, Event as _};
 
 // ---------- tranche 1, the exact boundary ----------
 
@@ -250,4 +254,146 @@ fn boundary_error_is_the_deadline_error_not_a_state_error() {
     assert!(!c.advance1_claimed && !c.advance1_expired);
     s.set_time(deadline + 1);
     s.contract.reclaim_advance_1();
+}
+
+// ---------- #444: negotiation window / arbiter escalation boundary ----------
+
+const NEGOTIATION_WINDOW: u64 = 3_600;
+
+/// Helper: locked commitment with an arbiter configured, disputed at `t = 100`.
+/// Returns `(world, arbiter_address, escalation_deadline)`.
+fn disputed_with_arbiter() -> (common::World, Address, u64) {
+    let s = world(1_500, 2_000);
+    let arbiter = Address::generate(&s.env);
+    s.contract.configure_arbiter(&ArbiterConfig {
+        arbiter: arbiter.clone(),
+        negotiation_window_secs: NEGOTIATION_WINDOW,
+    });
+    s.set_time(100);
+    s.contract.lock();
+    s.contract
+        .flag_dispute_with_reason(&s.buyer, &DisputeReason::NonDelivery);
+    let ctx = s.contract.get_dispute_context().unwrap();
+    assert_eq!(ctx.escalation_deadline, 100 + NEGOTIATION_WINDOW);
+    assert!(!ctx.escalated);
+    (s, arbiter, ctx.escalation_deadline)
+}
+
+#[test]
+fn escalate_dispute_before_and_exactly_at_negotiation_deadline_is_rejected() {
+    let (s, _arbiter, deadline) = disputed_with_arbiter();
+
+    s.set_time(deadline - 1);
+    assert_eq!(
+        s.contract.try_escalate_dispute(),
+        Err(Ok(Error::NegotiationWindowNotPassed))
+    );
+    assert!(!s.contract.get_dispute_context().unwrap().escalated);
+
+    // At `now == escalation_deadline`, the negotiation window is still open.
+    s.set_time(deadline);
+    assert_eq!(
+        s.contract.try_escalate_dispute(),
+        Err(Ok(Error::NegotiationWindowNotPassed))
+    );
+    assert!(!s.contract.get_dispute_context().unwrap().escalated);
+    assert_eq!(s.status(), Status::Disputed);
+}
+
+#[test]
+fn escalate_dispute_one_tick_past_negotiation_deadline_succeeds_and_emits_event() {
+    let (s, arbiter, deadline) = disputed_with_arbiter();
+
+    s.set_time(deadline + 1);
+    s.contract.escalate_dispute();
+
+    let ctx = s.contract.get_dispute_context().unwrap();
+    assert!(ctx.escalated);
+    assert_eq!(s.status(), Status::Disputed);
+
+    let expected_event = DisputeEscalated {
+        arbiter,
+        reason: DisputeReason::NonDelivery,
+        escalated_at: deadline + 1,
+    }
+    .to_xdr(&s.env, &s.contract.address);
+    let events = s.env.events().all().filter_by_contract(&s.contract.address);
+    assert!(
+        events.events().contains(&expected_event),
+        "escalate_dispute must emit DisputeEscalated"
+    );
+
+    // Second escalation in the same dispute window is rejected.
+    assert_eq!(
+        s.contract.try_escalate_dispute(),
+        Err(Ok(Error::DisputeAlreadyEscalated))
+    );
+}
+
+#[test]
+fn arbiter_rule_at_negotiation_deadline_is_rejected_and_succeeds_one_tick_past() {
+    let (s, arbiter, deadline) = disputed_with_arbiter();
+    let pre_escrow_bal = s.token.balance(&s.contract.address);
+    let pre_buyer_bal = s.token.balance(&s.buyer);
+
+    // Exact deadline instant: arbiter still barred.
+    s.set_time(deadline);
+    assert_eq!(
+        s.contract
+            .try_arbiter_rule(&RulingOutcome::CancelAndRefund, &0),
+        Err(Ok(Error::NegotiationWindowNotPassed))
+    );
+    assert_eq!(s.status(), Status::Disputed);
+    assert_eq!(s.token.balance(&s.contract.address), pre_escrow_bal);
+    assert_eq!(s.token.balance(&s.buyer), pre_buyer_bal);
+
+    // One tick past deadline: arbiter gains ruling authority and emits
+    // DisputeEscalated automatically if escalate_dispute wasn't called first.
+    s.set_time(deadline + 1);
+    s.contract.arbiter_rule(&RulingOutcome::CancelAndRefund, &0);
+
+    assert_eq!(s.status(), Status::Cancelled);
+    assert_eq!(s.contract.get_dispute_context(), None);
+    assert_eq!(s.token.balance(&s.contract.address), 0);
+    assert_eq!(s.token.balance(&s.buyer), s.total_amount);
+
+    let expected_esc = DisputeEscalated {
+        arbiter,
+        reason: DisputeReason::NonDelivery,
+        escalated_at: deadline + 1,
+    }
+    .to_xdr(&s.env, &s.contract.address);
+    let events = s.env.events().all().filter_by_contract(&s.contract.address);
+    assert!(
+        events.events().contains(&expected_esc),
+        "direct arbiter_rule after negotiation window must emit DisputeEscalated"
+    );
+}
+
+/// Party resolution (`resolve_dispute`) stays allowed before, at, and strictly
+/// after `escalation_deadline` — including after `escalate_dispute` has run.
+#[test]
+fn resolve_dispute_remains_allowed_at_and_after_negotiation_deadline() {
+    // At exact deadline.
+    let (s_at, _, deadline) = disputed_with_arbiter();
+    s_at.set_time(deadline);
+    s_at.contract.resolve_dispute();
+    assert_eq!(s_at.status(), Status::Locked);
+    assert_eq!(s_at.contract.get_dispute_context(), None);
+
+    // Strictly after deadline, before explicit escalation.
+    let (s_after, _, deadline) = disputed_with_arbiter();
+    s_after.set_time(deadline + 1);
+    s_after.contract.resolve_dispute();
+    assert_eq!(s_after.status(), Status::Locked);
+    assert_eq!(s_after.contract.get_dispute_context(), None);
+
+    // Strictly after deadline AND after `escalate_dispute` has already run.
+    let (s_post_esc, _, deadline) = disputed_with_arbiter();
+    s_post_esc.set_time(deadline + 1);
+    s_post_esc.contract.escalate_dispute();
+    assert!(s_post_esc.contract.get_dispute_context().unwrap().escalated);
+    s_post_esc.contract.resolve_dispute();
+    assert_eq!(s_post_esc.status(), Status::Locked);
+    assert_eq!(s_post_esc.contract.get_dispute_context(), None);
 }

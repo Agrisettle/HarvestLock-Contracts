@@ -206,6 +206,7 @@ fn test_generate_xdr_fixtures() {
         dispute_pre_status: Status::Draft,
         dispute_deadline: 0,
         dispute_count: 0,
+        previous_escrow: None,
     };
     let scval_commitment = ScVal::try_from_val(
         &env,

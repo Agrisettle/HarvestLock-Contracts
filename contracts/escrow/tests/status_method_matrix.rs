@@ -34,7 +34,7 @@
 mod common;
 
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW};
-use harvestlock_escrow::Error;
+use harvestlock_escrow::{ArbiterConfig, DisputeReason, Error, RulingOutcome};
 use soroban_sdk::testutils::Address as _;
 
 // ---------------------------------------------------------------------------
@@ -674,6 +674,21 @@ fn assert_all_mutators_blocked(w: &World) {
         w.contract.try_reassign_buyer(&nb),
         Err(Ok(Error::InvalidState))
     );
+    assert_eq!(
+        w.contract.try_configure_arbiter(&ArbiterConfig {
+            arbiter: nb,
+            negotiation_window_secs: 3_600,
+        }),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract.try_escalate_dispute(),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract.try_arbiter_rule(&RulingOutcome::Resume, &0),
+        Err(Ok(Error::InvalidState))
+    );
 }
 
 #[test]
@@ -839,9 +854,11 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         "fn expire_fx_shortfall_window(",
         "fn cancel(",
         "fn reassign_buyer(",
-        "fn flag_dispute(",
         "fn resolve_dispute(",
         "fn expire_dispute_window(",
+        "fn configure_arbiter(",
+        "fn escalate_dispute(",
+        "fn arbiter_rule(",
     ];
     for fn_sig in direct_gated {
         let pos = SRC
@@ -855,6 +872,26 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
              (authorization-matrix.md §4: every function picks a status shape)"
         );
     }
+
+    // flag_dispute / flag_dispute_with_reason delegate to `flag_dispute_internal`,
+    // which holds the status guard via `can_flag_dispute`.
+    for fn_sig in ["fn flag_dispute(", "fn flag_dispute_with_reason("] {
+        let pos = SRC
+            .find(fn_sig)
+            .unwrap_or_else(|| panic!("{fn_sig} not found"));
+        let window = &SRC[pos..(pos + 300).min(SRC.len())];
+        assert!(
+            window.contains("flag_dispute_internal"),
+            "`{fn_sig}` must delegate to flag_dispute_internal for its status guard"
+        );
+    }
+    let pos = SRC
+        .find("fn flag_dispute_internal(")
+        .expect("flag_dispute_internal not found");
+    assert!(
+        has_status_guard(SRC, &SRC[pos..(pos + 300).min(SRC.len())]),
+        "flag_dispute_internal must have an InvalidState guard"
+    );
 
     // release_advance_1/2 delegate to `open_tranche` which holds the guard —
     // verify the delegation (and that open_tranche has the guard) rather than

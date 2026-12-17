@@ -31,10 +31,10 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeFlagged,
-    DisputeOutcome, EscrowContract, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
-    OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged, TrancheClaimed,
-    TrancheReclaimed,
+    AllocationRecorded, BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeEscalated,
+    DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled, EscrowContract, EscrowRolledOver,
+    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, OracleConfigReplaced, Payout,
+    RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed, TrancheReclaimed,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -224,7 +224,38 @@ fn every_event_matches_the_committed_snapshot() {
             &env,
             &contract,
             OracleConfigReplaced {
-                new_oracle_contract: new_party,
+                new_oracle_contract: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeEscalated {
+                arbiter: new_party.clone(),
+                reason: DisputeReason::NonDelivery,
+                escalated_at: 3_601,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeRuled {
+                arbiter: new_party.clone(),
+                reason: DisputeReason::Payment,
+                outcome: RulingOutcome::SplitFunds,
+                target_status: Status::Settled,
+                coop_amount: 600_000,
+                buyer_amount: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            EscrowRolledOver {
+                previous_escrow: party.clone(),
+                new_escrow: new_party.clone(),
+                buyer: party.clone(),
+                cooperative: new_party,
             },
         ),
     ];

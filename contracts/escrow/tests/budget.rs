@@ -42,7 +42,8 @@
 //! fee quote. Absolute testnet charges stay in `docs/gas-costs.md`.
 
 use harvestlock_escrow::{
-    AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig,
+    AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason, EscrowContract,
+    EscrowContractClient, OracleConfig, RulingOutcome,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
@@ -86,6 +87,10 @@ const ORACLE_DENOMINATED: i128 = 2_000_000;
 /// set — so adding a method fails the suite until it is measured.
 const PUBLIC_METHODS: &[&str] = &[
     "initialize",
+    "initialize_rollover",
+    "get_previous_escrow",
+    "configure_arbiter",
+    "get_arbiter_config",
     "get_oracle_config",
     "replace_oracle_config",
     "oracle_rate",
@@ -113,6 +118,10 @@ const PUBLIC_METHODS: &[&str] = &[
     "cancel",
     "reassign_buyer",
     "flag_dispute",
+    "flag_dispute_with_reason",
+    "get_dispute_context",
+    "escalate_dispute",
+    "arbiter_rule",
     "resolve_dispute",
     "expire_dispute_window",
     "get_status",
@@ -621,6 +630,76 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         s.to_locked();
         let flagger = s.cooperative.clone();
         rec.measure(&s, "flag_dispute", || s.contract.flag_dispute(&flagger));
+    }
+    {
+        let s = scene(false);
+        let arbiter = s.stranger.clone();
+        rec.measure(&s, "configure_arbiter", || {
+            s.contract.configure_arbiter(&ArbiterConfig {
+                arbiter: arbiter.clone(),
+                negotiation_window_secs: 3_600,
+            })
+        });
+        rec.measure(&s, "get_arbiter_config", || s.contract.get_arbiter_config());
+        rec.measure(&s, "get_previous_escrow", || {
+            s.contract.get_previous_escrow()
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        let flagger = s.cooperative.clone();
+        rec.measure(&s, "flag_dispute_with_reason", || {
+            s.contract
+                .flag_dispute_with_reason(&flagger, &DisputeReason::NonDelivery)
+        });
+        rec.measure(&s, "get_dispute_context", || {
+            s.contract.get_dispute_context()
+        });
+    }
+    {
+        let s = scene(false);
+        s.contract.configure_arbiter(&ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            negotiation_window_secs: 3_600,
+        });
+        s.to_locked();
+        s.contract
+            .flag_dispute_with_reason(&s.cooperative, &DisputeReason::NonDelivery);
+        s.advance(3_601);
+        rec.measure(&s, "escalate_dispute", || s.contract.escalate_dispute());
+        rec.measure(&s, "arbiter_rule", || {
+            s.contract.arbiter_rule(&RulingOutcome::CancelAndRefund, &0)
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_delivered();
+        s.contract.settle();
+        let pred = s.contract.get_commitment();
+        let next_id = s.env.register(EscrowContract, ());
+        let next = EscrowContractClient::new(&s.env, &next_id);
+        let terms = CommitmentTerms {
+            total_amount: TOTAL_AMOUNT,
+            advance1_bps: ADVANCE1_BPS,
+            advance2_bps: ADVANCE2_BPS,
+            claim_window_secs: WINDOW,
+            remainder_window_secs: REMAINDER_WINDOW,
+            delivery_window_secs: DELIVERY_WINDOW,
+            contracted_quantity: CONTRACTED_QUANTITY,
+            grade_price_bps: OnChainVec::from_array(&s.env, GRADE_PRICE_BPS),
+        };
+        rec.measure(&s, "initialize_rollover", || {
+            next.initialize_rollover(
+                &s.contract.address,
+                &pred.buyer,
+                &pred.cooperative,
+                &pred.warehouse_operator,
+                &pred.token,
+                &terms,
+                &None,
+            )
+        });
     }
     {
         let s = scene(false);

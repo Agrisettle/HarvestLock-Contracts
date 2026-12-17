@@ -51,7 +51,10 @@
 mod common;
 
 use common::{commitment_terms, mock_oracle, Terms};
-use harvestlock_escrow::{AllocationMember, EscrowContract, EscrowContractClient, OracleConfig};
+use harvestlock_escrow::{
+    AllocationMember, ArbiterConfig, DisputeReason, EscrowContract, EscrowContractClient,
+    OracleConfig, RulingOutcome,
+};
 use proptest::prelude::*;
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Events as _, Ledger as _};
 use soroban_sdk::xdr::ToXdr;
@@ -353,8 +356,15 @@ enum Method {
     Cancel,
     ReassignBuyer,
     FlagDispute,
+    FlagDisputeWithReason,
     ResolveDispute,
     ExpireDisputeWindow,
+    ConfigureArbiter,
+    GetArbiterConfig,
+    GetDisputeContext,
+    EscalateDispute,
+    ArbiterRule,
+    GetPreviousEscrow,
     GetStatus,
     GetCommitment,
     AvailableActions,
@@ -391,8 +401,15 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::Cancel),
         Just(Method::ReassignBuyer),
         Just(Method::FlagDispute),
+        Just(Method::FlagDisputeWithReason),
         Just(Method::ResolveDispute),
         Just(Method::ExpireDisputeWindow),
+        Just(Method::ConfigureArbiter),
+        Just(Method::GetArbiterConfig),
+        Just(Method::GetDisputeContext),
+        Just(Method::EscalateDispute),
+        Just(Method::ArbiterRule),
+        Just(Method::GetPreviousEscrow),
         Just(Method::GetStatus),
         Just(Method::GetCommitment),
         Just(Method::AvailableActions),
@@ -560,6 +577,20 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                     .try_flag_dispute(&flagger)
                     .is_ok_and(|inner| inner.is_ok())
             }
+            Method::FlagDisputeWithReason => {
+                let flagger = args.flagger(f);
+                let reason = match args.grade_index % 6 {
+                    0 => DisputeReason::NonDelivery,
+                    1 => DisputeReason::Quantity,
+                    2 => DisputeReason::CounterpartyConduct,
+                    3 => DisputeReason::Payment,
+                    4 => DisputeReason::Other,
+                    _ => DisputeReason::Grade,
+                };
+                f.escrow
+                    .try_flag_dispute_with_reason(&flagger, &reason)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::ResolveDispute => f
                 .escrow
                 .try_resolve_dispute()
@@ -567,6 +598,41 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::ExpireDisputeWindow => f
                 .escrow
                 .try_expire_dispute_window()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::ConfigureArbiter => f
+                .escrow
+                .try_configure_arbiter(&ArbiterConfig {
+                    arbiter: Address::generate(&f.env),
+                    negotiation_window_secs: args.max_age_secs,
+                })
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetArbiterConfig => f
+                .escrow
+                .try_get_arbiter_config()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetDisputeContext => f
+                .escrow
+                .try_get_dispute_context()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::EscalateDispute => f
+                .escrow
+                .try_escalate_dispute()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::ArbiterRule => {
+                let outcome = match args.grade_index % 5 {
+                    0 => RulingOutcome::Resume,
+                    1 => RulingOutcome::CancelAndRefund,
+                    2 => RulingOutcome::ForfeitToBuyer,
+                    3 => RulingOutcome::DefaultToCooperative,
+                    _ => RulingOutcome::SplitFunds,
+                };
+                f.escrow
+                    .try_arbiter_rule(&outcome, &args.share_bps)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetPreviousEscrow => f
+                .escrow
+                .try_get_previous_escrow()
                 .is_ok_and(|inner| inner.is_ok()),
             Method::GetStatus => f.escrow.try_get_status().is_ok_and(|inner| inner.is_ok()),
             Method::GetCommitment => f
