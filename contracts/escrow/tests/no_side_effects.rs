@@ -332,6 +332,7 @@ enum Method {
     SetAllocation,
     GetAllocation,
     Lock,
+    ExpireDraft,
     ReleaseAdvance1,
     ClaimAdvance1,
     ReclaimAdvance1,
@@ -342,15 +343,22 @@ enum Method {
     ReadyForDelivery,
     FundRemainder,
     ExpireRemainderWindow,
+    ExpireRemainderWindowWithBounty,
     ReclaimOnNondelivery,
     ExpireDeliveryWindow,
+    ExpireDeliveryWindowWithBounty,
     ConfirmDelivery,
+    FundFloorTopup,
+    ExpireFloorTopupWindow,
     Settle,
     ResolveFxShortfall,
     RefreshFxQuoteStatus,
     FundFxShortfall,
     ExpireFxShortfallWindow,
+    ExpireFxShortfallWindowWithBounty,
     Cancel,
+    CancelWithUnwind,
+    GetUnwindTerms,
     ReassignBuyer,
     FlagDispute,
     ResolveDispute,
@@ -370,6 +378,7 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::SetAllocation),
         Just(Method::GetAllocation),
         Just(Method::Lock),
+        Just(Method::ExpireDraft),
         Just(Method::ReleaseAdvance1),
         Just(Method::ClaimAdvance1),
         Just(Method::ReclaimAdvance1),
@@ -380,15 +389,22 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::ReadyForDelivery),
         Just(Method::FundRemainder),
         Just(Method::ExpireRemainderWindow),
+        Just(Method::ExpireRemainderWindowWithBounty),
         Just(Method::ReclaimOnNondelivery),
         Just(Method::ExpireDeliveryWindow),
+        Just(Method::ExpireDeliveryWindowWithBounty),
         Just(Method::ConfirmDelivery),
+        Just(Method::FundFloorTopup),
+        Just(Method::ExpireFloorTopupWindow),
         Just(Method::Settle),
         Just(Method::ResolveFxShortfall),
         Just(Method::RefreshFxQuoteStatus),
         Just(Method::FundFxShortfall),
         Just(Method::ExpireFxShortfallWindow),
+        Just(Method::ExpireFxShortfallWindowWithBounty),
         Just(Method::Cancel),
+        Just(Method::CancelWithUnwind),
+        Just(Method::GetUnwindTerms),
         Just(Method::ReassignBuyer),
         Just(Method::FlagDispute),
         Just(Method::ResolveDispute),
@@ -478,6 +494,7 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .try_get_allocation()
                 .is_ok_and(|inner| inner.is_ok()),
             Method::Lock => f.escrow.try_lock().is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireDraft => f.escrow.try_expire_draft().is_ok_and(|inner| inner.is_ok()),
             Method::ReleaseAdvance1 => f
                 .escrow
                 .try_release_advance_1()
@@ -518,6 +535,12 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .escrow
                 .try_expire_remainder_window()
                 .is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireRemainderWindowWithBounty => {
+                let keeper = Address::generate(&f.env);
+                f.escrow
+                    .try_expire_remainder_with_bounty(&keeper)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::ReclaimOnNondelivery => f
                 .escrow
                 .try_reclaim_on_nondelivery()
@@ -526,9 +549,23 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .escrow
                 .try_expire_delivery_window()
                 .is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireDeliveryWindowWithBounty => {
+                let keeper = Address::generate(&f.env);
+                f.escrow
+                    .try_expire_delivery_with_bounty(&keeper)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::ConfirmDelivery => f
                 .escrow
                 .try_confirm_delivery(&args.delivered_quantity, &args.grade_index)
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::FundFloorTopup => f
+                .escrow
+                .try_fund_floor_topup()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireFloorTopupWindow => f
+                .escrow
+                .try_expire_floor_topup_window(&None)
                 .is_ok_and(|inner| inner.is_ok()),
             Method::Settle => f.escrow.try_settle().is_ok_and(|inner| inner.is_ok()),
             Method::ResolveFxShortfall => f
@@ -547,7 +584,21 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .escrow
                 .try_expire_fx_shortfall_window()
                 .is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireFxShortfallWindowWithBounty => {
+                let keeper = Address::generate(&f.env);
+                f.escrow
+                    .try_expire_fx_shortfall_with_bounty(&keeper)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::Cancel => f.escrow.try_cancel().is_ok_and(|inner| inner.is_ok()),
+            Method::CancelWithUnwind => f
+                .escrow
+                .try_cancel_with_unwind(&harvestlock_escrow::UnwindTerms::Forgiven)
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetUnwindTerms => f
+                .escrow
+                .try_get_unwind_terms()
+                .is_ok_and(|inner| inner.is_ok()),
             Method::ReassignBuyer => {
                 let new_buyer = Address::generate(&f.env);
                 f.escrow

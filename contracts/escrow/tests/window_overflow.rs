@@ -265,6 +265,9 @@ impl Case {
                 delivery_window_secs: delivery,
                 contracted_quantity: 1_000,
                 grade_price_bps: Vec::from_array(&self.env, GRADE_PRICE_BPS),
+                floor_price_per_unit: 0,
+                caller_bounty_bps: 0,
+                draft_expiry_secs: 0,
             },
             &None,
         );
@@ -294,6 +297,9 @@ impl Case {
                 delivery_window_secs: DELIVERY_WINDOW,
                 contracted_quantity: 1_000,
                 grade_price_bps: Vec::from_array(&self.env, GRADE_PRICE_BPS),
+                floor_price_per_unit: 0,
+                caller_bounty_bps: 0,
+                draft_expiry_secs: 0,
             },
             &Some(OracleConfig {
                 oracle_contract: oracle_id,
@@ -367,6 +373,9 @@ proptest! {
                     delivery_window_secs: w,
                     contracted_quantity: 1_000,
                     grade_price_bps: Vec::from_array(&c.env, GRADE_PRICE_BPS),
+                    floor_price_per_unit: 0,
+                    caller_bounty_bps: 0,
+                    draft_expiry_secs: 0,
                 },
                 &None,
             ))
@@ -619,6 +628,9 @@ fn initialize_refuses_every_one_second_overflow() {
                     delivery_window_secs: w,
                     contracted_quantity: 1_000,
                     grade_price_bps: Vec::from_array(&c.env, GRADE_PRICE_BPS),
+                    floor_price_per_unit: 0,
+                    caller_bounty_bps: 0,
+                    draft_expiry_secs: 0,
                 },
                 &None,
             ))

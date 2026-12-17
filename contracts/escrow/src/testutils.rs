@@ -104,6 +104,9 @@ pub struct Terms {
     pub delivery_window_secs: u64,
     pub contracted_quantity: u32,
     pub grade_price_bps: [u32; GRADE_SCHEDULE_LEN],
+    pub floor_price_per_unit: i128,
+    pub caller_bounty_bps: u32,
+    pub draft_expiry_secs: u64,
 }
 
 impl Default for Terms {
@@ -117,6 +120,9 @@ impl Default for Terms {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: GRADE_PRICE_BPS,
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         }
     }
 }
@@ -149,6 +155,24 @@ impl Terms {
         self.delivery_window_secs = delivery_window_secs;
         self
     }
+
+    /// Minimum payout per delivered unit in settlement-token units (#451).
+    pub fn floor_price_per_unit(mut self, floor_price_per_unit: i128) -> Self {
+        self.floor_price_per_unit = floor_price_per_unit;
+        self
+    }
+
+    /// Caller bounty in basis points for permissionless terminal expiry calls (#453).
+    pub fn caller_bounty_bps(mut self, caller_bounty_bps: u32) -> Self {
+        self.caller_bounty_bps = caller_bounty_bps;
+        self
+    }
+
+    /// Optional lifetime (seconds) for an unlocked `Draft` commitment (#454).
+    pub fn draft_expiry_secs(mut self, draft_expiry_secs: u64) -> Self {
+        self.draft_expiry_secs = draft_expiry_secs;
+        self
+    }
 }
 
 /// [`Terms`] as the single agreed-terms struct `initialize` takes (#270) —
@@ -164,6 +188,9 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         delivery_window_secs: terms.delivery_window_secs,
         contracted_quantity: terms.contracted_quantity,
         grade_price_bps: Vec::from_array(env, terms.grade_price_bps),
+        floor_price_per_unit: terms.floor_price_per_unit,
+        caller_bounty_bps: terms.caller_bounty_bps,
+        draft_expiry_secs: terms.draft_expiry_secs,
     }
 }
 

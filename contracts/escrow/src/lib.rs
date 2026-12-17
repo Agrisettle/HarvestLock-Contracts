@@ -247,6 +247,13 @@ pub const MAX_TOTAL_AMOUNT: i128 = i128::MAX / 10_000;
 /// See `Error::DisputeCapReached`.
 pub const MAX_DISPUTE_FLAGS: u32 = 3;
 
+/// Maximum caller bounty in basis points allowed on permissionless terminal
+/// expiry calls (#453). Capped at 100 bps (1.00% of the swept balance) so a
+/// keeper can cover transaction fees without materially reducing the
+/// beneficiary's recovery or encouraging predatory extraction. Default is `0`
+/// (disabled). See `Error::InvalidCallerBounty`.
+pub const MAX_CALLER_BOUNTY_BPS: u32 = 100;
+
 /// The lifecycle state of a commitment. Advances monotonically through the
 /// main sequence; `Disputed` is a re-entrant pause; `Settled`, `Cancelled`,
 /// `Defaulted`, and `Forfeited` are terminal states from which no further
@@ -534,6 +541,43 @@ pub enum Error {
     /// `extend_delivery_deadline` was asked to move the deadline backwards
     /// or leave it unchanged.
     DeliveryDeadlineNotExtended = 48,
+    /// `initialize`'s `floor_price_per_unit` was negative or exceeded
+    /// `total_amount` (#451).
+    InvalidFloorPrice = 49,
+    /// `settle` called while a computed floor-price top-up has not been
+    /// funded by the buyer (#451).
+    FloorTopupUnfunded = 50,
+    /// `fund_floor_topup` or `expire_floor_topup_window` called when no
+    /// floor-price top-up is required (`floor_topup_amount == 0`) (#451).
+    NoFloorTopup = 51,
+    /// `fund_floor_topup` or `expire_floor_topup_window` called after the
+    /// floor-price top-up has already been funded (#451).
+    FloorTopupAlreadyFunded = 52,
+    /// `fund_floor_topup` called strictly after `floor_topup_deadline`
+    /// (`now > floor_topup_deadline`) (#451).
+    FloorTopupWindowPassed = 53,
+    /// `expire_floor_topup_window` called at or before `floor_topup_deadline`
+    /// (`now <= floor_topup_deadline`) (#451).
+    FloorTopupWindowNotPassed = 54,
+    /// `cancel_with_unwind` received invalid unwind terms — e.g.
+    /// `RepaidByDate` not strictly in the future (`date <= now`), or
+    /// `OffsetAgainstSuccessor` pointing at this escrow contract itself (#452).
+    InvalidUnwindTerms = 55,
+    /// `initialize`'s `caller_bounty_bps` exceeded `MAX_CALLER_BOUNTY_BPS`
+    /// (#453).
+    InvalidCallerBounty = 56,
+    /// A bounty-enabled expiry call was passed this escrow contract's own
+    /// address as the bounty recipient (#453).
+    InvalidBountyRecipient = 57,
+    /// `expire_draft` called on a commitment initialized without a draft
+    /// expiry (`draft_expiry_secs == 0`) (#454).
+    DraftExpiryNotSet = 58,
+    /// `expire_draft` called at or before `draft_deadline`
+    /// (`now <= draft_deadline`) (#454).
+    DraftNotExpired = 59,
+    /// `lock` called strictly after `draft_deadline` (`now > draft_deadline`
+    /// when a draft expiry is configured) (#454).
+    DraftExpired = 60,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -552,6 +596,30 @@ pub enum DataKey {
     /// Present only when `initialize`'s `oracle_config` was `Some` —
     /// absence means this commitment needs no currency conversion.
     OracleConfig,
+    /// Present only when `cancel_with_unwind` has run (#452) — records the
+    /// mutually agreed treatment of already-claimed advances.
+    UnwindTerms,
+}
+
+/// How already-claimed advances are treated when a commitment is mutually
+/// cancelled via [`EscrowContract::cancel_with_unwind`] (PRD §7, #452).
+///
+/// Remaining unclaimed escrow still held by the contract always returns to the
+/// buyer immediately; this schedule records the agreed disposition of advances
+/// that already left escrow, with **no reputation penalty** to either party.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnwindTerms {
+    /// Already-claimed advances are forgiven; the cooperative retains them
+    /// with no further obligation.
+    Forgiven,
+    /// Already-claimed advances are credited/offset against the named
+    /// successor commitment contract.
+    OffsetAgainstSuccessor(Address),
+    /// Already-claimed advances will be repaid off-chain by the given Unix
+    /// timestamp (seconds). Must be strictly greater than the current ledger
+    /// timestamp at cancellation time.
+    RepaidByDate(u64),
 }
 
 /// Which Reflector oracle instance and asset symbol `oracle_rate` and
@@ -909,6 +977,27 @@ pub struct Commitment {
     /// (unanimous consent) does not — good-faith resolution should not
     /// shorten the window for future disputes.
     pub dispute_count: u32,
+
+    /// Minimum guaranteed payout per delivered unit in the settlement token's
+    /// smallest units, regardless of attested grade (#451). `0` = disabled.
+    pub floor_price_per_unit: i128,
+    /// Additional buyer top-up owed at settlement because the floor-price
+    /// guarantee exceeds what is currently escrowed (#451). `0` when no
+    /// top-up is owed.
+    pub floor_topup_amount: i128,
+    /// `true` once `fund_floor_topup` has paid `floor_topup_amount`, or when
+    /// no floor top-up is required (#451).
+    pub floor_topup_funded: bool,
+    /// Inclusive deadline (`now + remainder_window_secs`) by which the buyer
+    /// must fund `floor_topup_amount` (#451). `0` when `floor_topup_amount == 0`.
+    pub floor_topup_deadline: u64,
+    /// Caller bounty in basis points (`0..=MAX_CALLER_BOUNTY_BPS`) paid out of
+    /// swept balances on permissionless terminal expiry calls (#453).
+    pub caller_bounty_bps: u32,
+    /// Absolute deadline (`created_at + draft_expiry_secs`) strictly after
+    /// which an unlocked `Draft` may be closed permissionlessly via
+    /// `expire_draft` (#454). `0` means no draft expiry was configured.
+    pub draft_deadline: u64,
 }
 
 /// The invariants the state machine is allowed to rely on (#225), every one
@@ -1005,6 +1094,28 @@ impl Commitment {
             self.delivery_deadline >= self.created_at,
             "invariant: delivery_deadline < created_at"
         );
+        // Floor price is non-negative and bounded by total_amount (#451).
+        assert!(
+            self.floor_price_per_unit >= 0 && self.floor_price_per_unit <= self.total_amount,
+            "invariant: floor_price_per_unit out of range"
+        );
+        // A floor top-up exists iff it has a deadline to cure it by (#451).
+        assert!(
+            (self.floor_topup_amount > 0) == (self.floor_topup_deadline != 0),
+            "invariant: floor_topup_amount > 0 iff floor_topup_deadline != 0"
+        );
+        // Caller bounty never exceeds the protocol cap (#453).
+        assert!(
+            self.caller_bounty_bps <= MAX_CALLER_BOUNTY_BPS,
+            "invariant: caller_bounty_bps > MAX_CALLER_BOUNTY_BPS"
+        );
+        // If a draft expiry is configured, it is strictly after creation (#454).
+        if self.draft_deadline != 0 {
+            assert!(
+                self.draft_deadline > self.created_at,
+                "invariant: draft_deadline <= created_at"
+            );
+        }
     }
 }
 
@@ -1021,7 +1132,13 @@ impl Commitment {
 /// must recompute the absolute deadline as `created_at +
 /// terms.delivery_window_secs`; that is the only field whose meaning
 /// moved, and every other field kept its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 2;
+///
+/// **Version 3 (#451, #453, #454)**: `CommitmentTerms` gained
+/// `floor_price_per_unit`, `caller_bounty_bps`, and `draft_expiry_secs`
+/// (all defaulting to `0` for backwards compatibility), and
+/// `CommitmentFunding` gained `floor_topup_amount`, `floor_topup_funded`,
+/// and `floor_topup_deadline`.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 3;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -1077,6 +1194,17 @@ pub struct CommitmentTerms {
     /// (10_000 = full price). Non-empty, at most `MAX_GRADE_ENTRIES`
     /// entries, every entry <= 10_000.
     pub grade_price_bps: Vec<u32>,
+    /// Minimum guaranteed payout per delivered unit in the settlement token's
+    /// smallest units, regardless of attested grade (#451). `0` disables the
+    /// floor price. Must be in `0..=total_amount`.
+    pub floor_price_per_unit: i128,
+    /// Caller bounty in basis points paid out of swept balances on
+    /// permissionless terminal expiry calls (#453). `0` disables bounties;
+    /// must be `<= MAX_CALLER_BOUNTY_BPS`.
+    pub caller_bounty_bps: u32,
+    /// Optional lifetime (in seconds) for an unlocked `Draft` commitment
+    /// (#454). `0` disables draft expiry.
+    pub draft_expiry_secs: u64,
 }
 
 /// One advance tranche's claim state. `deadline == 0` means not opened yet.
@@ -1096,12 +1224,19 @@ pub struct CommitmentTranches {
 }
 
 /// Two-phase funding state: the deposit is escrowed by `lock`, the remainder
-/// by `fund_remainder` once `ready_for_delivery` opens its window.
+/// by `fund_remainder` once `ready_for_delivery` opens its window, and any
+/// floor-price top-up by `fund_floor_topup`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitmentFunding {
     pub remainder_deadline: u64,
     pub remainder_funded: bool,
+    /// Additional floor-price top-up owed by the buyer (`0` when none is owed).
+    pub floor_topup_amount: i128,
+    /// `true` once the floor-price top-up has been funded.
+    pub floor_topup_funded: bool,
+    /// Inclusive deadline for funding the floor-price top-up (`0` when none).
+    pub floor_topup_deadline: u64,
 }
 
 /// The warehouse operator's delivery attestation, consumed by `settle`.
@@ -1203,6 +1338,13 @@ impl CommitmentView {
                 delivery_window_secs: c.delivery_deadline - c.created_at,
                 contracted_quantity: c.contracted_quantity,
                 grade_price_bps: c.grade_price_bps.clone(),
+                floor_price_per_unit: c.floor_price_per_unit,
+                caller_bounty_bps: c.caller_bounty_bps,
+                draft_expiry_secs: if c.draft_deadline == 0 {
+                    0
+                } else {
+                    c.draft_deadline - c.created_at
+                },
             },
             tranches: CommitmentTranches {
                 advance1: TrancheView {
@@ -1219,6 +1361,9 @@ impl CommitmentView {
             funding: CommitmentFunding {
                 remainder_deadline: c.remainder_deadline,
                 remainder_funded: c.remainder_funded,
+                floor_topup_amount: c.floor_topup_amount,
+                floor_topup_funded: c.floor_topup_funded,
+                floor_topup_deadline: c.floor_topup_deadline,
             },
             delivery: CommitmentDelivery {
                 delivered_quantity: c.delivered_quantity,
@@ -1433,6 +1578,67 @@ pub struct OracleConfigReplaced {
     pub new_oracle_contract: Address,
 }
 
+/// Emitted when a floor-price guarantee requires a buyer top-up before
+/// `settle` can run (#451).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FloorTopupRequired {
+    /// Additional amount the buyer must transfer into escrow.
+    pub amount: i128,
+    /// Inclusive deadline (`now + remainder_window_secs`) to call `fund_floor_topup`.
+    pub deadline: u64,
+}
+
+/// Emitted by `fund_floor_topup` after the buyer's floor-price top-up lands (#451).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FloorTopupFunded {
+    /// The buyer who funded the top-up.
+    pub from: Address,
+    /// Top-up amount transferred into escrow.
+    pub amount: i128,
+}
+
+/// Emitted by `cancel_with_unwind` when both parties mutually cancel with the
+/// PRD §7 defined unwind schedule (#452). Off-chain reputation reporting
+/// treats this outcome as **no penalty** to either party.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CancelledWithUnwind {
+    /// Agreed treatment of already-claimed advances.
+    pub unwind: UnwindTerms,
+    /// Total advance amount already claimed by the cooperative at cancellation.
+    pub claimed_advances: i128,
+    /// Remaining escrowed balance returned to the buyer.
+    pub returned_escrow: i128,
+}
+
+/// Emitted when a permissionless terminal expiry call pays a caller bounty
+/// out of the swept balance (#453). Not emitted when `caller_bounty_bps == 0`
+/// or when the computed bounty rounds to zero.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CallerBountyPaid {
+    /// Short symbol naming the expiry path (`exp_rem`, `exp_fx`, `exp_del`, `exp_flr`).
+    #[topic]
+    pub reason: Symbol,
+    /// Recipient address supplied by the permissionless caller.
+    pub caller: Address,
+    /// Bounty amount transferred to `caller` out of the swept balance.
+    pub amount: i128,
+}
+
+/// Emitted by `expire_draft` when an unlocked `Draft` commitment is closed
+/// strictly past its `draft_deadline` (#454).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DraftExpired {
+    /// The expired draft deadline timestamp.
+    pub draft_deadline: u64,
+    /// Whether a pre-lock allocation ledger entry was removed from persistent storage.
+    pub allocation_released: bool,
+}
+
 /// The pre-delivery range: every status `cancel` and `reassign_buyer`
 /// accept. Past `Delivered` the buyer no longer gates any remaining action,
 /// so moving a position or unwinding the deal there would be a no-op
@@ -1502,6 +1708,7 @@ const LOCKED_THROUGH_DELIVERED: &[Status] = &[
 enum Method {
     SetAllocation,
     Lock,
+    ExpireDraft,
     ExtendDeliveryDeadline,
     ReleaseAdvance1,
     ClaimAdvance1,
@@ -1516,6 +1723,8 @@ enum Method {
     ReclaimOnNondelivery,
     ExpireDeliveryWindow,
     ConfirmDelivery,
+    FundFloorTopup,
+    ExpireFloorTopupWindow,
     Settle,
     ResolveFxShortfall,
     RefreshFxQuoteStatus,
@@ -1523,6 +1732,7 @@ enum Method {
     FundFxShortfall,
     ExpireFxShortfallWindow,
     Cancel,
+    CancelWithUnwind,
     ReassignBuyer,
     ReassignOperator,
     FlagDispute,
@@ -1540,7 +1750,7 @@ impl Method {
     /// impossible to exercise.
     const fn allowed_from(self) -> Option<&'static [Status]> {
         match self {
-            Method::SetAllocation | Method::Lock => Some(&[Status::Draft]),
+            Method::SetAllocation | Method::Lock | Method::ExpireDraft => Some(&[Status::Draft]),
             Method::ExtendDeliveryDeadline => Some(LOCKED_THROUGH_READY),
             Method::ReleaseAdvance1 => Some(&[Status::Locked]),
             Method::MarkCheckpoint => Some(&[Status::Advance1Released]),
@@ -1557,12 +1767,17 @@ impl Method {
                 Some(LOCKED_THROUGH_READY)
             }
             Method::Settle
+            | Method::FundFloorTopup
+            | Method::ExpireFloorTopupWindow
             | Method::ResolveFxShortfall
             | Method::RefreshFxQuoteStatus
             | Method::ReplaceOracleConfig
             | Method::FundFxShortfall
             | Method::ExpireFxShortfallWindow => Some(&[Status::Delivered]),
-            Method::Cancel | Method::ReassignBuyer | Method::ReassignOperator => Some(PRE_DELIVERY),
+            Method::Cancel
+            | Method::CancelWithUnwind
+            | Method::ReassignBuyer
+            | Method::ReassignOperator => Some(PRE_DELIVERY),
             Method::FlagDispute => Some(LOCKED_THROUGH_DELIVERED),
             Method::ResolveDispute | Method::ExpireDisputeWindow => Some(&[Status::Disputed]),
         }
@@ -1682,6 +1897,9 @@ impl EscrowContract {
             delivery_window_secs,
             contracted_quantity,
             grade_price_bps,
+            floor_price_per_unit,
+            caller_bounty_bps,
+            draft_expiry_secs,
         } = terms;
         if env.storage().instance().has(&DataKey::Commitment) {
             return Err(Error::AlreadyInitialized);
@@ -1709,6 +1927,12 @@ impl EscrowContract {
         if grade_price_bps.len() > MAX_GRADE_ENTRIES {
             return Err(Error::GradeScheduleTooLong);
         }
+        if floor_price_per_unit < 0 || floor_price_per_unit > total_amount {
+            return Err(Error::InvalidFloorPrice);
+        }
+        if caller_bounty_bps > MAX_CALLER_BOUNTY_BPS {
+            return Err(Error::InvalidCallerBounty);
+        }
         if let Some(oc) = &oracle_config {
             if oc.max_age_secs == 0 {
                 return Err(Error::InvalidOracleConfig);
@@ -1727,9 +1951,16 @@ impl EscrowContract {
                 return Err(Error::InvalidOracleConfig);
             }
         }
+        let created_at = env.ledger().timestamp();
+        let draft_deadline = if draft_expiry_secs == 0 {
+            0
+        } else {
+            created_at
+                .checked_add(draft_expiry_secs)
+                .ok_or(Error::InvalidWindow)?
+        };
         buyer.require_auth();
 
-        let created_at = env.ledger().timestamp();
         let commitment = Commitment {
             buyer,
             cooperative,
@@ -1767,6 +1998,12 @@ impl EscrowContract {
             dispute_pre_status: Status::Draft,
             dispute_deadline: 0,
             dispute_count: 0,
+            floor_price_per_unit,
+            floor_topup_amount: 0,
+            floor_topup_funded: false,
+            floor_topup_deadline: 0,
+            caller_bounty_bps,
+            draft_deadline,
         };
         // Through `save` like every other write, so the initial state is
         // covered by the same test-build invariant checker (#225) — the
@@ -2046,6 +2283,45 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// Draft -> Cancelled. Permissionless expiry path that closes an unlocked
+    /// `Draft` commitment strictly after `draft_deadline` (#454).
+    ///
+    /// No auth required — permissionless: no funds were ever escrowed in
+    /// `Draft`, and the outcome depends solely on whether `draft_deadline` has
+    /// strictly passed (`now > draft_deadline`). At `now == draft_deadline`,
+    /// this refuses with `DraftNotExpired` while `lock` remains legal.
+    ///
+    /// If the cooperative previously recorded a pre-lock allocation ledger via
+    /// `set_allocation`, this removes `DataKey::Allocation` from persistent
+    /// storage so no abandoned allocation reservation lingers on-chain.
+    /// Emits `StatusChanged` (`Draft -> Cancelled`) and `DraftExpired`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Draft`.
+    /// - [`Error::DraftExpiryNotSet`] — initialized with `draft_expiry_secs == 0`.
+    /// - [`Error::DraftNotExpired`] — `now <= draft_deadline`.
+    pub fn expire_draft(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_expire_draft(&c, env.ledger().timestamp())?;
+
+        let allocation_released = env.storage().persistent().has(&DataKey::Allocation);
+        if allocation_released {
+            env.storage().persistent().remove(&DataKey::Allocation);
+        }
+
+        let draft_deadline = c.draft_deadline;
+        Self::set_status(&env, &mut c, Status::Cancelled);
+        Self::save(&env, &c);
+        DraftExpired {
+            draft_deadline,
+            allocation_released,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Locked -> Advance1Released. Opens tranche 1's claim window — does
     /// **not** move funds. The cooperative claims via `claim_advance_1`,
     /// or the buyer reclaims via `reclaim_advance_1` after the window
@@ -2317,25 +2593,31 @@ impl EscrowContract {
     /// `RemainderAlreadyFunded` — the buyer can never be defaulted for not
     /// sending zero tokens.
     pub fn expire_remainder_window(env: Env) -> Result<(), Error> {
-        let mut c = Self::load(&env)?;
-        Self::can_expire_remainder_window(&c, env.ledger().timestamp())?;
+        Self::do_expire_remainder_window(&env, None)
+    }
 
-        // Effects before interaction — see `lock`'s comment for why.
-        Self::set_status(&env, &mut c, Status::Defaulted);
-        Self::save(&env, &c);
-
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = token_client.balance(&env.current_contract_address());
-        if balance > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.cooperative, &balance);
-            Payout {
-                reason: symbol_short!("exp_rem"),
-                to: c.cooperative.clone(),
-                amount: balance,
-            }
-            .publish(&env);
-        }
-        Ok(())
+    /// Permissionless buyer-default expiry with optional caller bounty (#453).
+    ///
+    /// Same guard and terminal transition (`ReadyForDelivery -> Defaulted`) as
+    /// [`Self::expire_remainder_window`], plus pays `caller_bounty_bps` of the
+    /// swept escrow balance to `caller` when `caller_bounty_bps > 0` (capped at
+    /// `MAX_CALLER_BOUNTY_BPS`). When `caller_bounty_bps == 0`, zero bounty is
+    /// paid and 100% of the balance goes to the cooperative — identical to
+    /// `expire_remainder_window`.
+    ///
+    /// Permissionless — no auth required. The exact-boundary guard
+    /// (`now > remainder_deadline`) ensures a keeper can never trigger a sweep
+    /// before the buyer's inclusive funding window closes.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `ReadyForDelivery`.
+    /// - [`Error::RemainderAlreadyFunded`] — remainder was already funded.
+    /// - [`Error::RemainderWindowNotPassed`] — `now <= remainder_deadline`.
+    /// - [`Error::InvalidBountyRecipient`] — `caller` is this escrow contract itself.
+    pub fn expire_remainder_with_bounty(env: Env, caller: Address) -> Result<(), Error> {
+        Self::do_expire_remainder_window(&env, Some(caller))
     }
 
     /// The seller-non-delivery path: `delivery_deadline` has *strictly*
@@ -2383,25 +2665,28 @@ impl EscrowContract {
     /// `delivery_deadline + remainder_window_secs` (the grace period).
     /// Without this hatch, a lost buyer key would lock funds forever.
     pub fn expire_delivery_window(env: Env) -> Result<(), Error> {
-        let mut c = Self::load(&env)?;
-        Self::can_expire_delivery_window(&c, env.ledger().timestamp())?;
+        Self::do_expire_delivery_window(&env, None)
+    }
 
-        // Effects before interaction — see `lock`'s comment for why.
-        Self::set_status(&env, &mut c, Status::Forfeited);
-        Self::save(&env, &c);
-
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = token_client.balance(&env.current_contract_address());
-        if balance > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.buyer, &balance);
-            Payout {
-                reason: symbol_short!("exp_del"),
-                to: c.buyer.clone(),
-                amount: balance,
-            }
-            .publish(&env);
-        }
-        Ok(())
+    /// Permissionless forfeiture fallback with optional caller bounty (#453).
+    ///
+    /// Same guard (`now > delivery_deadline + remainder_window_secs`) and
+    /// terminal transition (`Forfeited`) as [`Self::expire_delivery_window`],
+    /// plus pays `caller_bounty_bps` of the swept balance to `caller` when
+    /// configured. Because the grace window gives the buyer a full
+    /// `remainder_window_secs` to call `reclaim_on_nondelivery` without paying
+    /// a bounty, keepers cannot front-run an active buyer.
+    ///
+    /// Permissionless — no auth required.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Locked`..=`ReadyForDelivery`.
+    /// - [`Error::DeliveryGraceWindowNotPassed`] — `now <= delivery_deadline + remainder_window_secs`.
+    /// - [`Error::InvalidBountyRecipient`] — `caller` is this escrow contract itself.
+    pub fn expire_delivery_with_bounty(env: Env, caller: Address) -> Result<(), Error> {
+        Self::do_expire_delivery_window(&env, Some(caller))
     }
 
     /// ReadyForDelivery -> Delivered. Warehouse-operator-attested, same
@@ -2478,7 +2763,8 @@ impl EscrowContract {
         // the rate — `resolve_fx_shortfall` will fall back to reading a fresh
         // quote. This keeps `confirm_delivery` from blocking delivery when the
         // oracle is temporarily unavailable.
-        if env.storage().instance().has(&DataKey::OracleConfig) {
+        let has_oracle = env.storage().instance().has(&DataKey::OracleConfig);
+        if has_oracle {
             let oracle_config: OracleConfig = env
                 .storage()
                 .instance()
@@ -2498,6 +2784,17 @@ impl EscrowContract {
                 }
             }
         }
+        // #451: if a floor price is active on a non-oracle deal and tranches
+        // are already resolved, check whether escrowed funds cover the floor
+        // obligation; if not, open a remainder-style top-up window.
+        let floor_topup_event =
+            if !has_oracle && c.floor_price_per_unit > 0 && Self::tranches_resolved(&c).is_ok() {
+                let bal =
+                    token::Client::new(&env, &c.token).balance(&env.current_contract_address());
+                Self::maybe_open_floor_topup(&env, &mut c, bal)?
+            } else {
+                None
+            };
         Self::set_status(&env, &mut c, Status::Delivered);
         Self::save(&env, &c);
         DeliveryConfirmed {
@@ -2506,6 +2803,78 @@ impl EscrowContract {
             settlement_bps: c.settlement_bps,
         }
         .publish(&env);
+        if let Some((amount, deadline)) = floor_topup_event {
+            FloorTopupRequired { amount, deadline }.publish(&env);
+        }
+        Ok(())
+    }
+
+    /// Buyer funds the floor-price top-up owed before `settle` can run (#451).
+    ///
+    /// Requires buyer auth (`c.buyer.require_auth()`). Deadline-inclusive
+    /// (`now <= floor_topup_deadline`), matching `fund_remainder` and
+    /// `fund_fx_shortfall`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::NoFloorTopup`] — no floor top-up is owed.
+    /// - [`Error::FloorTopupAlreadyFunded`] — floor top-up was already funded.
+    /// - [`Error::FloorTopupWindowPassed`] — `now > floor_topup_deadline`.
+    pub fn fund_floor_topup(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_fund_floor_topup(&c, env.ledger().timestamp())?;
+        c.buyer.require_auth();
+
+        let amount = c.floor_topup_amount;
+        c.floor_topup_funded = true;
+        Self::save(&env, &c);
+
+        token::Client::new(&env, &c.token).transfer(
+            &c.buyer,
+            env.current_contract_address(),
+            &amount,
+        );
+        FloorTopupFunded {
+            from: c.buyer.clone(),
+            amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Permissionless buyer-default expiry when a floor-price top-up goes
+    /// unfunded past `floor_topup_deadline` (#451, #453).
+    ///
+    /// Permissionless — no auth required. Strictly deadline-exclusive
+    /// (`now > floor_topup_deadline`). Sweeps the contract's current balance
+    /// to the cooperative (paying optional `caller_bounty_bps` to `caller` if
+    /// `Some`) and transitions `Delivered -> Defaulted`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::NoFloorTopup`] — no floor top-up is owed.
+    /// - [`Error::FloorTopupAlreadyFunded`] — floor top-up was already funded.
+    /// - [`Error::FloorTopupWindowNotPassed`] — `now <= floor_topup_deadline`.
+    /// - [`Error::InvalidBountyRecipient`] — `caller` is this escrow contract itself.
+    pub fn expire_floor_topup_window(env: Env, caller: Option<Address>) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_expire_floor_topup_window(&c, env.ledger().timestamp())?;
+        Self::validate_bounty_recipient(&env, &caller)?;
+
+        Self::set_status(&env, &mut c, Status::Defaulted);
+        Self::save(&env, &c);
+
+        Self::sweep_with_optional_bounty(
+            &env,
+            &c,
+            &c.cooperative,
+            symbol_short!("exp_flr"),
+            caller,
+        );
         Ok(())
     }
 
@@ -2568,7 +2937,7 @@ impl EscrowContract {
         let adjusted_total = if has_oracle {
             c.fx_adjusted_total
         } else {
-            Self::bps_amount(c.total_amount, c.settlement_bps)
+            Self::bps_amount(c.total_amount, c.settlement_bps).max(Self::floor_amount(&c))
         };
         let claimed_by_coop = Self::claimed_by_coop(&c);
         let owed_from_remainder = (adjusted_total - claimed_by_coop).max(0);
@@ -2708,18 +3077,37 @@ impl EscrowContract {
         // cost is flooring once at 7-decimal precision before scaling.
         let fx_in_denominated_decimals =
             Self::checked_fx_conversion(ngn_owed, rate.price, oracle_decimals)?;
-        let fx_adjusted_total = if token_decimals >= 7 {
-            fx_in_denominated_decimals * 10i128.pow(token_decimals - 7)
+        let fx_converted = if token_decimals >= 7 {
+            fx_in_denominated_decimals
+                .checked_mul(
+                    10i128
+                        .checked_pow(token_decimals - 7)
+                        .ok_or(Error::OracleConversionOutOfRange)?,
+                )
+                .ok_or(Error::OracleConversionOutOfRange)?
         } else {
-            fx_in_denominated_decimals / 10i128.pow(7 - token_decimals)
+            fx_in_denominated_decimals
+                / 10i128
+                    .checked_pow(7 - token_decimals)
+                    .ok_or(Error::OracleConversionOutOfRange)?
         };
+        // #451: floor price guarantees at least `min(floor_price_per_unit *
+        // delivered_quantity, total_amount)` even when FX or grade drops below.
+        let floor_total = Self::floor_amount(&c);
+        let fx_adjusted_total = fx_converted.max(floor_total);
 
         let claimed_by_coop = Self::claimed_by_coop(&c);
         // Reclaimed tranches were returned to the buyer and are no longer in
         // escrow, so the coop has no claim on them; subtract them so we do not
         // charge the buyer a shortfall for funds they already recovered.
         let reclaimed_by_buyer = Self::reclaimed_by_buyer(&c);
-        let owed_from_remainder = (fx_adjusted_total - claimed_by_coop - reclaimed_by_buyer).max(0);
+        let fx_owed = (fx_converted - claimed_by_coop - reclaimed_by_buyer).max(0);
+        let floor_owed = if c.floor_price_per_unit > 0 {
+            (floor_total - claimed_by_coop).max(0)
+        } else {
+            0
+        };
+        let owed_from_remainder = fx_owed.max(floor_owed);
         let available_balance =
             token::Client::new(&env, &c.token).balance(&env.current_contract_address());
         let shortfall = (owed_from_remainder - available_balance).max(0);
@@ -2877,25 +3265,31 @@ impl EscrowContract {
     /// outcome doesn't depend on who calls it, only on whether the
     /// deadline has passed.
     pub fn expire_fx_shortfall_window(env: Env) -> Result<(), Error> {
-        let mut c = Self::load(&env)?;
-        Self::can_expire_fx_shortfall_window(&c, env.ledger().timestamp())?;
+        Self::do_expire_fx_shortfall_window(&env, None)
+    }
 
-        // Effects before interaction — see `lock`'s comment for why.
-        Self::set_status(&env, &mut c, Status::Defaulted);
-        Self::save(&env, &c);
-
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = token_client.balance(&env.current_contract_address());
-        if balance > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.cooperative, &balance);
-            Payout {
-                reason: symbol_short!("exp_fx"),
-                to: c.cooperative.clone(),
-                amount: balance,
-            }
-            .publish(&env);
-        }
-        Ok(())
+    /// Permissionless FX-shortfall buyer-default expiry with optional caller
+    /// bounty (#453).
+    ///
+    /// Same guard (`now > fx_shortfall_deadline`) and terminal transition
+    /// (`Delivered -> Defaulted`) as [`Self::expire_fx_shortfall_window`], plus
+    /// pays `caller_bounty_bps` of the swept balance to `caller` when
+    /// `caller_bounty_bps > 0`. Zero-bounty behavior is identical to
+    /// `expire_fx_shortfall_window`.
+    ///
+    /// Permissionless — no auth required.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::FxNotResolved`] — `resolve_fx_shortfall` has not run.
+    /// - [`Error::NoFxShortfall`] — resolved shortfall was zero.
+    /// - [`Error::FxShortfallAlreadyFunded`] — shortfall was already funded.
+    /// - [`Error::FxShortfallWindowNotPassed`] — `now <= fx_shortfall_deadline`.
+    /// - [`Error::InvalidBountyRecipient`] — `caller` is this escrow contract itself.
+    pub fn expire_fx_shortfall_with_bounty(env: Env, caller: Address) -> Result<(), Error> {
+        Self::do_expire_fx_shortfall_window(&env, Some(caller))
     }
 
     /// Mutual cancellation — PRD §7: "Defined unwind: advance settled per
@@ -2941,6 +3335,80 @@ impl EscrowContract {
             .publish(&env);
         }
         Ok(())
+    }
+
+    /// Mutual cancellation with the PRD §7 defined unwind schedule (#452).
+    ///
+    /// Requires **both** the buyer's and the cooperative's auth in the same
+    /// call (deduplicated via `require_once_each`). Reachable from the same
+    /// pre-delivery states as `cancel` (`Draft` through `ReadyForDelivery`).
+    ///
+    /// Records `unwind` (how already-claimed advances are treated:
+    /// [`UnwindTerms::Forgiven`], [`UnwindTerms::OffsetAgainstSuccessor`], or
+    /// [`UnwindTerms::RepaidByDate`]) in instance storage, transitions the
+    /// commitment to `Status::Cancelled`, returns all remaining escrowed funds
+    /// to the buyer (same balance conservation as `cancel`), and emits
+    /// `StatusChanged`, `Payout` (when balance > 0), and `CancelledWithUnwind`.
+    /// Off-chain reputation reporting treats this outcome as **no penalty** to
+    /// either party (`docs/terminal-outcomes.md` & `docs/events.md`).
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Draft`..=`ReadyForDelivery`.
+    /// - [`Error::InvalidUnwindTerms`] — `RepaidByDate(ts)` is not strictly in
+    ///   the future (`ts <= now`), or `OffsetAgainstSuccessor(addr)` points to
+    ///   this escrow contract itself.
+    pub fn cancel_with_unwind(env: Env, unwind: UnwindTerms) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_cancel_with_unwind(&c)?;
+        match &unwind {
+            UnwindTerms::Forgiven => {}
+            UnwindTerms::OffsetAgainstSuccessor(successor) => {
+                if *successor == env.current_contract_address() {
+                    return Err(Error::InvalidUnwindTerms);
+                }
+            }
+            UnwindTerms::RepaidByDate(repay_by) => {
+                if *repay_by <= env.ledger().timestamp() {
+                    return Err(Error::InvalidUnwindTerms);
+                }
+            }
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        let claimed_advances = Self::claimed_by_coop(&c);
+        env.storage().instance().set(&DataKey::UnwindTerms, &unwind);
+        Self::set_status(&env, &mut c, Status::Cancelled);
+        Self::save(&env, &c);
+
+        let token_client = token::Client::new(&env, &c.token);
+        let balance = token_client.balance(&env.current_contract_address());
+        if balance > 0 {
+            token_client.transfer(&env.current_contract_address(), &c.buyer, &balance);
+            Payout {
+                reason: symbol_short!("cancel"),
+                to: c.buyer.clone(),
+                amount: balance,
+            }
+            .publish(&env);
+        }
+        CancelledWithUnwind {
+            unwind,
+            claimed_advances,
+            returned_escrow: balance,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Returns the unwind schedule recorded by `cancel_with_unwind`, if any
+    /// (#452).
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_unwind_terms(env: Env) -> Result<Option<UnwindTerms>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::UnwindTerms))
     }
 
     /// Buyer-position assignability (PRD §4.8): transfers `buyer` to
@@ -3224,17 +3692,28 @@ impl EscrowContract {
             AuthParty::Cooperative,
             ActionDeadline::None,
         );
+        let lock_deadline = if c.draft_deadline != 0 {
+            c.delivery_deadline.min(c.draft_deadline)
+        } else {
+            c.delivery_deadline
+        };
         Self::push_action(
             &env,
             &mut actions,
             Self::can_lock(&c, now),
             "lock",
             AuthParty::Buyer,
-            // #277: `lock` is only legal while the delivery window that
-            // `initialize` started is still open, so advertise that bound
-            // rather than "no deadline" — an advertised action must always
-            // be one the contract would actually accept.
-            ActionDeadline::Inclusive(c.delivery_deadline),
+            // #277 / #454: `lock` is only legal while both the delivery window
+            // and any configured draft expiry window remain open.
+            ActionDeadline::Inclusive(lock_deadline),
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_expire_draft(&c, now),
+            "expire_draft",
+            AuthParty::Anyone,
+            ActionDeadline::Exclusive(c.draft_deadline),
         );
         Self::push_action(
             &env,
@@ -3316,6 +3795,16 @@ impl EscrowContract {
             AuthParty::Anyone,
             ActionDeadline::Exclusive(c.remainder_deadline),
         );
+        if c.caller_bounty_bps > 0 {
+            Self::push_action(
+                &env,
+                &mut actions,
+                Self::can_expire_remainder_window(&c, now),
+                "expire_remainder_with_bounty",
+                AuthParty::Anyone,
+                ActionDeadline::Exclusive(c.remainder_deadline),
+            );
+        }
         Self::push_action(
             &env,
             &mut actions,
@@ -3332,6 +3821,18 @@ impl EscrowContract {
             AuthParty::Anyone,
             ActionDeadline::Exclusive(c.delivery_deadline.saturating_add(c.remainder_window_secs)),
         );
+        if c.caller_bounty_bps > 0 {
+            Self::push_action(
+                &env,
+                &mut actions,
+                Self::can_expire_delivery_window(&c, now),
+                "expire_delivery_with_bounty",
+                AuthParty::Anyone,
+                ActionDeadline::Exclusive(
+                    c.delivery_deadline.saturating_add(c.remainder_window_secs),
+                ),
+            );
+        }
         Self::push_action(
             &env,
             &mut actions,
@@ -3339,6 +3840,22 @@ impl EscrowContract {
             "confirm_delivery",
             AuthParty::WarehouseOperator,
             ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_fund_floor_topup(&c, now),
+            "fund_floor_topup",
+            AuthParty::Buyer,
+            ActionDeadline::Inclusive(c.floor_topup_deadline),
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_expire_floor_topup_window(&c, now),
+            "expire_floor_topup_window",
+            AuthParty::Anyone,
+            ActionDeadline::Exclusive(c.floor_topup_deadline),
         );
         Self::push_action(
             &env,
@@ -3388,6 +3905,16 @@ impl EscrowContract {
             AuthParty::Anyone,
             ActionDeadline::Exclusive(c.fx_shortfall_deadline),
         );
+        if c.caller_bounty_bps > 0 {
+            Self::push_action(
+                &env,
+                &mut actions,
+                Self::can_expire_fx_shortfall_window(&c, now),
+                "expire_fx_shortfall_with_bounty",
+                AuthParty::Anyone,
+                ActionDeadline::Exclusive(c.fx_shortfall_deadline),
+            );
+        }
         Self::push_action(
             &env,
             &mut actions,
@@ -3401,6 +3928,14 @@ impl EscrowContract {
             &mut actions,
             Self::can_cancel(&c),
             "cancel",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_cancel_with_unwind(&c),
+            "cancel_with_unwind",
             AuthParty::BuyerAndCooperative,
             ActionDeadline::None,
         );
@@ -3595,6 +4130,12 @@ impl EscrowContract {
 
     fn can_lock(c: &Commitment, now: u64) -> Result<(), Error> {
         Self::require_status(c, Method::Lock)?;
+        // #454: if a draft expiry was configured, locking strictly past
+        // `draft_deadline` is refused so `lock` and `expire_draft` are never
+        // both legal at the same timestamp.
+        if c.draft_deadline != 0 && now > c.draft_deadline {
+            return Err(Error::DraftExpired);
+        }
         // #277: the delivery window starts at `initialize`, so a lock past
         // its end would leave the cooperative no time to deliver and hand
         // the buyer an immediate `reclaim_on_nondelivery`. The deadline
@@ -3602,6 +4143,17 @@ impl EscrowContract {
         // deadline in this file.
         if now > c.delivery_deadline {
             return Err(Error::LockAfterDeliveryDeadline);
+        }
+        Ok(())
+    }
+
+    fn can_expire_draft(c: &Commitment, now: u64) -> Result<(), Error> {
+        Self::require_status(c, Method::ExpireDraft)?;
+        if c.draft_deadline == 0 {
+            return Err(Error::DraftExpiryNotSet);
+        }
+        if now <= c.draft_deadline {
+            return Err(Error::DraftNotExpired);
         }
         Ok(())
     }
@@ -3686,6 +4238,34 @@ impl EscrowContract {
         Ok(())
     }
 
+    fn can_fund_floor_topup(c: &Commitment, now: u64) -> Result<(), Error> {
+        Self::require_status(c, Method::FundFloorTopup)?;
+        if c.floor_topup_amount == 0 {
+            return Err(Error::NoFloorTopup);
+        }
+        if c.floor_topup_funded {
+            return Err(Error::FloorTopupAlreadyFunded);
+        }
+        if now > c.floor_topup_deadline {
+            return Err(Error::FloorTopupWindowPassed);
+        }
+        Ok(())
+    }
+
+    fn can_expire_floor_topup_window(c: &Commitment, now: u64) -> Result<(), Error> {
+        Self::require_status(c, Method::ExpireFloorTopupWindow)?;
+        if c.floor_topup_amount == 0 {
+            return Err(Error::NoFloorTopup);
+        }
+        if c.floor_topup_funded {
+            return Err(Error::FloorTopupAlreadyFunded);
+        }
+        if now <= c.floor_topup_deadline {
+            return Err(Error::FloorTopupWindowNotPassed);
+        }
+        Ok(())
+    }
+
     fn can_settle(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::Settle)?;
         Self::tranches_resolved(c)?;
@@ -3696,6 +4276,9 @@ impl EscrowContract {
             if c.fx_shortfall_amount > 0 && !c.fx_shortfall_funded {
                 return Err(Error::FxShortfallUnfunded);
             }
+        }
+        if c.floor_topup_amount > 0 && !c.floor_topup_funded {
+            return Err(Error::FloorTopupUnfunded);
         }
         Ok(())
     }
@@ -3772,6 +4355,10 @@ impl EscrowContract {
         Self::require_status(c, Method::Cancel)
     }
 
+    fn can_cancel_with_unwind(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::CancelWithUnwind)
+    }
+
     fn can_reassign_buyer(c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ReassignBuyer)
     }
@@ -3819,6 +4406,148 @@ impl EscrowContract {
 
     fn bps_amount(total: i128, bps: u32) -> i128 {
         total * i128::from(bps) / 10_000
+    }
+
+    /// Minimum total payout guaranteed by `floor_price_per_unit` for the
+    /// attested `delivered_quantity`, capped at `total_amount` (#451).
+    /// Returns `0` when the floor price is disabled (`floor_price_per_unit == 0`).
+    fn floor_amount(c: &Commitment) -> i128 {
+        if c.floor_price_per_unit <= 0 {
+            return 0;
+        }
+        i128::from(c.delivered_quantity)
+            .saturating_mul(c.floor_price_per_unit)
+            .min(c.total_amount)
+    }
+
+    /// Evaluates whether a non-oracle commitment with an active floor price
+    /// needs a buyer top-up given the current `available_balance` in escrow
+    /// (#451). Opens a `remainder_window_secs` top-up window when needed.
+    fn maybe_open_floor_topup(
+        env: &Env,
+        c: &mut Commitment,
+        available_balance: i128,
+    ) -> Result<Option<(i128, u64)>, Error> {
+        if c.floor_price_per_unit <= 0
+            || c.floor_topup_amount > 0
+            || Self::tranches_resolved(c).is_err()
+        {
+            return Ok(None);
+        }
+        let floor_total = Self::floor_amount(c);
+        let claimed_by_coop = Self::claimed_by_coop(c);
+        let floor_owed = (floor_total - claimed_by_coop).max(0);
+        let topup = (floor_owed - available_balance).max(0);
+        if topup > 0 {
+            let deadline = env
+                .ledger()
+                .timestamp()
+                .checked_add(c.remainder_window_secs)
+                .ok_or(Error::InvalidWindow)?;
+            c.floor_topup_amount = topup;
+            c.floor_topup_funded = false;
+            c.floor_topup_deadline = deadline;
+            Ok(Some((topup, deadline)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Overflow-free `balance * bps / 10_000` for caller bounties (#453).
+    fn bounty_amount(balance: i128, bps: u32) -> i128 {
+        if balance <= 0 || bps == 0 {
+            return 0;
+        }
+        let bps = i128::from(bps);
+        (balance / 10_000) * bps + (balance % 10_000) * bps / 10_000
+    }
+
+    fn validate_bounty_recipient(env: &Env, caller: &Option<Address>) -> Result<(), Error> {
+        if let Some(recipient) = caller {
+            if *recipient == env.current_contract_address() {
+                return Err(Error::InvalidBountyRecipient);
+            }
+        }
+        Ok(())
+    }
+
+    fn sweep_with_optional_bounty(
+        env: &Env,
+        c: &Commitment,
+        beneficiary: &Address,
+        reason: Symbol,
+        caller: Option<Address>,
+    ) {
+        let token_client = token::Client::new(env, &c.token);
+        let contract_addr = env.current_contract_address();
+        let balance = token_client.balance(&contract_addr);
+        if balance <= 0 {
+            return;
+        }
+        let bounty = match (&caller, c.caller_bounty_bps) {
+            (Some(_), bps) if bps > 0 => Self::bounty_amount(balance, bps),
+            _ => 0,
+        };
+        let beneficiary_amount = balance - bounty;
+        if bounty > 0 {
+            if let Some(recipient) = caller {
+                token_client.transfer(&contract_addr, &recipient, &bounty);
+                CallerBountyPaid {
+                    reason: reason.clone(),
+                    caller: recipient,
+                    amount: bounty,
+                }
+                .publish(env);
+            }
+        }
+        if beneficiary_amount > 0 {
+            token_client.transfer(&contract_addr, beneficiary, &beneficiary_amount);
+            Payout {
+                reason,
+                to: beneficiary.clone(),
+                amount: beneficiary_amount,
+            }
+            .publish(env);
+        }
+    }
+
+    fn do_expire_remainder_window(env: &Env, caller: Option<Address>) -> Result<(), Error> {
+        let mut c = Self::load(env)?;
+        Self::can_expire_remainder_window(&c, env.ledger().timestamp())?;
+        Self::validate_bounty_recipient(env, &caller)?;
+
+        // Effects before interaction — see `lock`'s comment for why.
+        Self::set_status(env, &mut c, Status::Defaulted);
+        Self::save(env, &c);
+
+        Self::sweep_with_optional_bounty(env, &c, &c.cooperative, symbol_short!("exp_rem"), caller);
+        Ok(())
+    }
+
+    fn do_expire_delivery_window(env: &Env, caller: Option<Address>) -> Result<(), Error> {
+        let mut c = Self::load(env)?;
+        Self::can_expire_delivery_window(&c, env.ledger().timestamp())?;
+        Self::validate_bounty_recipient(env, &caller)?;
+
+        // Effects before interaction — see `lock`'s comment for why.
+        Self::set_status(env, &mut c, Status::Forfeited);
+        Self::save(env, &c);
+
+        Self::sweep_with_optional_bounty(env, &c, &c.buyer, symbol_short!("exp_del"), caller);
+        Ok(())
+    }
+
+    fn do_expire_fx_shortfall_window(env: &Env, caller: Option<Address>) -> Result<(), Error> {
+        let mut c = Self::load(env)?;
+        Self::can_expire_fx_shortfall_window(&c, env.ledger().timestamp())?;
+        Self::validate_bounty_recipient(env, &caller)?;
+
+        // Effects before interaction — see `lock`'s comment for why.
+        Self::set_status(env, &mut c, Status::Defaulted);
+        Self::save(env, &c);
+
+        Self::sweep_with_optional_bounty(env, &c, &c.cooperative, symbol_short!("exp_fx"), caller);
+        Ok(())
     }
 
     fn checked_fx_conversion(ngn_owed: i128, price: i128, decimals: u32) -> Result<i128, Error> {
@@ -4049,6 +4778,18 @@ impl EscrowContract {
         let amount = Self::bps_amount(c.total_amount, *Self::tranche_bps(&c, t));
         // Effects before interaction — see `lock`'s comment for why.
         *Self::tranche_mut(&mut c, t).claimed = true;
+        let floor_topup_event = if c.status == Status::Delivered
+            && c.floor_price_per_unit > 0
+            && !env.storage().instance().has(&DataKey::OracleConfig)
+            && Self::tranches_resolved(&c).is_ok()
+        {
+            let cur_bal =
+                token::Client::new(env, &c.token).balance(&env.current_contract_address());
+            let post_bal = (cur_bal - amount).max(0);
+            Self::maybe_open_floor_topup(env, &mut c, post_bal)?
+        } else {
+            None
+        };
         Self::save(env, &c);
         if amount > 0 {
             token::Client::new(env, &c.token).transfer(
@@ -4063,6 +4804,13 @@ impl EscrowContract {
             amount,
         }
         .publish(env);
+        if let Some((topup_amount, deadline)) = floor_topup_event {
+            FloorTopupRequired {
+                amount: topup_amount,
+                deadline,
+            }
+            .publish(env);
+        }
         Ok(())
     }
 
@@ -4088,6 +4836,18 @@ impl EscrowContract {
         let amount = Self::bps_amount(c.total_amount, *Self::tranche_bps(&c, t));
         // Effects before interaction — see `lock`'s comment for why.
         *Self::tranche_mut(&mut c, t).expired = true;
+        let floor_topup_event = if c.status == Status::Delivered
+            && c.floor_price_per_unit > 0
+            && !env.storage().instance().has(&DataKey::OracleConfig)
+            && Self::tranches_resolved(&c).is_ok()
+        {
+            let cur_bal =
+                token::Client::new(env, &c.token).balance(&env.current_contract_address());
+            let post_bal = (cur_bal - amount).max(0);
+            Self::maybe_open_floor_topup(env, &mut c, post_bal)?
+        } else {
+            None
+        };
         Self::save(env, &c);
         if amount > 0 {
             token::Client::new(env, &c.token).transfer(
@@ -4102,6 +4862,13 @@ impl EscrowContract {
             amount,
         }
         .publish(env);
+        if let Some((topup_amount, deadline)) = floor_topup_event {
+            FloorTopupRequired {
+                amount: topup_amount,
+                deadline,
+            }
+            .publish(env);
+        }
         Ok(())
     }
 }

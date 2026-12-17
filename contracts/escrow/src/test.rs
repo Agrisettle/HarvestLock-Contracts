@@ -111,6 +111,9 @@ fn cannot_initialize_twice() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&s.env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -159,6 +162,9 @@ fn initialize_allows_buyer_cooperative_and_warehouse_to_be_one_address() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -210,6 +216,9 @@ fn zero_total_amount_rejected_at_initialize() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -243,6 +252,9 @@ fn zero_claim_window_rejected_at_initialize() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -276,6 +288,9 @@ fn zero_remainder_window_rejected_at_initialize() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -309,6 +324,9 @@ fn zero_delivery_window_rejected_at_initialize() {
             delivery_window_secs: 0,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -342,6 +360,9 @@ fn advance_bps_over_10000_rejected_at_initialize() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -377,6 +398,9 @@ fn max_total_amount_is_accepted_at_initialize() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -418,6 +442,9 @@ fn total_amount_over_max_is_rejected_at_initialize() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -1008,6 +1035,9 @@ fn setup_with_oracle_denomination(
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &Some(OracleConfig {
             oracle_contract: oracle_id,
@@ -1094,6 +1124,9 @@ fn oracle_rate_fails_when_the_oracle_has_never_quoted_this_asset() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &Some(OracleConfig {
             oracle_contract: oracle_id,
@@ -1164,6 +1197,9 @@ fn initialize_rejects_a_zero_max_age_secs_oracle_config() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &Some(OracleConfig {
             oracle_contract: oracle_id,
@@ -1210,6 +1246,9 @@ fn try_initialize_with_denominated_amount(
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &Some(OracleConfig {
             oracle_contract: oracle_id,
@@ -1388,6 +1427,9 @@ fn resolve_fx_with_token_decimals(token_decimals: u32, total_amount: i128) -> Se
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &Some(OracleConfig {
             oracle_contract: oracle_id,
@@ -3052,6 +3094,9 @@ fn initialize_rejects_zero_contracted_quantity() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: 0,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -3085,6 +3130,9 @@ fn initialize_rejects_empty_grade_schedule() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::new(&env),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -3118,6 +3166,9 @@ fn initialize_rejects_a_grade_priced_over_10000_bps() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, [10_000, 10_001]),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -3156,6 +3207,9 @@ fn initialize_rejects_a_grade_schedule_over_max_entries() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: over_cap,
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -3194,6 +3248,9 @@ fn initialize_accepts_a_grade_schedule_at_max_entries() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: at_cap,
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -5871,6 +5928,9 @@ fn advance_bps_summing_to_exactly_10000_is_accepted_at_initialize() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -6012,6 +6072,16 @@ fn get_commitment_view_maps_every_commitment_field() {
     );
     assert_eq!(v.terms.contracted_quantity, c.contracted_quantity);
     assert_eq!(v.terms.grade_price_bps, c.grade_price_bps);
+    assert_eq!(v.terms.floor_price_per_unit, c.floor_price_per_unit);
+    assert_eq!(v.terms.caller_bounty_bps, c.caller_bounty_bps);
+    assert_eq!(
+        v.terms.draft_expiry_secs,
+        if c.draft_deadline == 0 {
+            0
+        } else {
+            c.draft_deadline - c.created_at
+        }
+    );
 
     assert_eq!(v.tranches.advance1.deadline, c.advance1_deadline);
     assert_eq!(v.tranches.advance1.claimed, c.advance1_claimed);
@@ -6022,6 +6092,9 @@ fn get_commitment_view_maps_every_commitment_field() {
 
     assert_eq!(v.funding.remainder_deadline, c.remainder_deadline);
     assert_eq!(v.funding.remainder_funded, c.remainder_funded);
+    assert_eq!(v.funding.floor_topup_amount, c.floor_topup_amount);
+    assert_eq!(v.funding.floor_topup_funded, c.floor_topup_funded);
+    assert_eq!(v.funding.floor_topup_deadline, c.floor_topup_deadline);
 
     assert_eq!(v.delivery.delivered_quantity, c.delivered_quantity);
     assert_eq!(v.delivery.grade_index, c.grade_index);
@@ -7083,6 +7156,9 @@ mod oracle_identity_rate_differential {
                 delivery_window_secs: DELIVERY_WINDOW,
                 contracted_quantity: CONTRACTED_QUANTITY,
                 grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+                floor_price_per_unit: 0,
+                caller_bounty_bps: 0,
+                draft_expiry_secs: 0,
             },
             &oracle_config,
         );

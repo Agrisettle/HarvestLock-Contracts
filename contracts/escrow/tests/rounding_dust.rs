@@ -69,6 +69,9 @@ fn world() -> World {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -226,6 +229,9 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &Some(OracleConfig {
             oracle_contract: oracle_id,

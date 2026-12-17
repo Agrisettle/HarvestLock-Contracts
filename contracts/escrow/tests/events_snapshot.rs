@@ -31,10 +31,10 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeFlagged,
-    DisputeOutcome, EscrowContract, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
-    OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged, TrancheClaimed,
-    TrancheReclaimed,
+    AllocationRecorded, BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, DeliveryConfirmed,
+    DisputeEnded, DisputeFlagged, DisputeOutcome, DraftExpired, EscrowContract, FloorTopupFunded,
+    FloorTopupRequired, FxQuoteStaleChanged, FxResolved, FxShortfallFunded, OracleConfigReplaced,
+    Payout, RemainderFunded, Status, StatusChanged, TrancheClaimed, TrancheReclaimed, UnwindTerms,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -224,7 +224,49 @@ fn every_event_matches_the_committed_snapshot() {
             &env,
             &contract,
             OracleConfigReplaced {
-                new_oracle_contract: new_party,
+                new_oracle_contract: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            FloorTopupRequired {
+                amount: 50_000,
+                deadline: 604_800,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            FloorTopupFunded {
+                from: party.clone(),
+                amount: 50_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CancelledWithUnwind {
+                unwind: UnwindTerms::RepaidByDate(1_700_000_000),
+                claimed_advances: 150_000,
+                returned_escrow: 200_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CallerBountyPaid {
+                reason: symbol_short!("exp_rem"),
+                caller: new_party,
+                amount: 1_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DraftExpired {
+                draft_deadline: 86_400,
+                allocation_released: true,
             },
         ),
     ];

@@ -642,6 +642,9 @@ fn build(snap: &Snapshot) -> Scene {
             delivery_window_secs: snap.terms.delivery_window_secs,
             contracted_quantity: snap.terms.contracted_quantity,
             grade_price_bps: grade_schedule,
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &oracle_config,
     );

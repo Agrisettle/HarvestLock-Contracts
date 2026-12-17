@@ -115,8 +115,8 @@ indexed topic you want to narrow.
 
 | Event | Emitted by | When |
 | --- | --- | --- |
-| `status_changed` | every status transition via `set_status` | `lock`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `flag_dispute`, `resolve_dispute`, `expire_dispute_window` |
-| `payout` | `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window` | after each non-zero transfer to a party |
+| `status_changed` | every status transition via `set_status` | `lock`, `expire_draft`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `flag_dispute`, `resolve_dispute`, `expire_dispute_window` |
+| `payout` | `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`) | after each non-zero transfer to a party |
 | `tranche_claimed` | `claim_advance_1`, `claim_advance_2` | after the tranche transfer |
 | `tranche_reclaimed` | `reclaim_advance_1`, `reclaim_advance_2` | after the refund transfer |
 | `remainder_funded` | `fund_remainder` | after the second deposit |
@@ -129,6 +129,11 @@ indexed topic you want to narrow.
 | `delivery_confirmed` | `confirm_delivery` | after the operator's attestation |
 | `allocation_recorded` | `set_allocation` | after the ledger is stored |
 | `oracle_config_replaced` | `replace_oracle_config` | after the consented swap |
+| `floor_topup_required` | `confirm_delivery`, `claim_advance_1/2`, `reclaim_advance_1/2` | when a floor-price guarantee requires a buyer top-up (#451) |
+| `floor_topup_funded` | `fund_floor_topup` | after the buyer's floor-price top-up (#451) |
+| `cancelled_with_unwind` | `cancel_with_unwind` | after mutual cancellation with PRD §7 unwind terms (no reputation penalty, #452) |
+| `caller_bounty_paid` | `expire_*_with_bounty`, `expire_floor_topup_window` | after paying a non-zero caller bounty out of a swept expiry balance (#453) |
+| `draft_expired` | `expire_draft` | after closing an unlocked `Draft` past `draft_deadline` (#454) |
 
 `initialize` deliberately emits nothing: a commitment created in `Draft` is an
 initial state, not a transition into one. A transfer that moves zero tokens
@@ -166,11 +171,12 @@ shortfall refund).
   | --- | --- | --- |
   | `coop_pay` | `settle` | cooperative |
   | `refund` | `settle` | buyer |
-  | `cancel` | `cancel` | buyer |
-  | `exp_rem` | `expire_remainder_window` | cooperative |
-  | `exp_fx` | `expire_fx_shortfall_window` | cooperative |
+  | `cancel` | `cancel`, `cancel_with_unwind` | buyer |
+  | `exp_rem` | `expire_remainder_window`, `expire_remainder_with_bounty` | cooperative |
+  | `exp_flr` | `expire_floor_topup_window` | cooperative |
+  | `exp_fx` | `expire_fx_shortfall_window`, `expire_fx_shortfall_with_bounty` | cooperative |
   | `forfeit` | `reclaim_on_nondelivery` | buyer |
-  | `exp_del` | `expire_delivery_window` | buyer |
+  | `exp_del` | `expire_delivery_window`, `expire_delivery_with_bounty` | buyer |
 
 - RPC filter (all): `topics: [["AAAADwAAAAZwYXlvdXQAAA=="]]`
 
@@ -268,6 +274,50 @@ shortfall refund).
   is not retained; read it from the previous `initialize` transaction's
   arguments if needed.
 - RPC filter (all): `topics: [["AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA="]]`
+
+### `floor_topup_required`
+
+- Topics: `[symbol("floor_topup_required")]`
+- Data: `{ amount: i128, deadline: u64 }`
+- Emitted when a non-oracle commitment with `floor_price_per_unit > 0` reaches
+  `Delivered` with resolved tranches and the floor guarantee exceeds the
+  currently escrowed balance (#451).
+
+### `floor_topup_funded`
+
+- Topics: `[symbol("floor_topup_funded")]`
+- Data: `{ from: Address, amount: i128 }`
+- Emitted by `fund_floor_topup` after the buyer transfers the floor-price top-up
+  into escrow (#451).
+
+### `cancelled_with_unwind`
+
+- Topics: `[symbol("cancelled_with_unwind")]`
+- Data: `{ unwind: UnwindTerms, claimed_advances: i128, returned_escrow: i128 }`
+- Emitted by `cancel_with_unwind` after mutual cancellation with the PRD §7
+  defined unwind schedule (`Forgiven`, `OffsetAgainstSuccessor(Address)`, or
+  `RepaidByDate(u64)`) (#452). Off-chain reputation indexers treat this outcome
+  as **no penalty** to either party (same as `cancel`).
+
+### `caller_bounty_paid`
+
+- Topics: `[symbol("caller_bounty_paid"), reason: Symbol @topic]`
+- Data: `{ caller: Address, amount: i128 }`
+- Emitted by `expire_remainder_with_bounty`,
+  `expire_fx_shortfall_with_bounty`, `expire_delivery_with_bounty`,
+  and `expire_floor_topup_window` when `caller_bounty_bps > 0` and a non-zero
+  bounty is transferred to `caller` out of the swept balance (#453). `reason`
+  matches the companion `payout` event (`exp_rem`, `exp_fx`, `exp_del`,
+  `exp_flr`). Not emitted when `caller_bounty_bps == 0` or the computed bounty
+  is zero.
+
+### `draft_expired`
+
+- Topics: `[symbol("draft_expired")]`
+- Data: `{ draft_deadline: u64, allocation_released: bool }`
+- Emitted by `expire_draft` when an unlocked `Draft` commitment is closed
+  strictly after `draft_deadline` (#454). `allocation_released` is `true` if a
+  pre-lock `DataKey::Allocation` persistent entry was removed.
 
 ---
 

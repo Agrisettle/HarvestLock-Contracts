@@ -89,9 +89,9 @@ Two conventions matter when reading the tables:
 | Status | Reached by | Who can trigger it | Contract balance goes to | Already-claimed advances | Off-chain record |
 | --- | --- | --- | --- | --- | --- |
 | `Settled` | `Delivered` + both tranches resolved (+ FX resolved and funded if configured) | **Anyone** (`settle` is permissionless) | Split: cooperative gets `min(adjusted_total − claimed, balance)`, buyer gets the rest as a refund | Never clawed back | None |
-| `Defaulted` | `ReadyForDelivery` past `remainder_deadline` unfunded, **or** `Delivered` with an unfunded FX shortfall past `fx_shortfall_deadline` | **Anyone** (both `expire_*` are permissionless) | **100% to the cooperative** | Kept | Buyer: `buyer_default` → **immediate, permanent bar** |
-| `Forfeited` | Any state from `Locked` through `ReadyForDelivery`, past `delivery_deadline`, without `confirm_delivery` | **Buyer only** (`reclaim_on_nondelivery`) | **100% to the buyer** | Kept | Cooperative: `cooperative_forfeiture` → strike; **bar on the 3rd** |
-| `Cancelled` | Any state from `Draft` through `ReadyForDelivery` | Buyer **and** cooperative together | **100% to the buyer** | Kept | None |
+| `Defaulted` | `ReadyForDelivery` past `remainder_deadline` unfunded, `Delivered` with an unfunded FX shortfall past `fx_shortfall_deadline`, **or** `Delivered` with an unfunded floor-price top-up past `floor_topup_deadline` | **Anyone** (`expire_remainder_window`, `expire_fx_shortfall_window`, `expire_floor_topup_window`, and their `*_with_bounty` variants) | **100% to the cooperative** (minus optional `caller_bounty_bps` <= 100 bps to the caller when a bounty variant is invoked) | Kept | Buyer: `buyer_default` → **immediate, permanent bar** |
+| `Forfeited` | Any state from `Locked` through `ReadyForDelivery`, past `delivery_deadline`, without `confirm_delivery` | **Buyer** (`reclaim_on_nondelivery`), or **anyone** after the grace period (`expire_delivery_window` / `expire_delivery_with_bounty`) | **100% to the buyer** (minus optional `caller_bounty_bps` <= 100 bps on `expire_delivery_with_bounty`) | Kept | Cooperative: `cooperative_forfeiture` → strike; **bar on the 3rd** |
+| `Cancelled` | Any state from `Draft` through `ReadyForDelivery` (mutual), **or** `Draft` strictly past `draft_deadline` (permissionless) | Buyer **and** cooperative together (`cancel` / `cancel_with_unwind`), or **anyone** (`expire_draft` after `draft_deadline`) | **100% to the buyer** (`0` for `expire_draft`, since no funds were locked) | Kept (or governed by recorded `UnwindTerms` in `cancel_with_unwind`) | **None (no penalty)** |
 
 `Settled`, `Defaulted`, `Forfeited`, and `Cancelled` are absorbing: no
 function accepts them as an input status, so nothing moves after one
@@ -330,10 +330,15 @@ window while the operator's late attestation is arranged.
 
 ## 6. `Cancelled`
 
-Trigger: `cancel`, requiring both the buyer and the cooperative in the
-same call, from `Draft` through `ReadyForDelivery`. The entire balance
-goes back to the buyer; claimed advances stay with the cooperative; no
-reputation event exists for this status.
+Triggers:
+
+- `cancel`, requiring both the buyer and the cooperative in the same call, from `Draft` through `ReadyForDelivery`. The entire balance goes back to the buyer; claimed advances stay with the cooperative; **no reputation penalty** exists for this status.
+- `cancel_with_unwind(unwind: UnwindTerms)` (#452), requiring both the buyer and the cooperative in the same call, from `Draft` through `ReadyForDelivery`. Same balance return and `Cancelled` terminal status as `cancel`, while recording on-chain (and emitting in `CancelledWithUnwind`) the PRD §7 unwind schedule for already-claimed advances:
+  - `UnwindTerms::Forgiven` — cooperative keeps claimed advances with no further obligation.
+  - `UnwindTerms::OffsetAgainstSuccessor(Address)` — claimed advances are credited against a named successor commitment contract.
+  - `UnwindTerms::RepaidByDate(u64)` — claimed advances are scheduled for off-chain repayment by a future Unix timestamp (`date > now`).
+  - **Reputation consequence: no penalty** to either the buyer or the cooperative (identical to `cancel`; `Cancelled` is excluded from `TERMINAL_STATUSES_WITH_CONSEQUENCES`).
+- `expire_draft()` (#454), permissionless, from `Draft` strictly after `draft_deadline` when `draft_expiry_secs > 0`. No funds were ever escrowed; any pre-lock allocation entry is removed from persistent storage; transitions `Draft -> Cancelled` with **no reputation penalty**.
 
 ### 6.1 At `ReadyForDelivery`, both advances claimed, remainder funded
 
@@ -434,10 +439,7 @@ For every terminal status, ignoring gas and off-chain transfers:
   failure path. If the operator is to be paid, it is a separate transfer
   outside this contract, and it is not conditioned on anything the
   contract records.
-- **No status pays an address that is not one of the three named
-  parties.** Even the permissionless functions send funds only to
-  `cooperative` or `buyer`, never to `msg.sender`. A third-party caller
-  can choose *when* a sweep happens, but never *to whom*.
+- **Caller bounties are strictly bounded and opt-in (#453).** When `caller_bounty_bps == 0` (the default), no status pays any address other than `cooperative` or `buyer`. When a commitment opts into `caller_bounty_bps` (capped at `MAX_CALLER_BOUNTY_BPS = 100` bps = 1%), the `*_with_bounty` / `expire_floor_topup_window(Some(caller))` permissionless terminal expiry paths pay `floor(balance * caller_bounty_bps / 10_000)` to `caller` and `balance - bounty` to the beneficiary — preserving exact conservation (`bounty + beneficiary_payout == balance`, final contract balance `0`). Non-expiry paths (`settle`, `cancel`, `cancel_with_unwind`, `reclaim_on_nondelivery`) never pay a caller bounty.
 - **A tranche that is neither claimed nor expired blocks `settle`
   forever** (`TrancheUnresolved`) but does **not** block either default
   sweep or `reclaim_on_nondelivery`. That asymmetry is the reason several
