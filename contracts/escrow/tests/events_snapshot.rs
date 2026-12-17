@@ -31,10 +31,10 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeFlagged,
-    DisputeOutcome, EscrowContract, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
-    OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged, TrancheClaimed,
-    TrancheReclaimed,
+    AllocationRecorded, BuyerApprovalSet, BuyerReassigned, DeliveryConfirmed, DisputeEnded,
+    DisputeFlagged, DisputeOutcome, EscrowContract, FxQuoteStaleChanged, FxResolved,
+    FxShortfallFunded, OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged,
+    TrancheClaimed, TrancheReclaimed,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -172,6 +172,14 @@ fn every_event_matches_the_committed_snapshot() {
             BuyerReassigned {
                 previous: party.clone(),
                 new_buyer: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            BuyerApprovalSet {
+                candidate: party.clone(),
+                approved: true,
             },
         ),
         line(

@@ -112,6 +112,9 @@ const PUBLIC_METHODS: &[&str] = &[
     "expire_fx_shortfall_window",
     "cancel",
     "reassign_buyer",
+    "set_buyer_approval",
+    "is_buyer_approved",
+    "transfer_buyer",
     "flag_dispute",
     "resolve_dispute",
     "expire_dispute_window",
@@ -615,6 +618,20 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let new_buyer = s.stranger.clone();
         rec.measure(&s, "reassign_buyer", || {
             s.contract.reassign_buyer(&new_buyer)
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        let new_buyer = s.stranger.clone();
+        rec.measure(&s, "set_buyer_approval", || {
+            s.contract.set_buyer_approval(&new_buyer, &true)
+        });
+        rec.measure(&s, "is_buyer_approved", || {
+            s.contract.is_buyer_approved(&new_buyer)
+        });
+        rec.measure(&s, "transfer_buyer", || {
+            s.contract.transfer_buyer(&new_buyer)
         });
     }
     {

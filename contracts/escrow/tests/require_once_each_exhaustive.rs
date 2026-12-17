@@ -705,6 +705,7 @@ fn source_uses_require_once_each_for_all_multi_party_methods() {
     for fn_sig in [
         "pub fn cancel(",
         "pub fn reassign_buyer(",
+        "pub fn transfer_buyer(",
         "pub fn resolve_dispute(",
     ] {
         let pos = SRC

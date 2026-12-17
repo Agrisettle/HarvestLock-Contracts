@@ -202,6 +202,15 @@ the amount. `assigned_to` is always `None` until #432 adds assignment.
 `tests/receivable.rs` drives each lifecycle stage to its worst and best real
 outcome and compares the balances with the bounds.
 
+The buyer position can be held and moved as a token (#434, additive). The
+cooperative approves addresses ahead of time with `set_buyer_approval`
+(event `buyer_approval_set`, view `is_buyer_approved`), and `transfer_buyer`
+moves the position to an approved one with the outgoing and incoming buyers'
+signatures only; anyone else is refused with `BuyerNotApproved`. The new
+`contracts/position` crate is a one-token contract per escrow whose owner is
+read from the escrow's `buyer`, so the two cannot disagree. `reassign_buyer`
+is unchanged.
+
 ## [Deployment 11] — 2026-10-20
 
 ### Added

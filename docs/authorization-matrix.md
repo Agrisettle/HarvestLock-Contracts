@@ -18,10 +18,10 @@ full matrix.
 
 ## TL;DR
 
-- 34 public functions, 5 authorization shapes, **zero un-gated
-  fund-moving paths**: 13 single-party gates, 8 permissionless state
-  changes, 4 multi-party mutual actions, 1 caller-authenticated flag,
-  8 no-auth views.
+- 37 public functions, 5 authorization shapes, **zero un-gated
+  fund-moving paths**: 14 single-party gates, 8 permissionless state
+  changes, 5 multi-party mutual actions, 1 caller-authenticated flag,
+  9 no-auth views.
 - **Permissionless is deliberate, and safe by construction** — a
   permissionless call can only complete a check the deal already fixed at
   lock-in (a deadline lapsed, both tranches resolved, FX comparison
@@ -67,11 +67,13 @@ calls no `require_auth()` at all.
 | `expire_fx_shortfall_window` | **Permissionless** | Buyer-default path if the top-up never funds; same uncontested deadline logic as `expire_remainder_window`. |
 | `cancel` | **Buyer + cooperative** | Edge table — "Mutual cancellation: defined unwind… no penalty, logged". Mutual by definition, both signatures required. |
 | `reassign_buyer` | **Current buyer + cooperative + incoming buyer** | §4.8 — "transferable to another KYB-verified buyer with cooperative consent". The *incoming buyer's* signature is deliberately beyond the PRD (see §3.1). |
+| `set_buyer_approval` | **Cooperative** | §4.8 "with cooperative consent", given ahead of time (#434). Decides which addresses `transfer_buyer` accepts; moves nothing. Also legal while `Disputed`, so an approval can be withdrawn before a lapsed freeze lets the position move again. |
+| `transfer_buyer` | **Current buyer + incoming buyer** | §4.8 — `reassign_buyer` with the cooperative's recorded approval in place of its live signature (#434). An address without one is refused with `BuyerNotApproved`. |
 | `reassign_operator` | **Current buyer + cooperative + incoming operator** | #203 — three-party consent transfers the `warehouse_operator` position. Requires the incoming operator's signature so a third party cannot be saddled with the `confirm_delivery` attestation obligation without their knowledge. |
 | `flag_dispute` | **The flagger**, who must be one of the three named parties (own auth; strangers rejected `NotAParty`) | §4.8 must-have "dispute flagging with defined escalation". See `dispute-scope.md`. |
 | `resolve_dispute` | **All three parties** | Unanimous resume — `dispute-scope.md` §2. |
 | `expire_dispute_window` | **Permissionless** | Timeout resume so one refuser can't freeze a commitment forever. |
-| `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_status`, `get_commitment`, `get_commitment_view`, `get_receivable`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
+| `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_status`, `get_commitment`, `get_commitment_view`, `get_receivable`, `is_buyer_approved`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
 
 Auth internals worth knowing when reading the code: `claim_advance_1/2`
 route through the private `claim_tranche` (cooperative auth) and

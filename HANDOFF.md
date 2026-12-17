@@ -1636,9 +1636,9 @@ during self-audit, reentrancy-hardened transfer ordering, 24 passing
 tests at the time. Update the date/context here when you next touch
 this repo.*
 
-*Last updated: 17 Dec 2026 — #433, `get_receivable`. One additive read-only
-entry point; no storage, state-transition or payout change. **No workflow
-files touched.***
+*Last updated: 17 Dec 2026 — #433 (`get_receivable`) and #434 (the buyer
+position as a token). Both additive: no existing entry point, payout or
+status transition changed. **No workflow files touched.***
 
 - **#433 — what a lender can expect.** `get_receivable()` returns
   `Receivable { min, max, settled, assigned_to, at_risk_reasons }`. `min` and
@@ -1659,3 +1659,20 @@ files touched.***
     `settle` works from the live balance. `tests/receivable.rs` is what keeps
     the two equal: it compares the bounds with real balances at every stage,
     and a property test does the same over random call orders.
+- **#434 — the buyer position as a transferable token.** Two parts:
+  - In the escrow, `set_buyer_approval` (cooperative) maintains an allow-list
+    in persistent storage and `transfer_buyer` moves the position to an
+    address on it. It shares `replace_buyer` with `reassign_buyer`, so both
+    routes have the same effect and event. `Error::BuyerNotApproved = 49`.
+  - `contracts/position` is the token: one contract and one `TOKEN_ID` per
+    escrow. It stores only the escrow's address. `owner_of` reads
+    `Commitment::buyer`, so "the buyer equals the token owner" needs no
+    synchronisation and also holds after a direct `reassign_buyer`.
+  - The incoming buyer still signs. #434 asks to replace the *cooperative's*
+    live signature; the reason `reassign_buyer` asks for the third one
+    (nobody is handed an obligation they did not accept) is unaffected.
+  - `set_buyer_approval` is legal while `Disputed`, `transfer_buyer` is not.
+    `expire_dispute_window` is permissionless, so a cooperative that had to
+    wait for the freeze to end could lose the race to revoke.
+  - Not included: `approve`/`transfer_from`. The escrow needs the buyer's own
+    signature, so an operator could not complete a transfer anyway.

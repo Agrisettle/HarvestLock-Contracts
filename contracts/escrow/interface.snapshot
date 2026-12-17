@@ -21,6 +21,7 @@ error Error::AlreadyClaimed = 8
 error Error::AlreadyExpired = 9
 error Error::AlreadyInitialized = 1
 error Error::AmountTooLarge = 39
+error Error::BuyerNotApproved = 49
 error Error::ClaimWindowNotPassed = 11
 error Error::ClaimWindowPassed = 10
 error Error::DeliveryDeadlineNotExtended = 48
@@ -63,6 +64,7 @@ error Error::RemainderWindowPassed = 14
 error Error::TrancheUnresolved = 12
 error Error::ZeroAmount = 5
 event AllocationRecorded(topics: [allocation_recorded]; member_count: u32 @data, total_share_bps: u32 @data; data: map)
+event BuyerApprovalSet(topics: [buyer_approval_set]; candidate: Address @topic, approved: bool @data; data: map)
 event BuyerReassigned(topics: [buyer_reassigned]; previous: Address @topic, new_buyer: Address @topic; data: map)
 event DeliveryConfirmed(topics: [delivery_confirmed]; grade_index: u32 @topic, delivered_quantity: u32 @data, settlement_bps: u32 @data; data: map)
 event DisputeEnded(topics: [dispute_ended]; outcome: DisputeOutcome @topic, restored: Status @data; data: map)
@@ -96,6 +98,7 @@ fn get_oracle_config() -> Result<Option<OracleConfig>, Error>
 fn get_receivable() -> Result<Receivable, Error>
 fn get_status() -> Result<Status, Error>
 fn initialize(buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>) -> Result<(), Error>
+fn is_buyer_approved(candidate: Address) -> bool
 fn lock() -> Result<(), Error>
 fn mark_checkpoint() -> Result<(), Error>
 fn oracle_rate() -> Result<OracleRate, Error>
@@ -112,7 +115,9 @@ fn replace_oracle_config(new_config: OracleConfig) -> Result<(), Error>
 fn resolve_dispute() -> Result<(), Error>
 fn resolve_fx_shortfall() -> Result<(), Error>
 fn set_allocation(members: Vec<AllocationMember>) -> Result<(), Error>
+fn set_buyer_approval(candidate: Address, approved: bool) -> Result<(), Error>
 fn settle() -> Result<(), Error>
+fn transfer_buyer(new_buyer: Address) -> Result<(), Error>
 struct Action.auth: AuthParty
 struct Action.deadline: ActionDeadline
 struct Action.function: Symbol
@@ -214,6 +219,7 @@ union AuthParty::AnyNamedParty
 union AuthParty::Anyone
 union AuthParty::Buyer
 union AuthParty::BuyerAndCooperative
+union AuthParty::BuyerAndNewBuyer
 union AuthParty::BuyerCooperativeAndNewBuyer
 union AuthParty::BuyerCooperativeAndNewOperator
 union AuthParty::Cooperative

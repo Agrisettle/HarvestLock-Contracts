@@ -1005,6 +1005,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "harvestlock-position"
+version = "0.1.0"
+dependencies = [
+ "harvestlock-escrow",
+ "proptest",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -352,6 +352,9 @@ enum Method {
     ExpireFxShortfallWindow,
     Cancel,
     ReassignBuyer,
+    SetBuyerApproval,
+    TransferBuyer,
+    IsBuyerApproved,
     FlagDispute,
     ResolveDispute,
     ExpireDisputeWindow,
@@ -391,6 +394,9 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::ExpireFxShortfallWindow),
         Just(Method::Cancel),
         Just(Method::ReassignBuyer),
+        Just(Method::SetBuyerApproval),
+        Just(Method::TransferBuyer),
+        Just(Method::IsBuyerApproved),
         Just(Method::FlagDispute),
         Just(Method::ResolveDispute),
         Just(Method::ExpireDisputeWindow),
@@ -554,6 +560,24 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 let new_buyer = Address::generate(&f.env);
                 f.escrow
                     .try_reassign_buyer(&new_buyer)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::SetBuyerApproval => {
+                let candidate = Address::generate(&f.env);
+                f.escrow
+                    .try_set_buyer_approval(&candidate, &true)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::TransferBuyer => {
+                let new_buyer = Address::generate(&f.env);
+                f.escrow
+                    .try_transfer_buyer(&new_buyer)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::IsBuyerApproved => {
+                let candidate = Address::generate(&f.env);
+                f.escrow
+                    .try_is_buyer_approved(&candidate)
                     .is_ok_and(|inner| inner.is_ok())
             }
             Method::FlagDispute => {

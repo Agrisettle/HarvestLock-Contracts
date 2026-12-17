@@ -839,6 +839,8 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         "fn expire_fx_shortfall_window(",
         "fn cancel(",
         "fn reassign_buyer(",
+        "fn set_buyer_approval(",
+        "fn transfer_buyer(",
         "fn flag_dispute(",
         "fn resolve_dispute(",
         "fn expire_dispute_window(",

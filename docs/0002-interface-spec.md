@@ -651,14 +651,72 @@ values it reads without renaming a single field.
 
 ---
 
+### 38. `set_buyer_approval`
+
+```json
+{
+  "name": "set_buyer_approval",
+  "args": [
+    { "name": "candidate", "type": "Address" },
+    { "name": "approved", "type": "bool" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Adds an address to the list `transfer_buyer` accepts, or removes it (#434). Legal from `Draft` through `ReadyForDelivery` and while `Disputed`. An approval lasts until it is revoked and applies to this commitment only.*
+
+---
+
+### 39. `is_buyer_approved`
+
+```json
+{
+  "name": "is_buyer_approved",
+  "args": [
+    { "name": "candidate", "type": "Address" }
+  ],
+  "returns": "bool",
+  "errors": [],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — whether the cooperative currently approves this address for `transfer_buyer`.*
+
+---
+
+### 40. `transfer_buyer`
+
+```json
+{
+  "name": "transfer_buyer",
+  "args": [
+    { "name": "new_buyer", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_new_buyer"
+}
+```
+
+*`reassign_buyer` with the cooperative's recorded approval in place of its live signature (#434). Requires two signatures: current buyer and new buyer. Same statuses, effect and `buyer_reassigned` event. The position token in `contracts/position` calls this on every transfer.*
+
+---
+
 ## Summary
 
-| Total Methods | 37 public methods |
+| Total Methods | 40 public methods |
 |---|---|
-| Auth-gated | 20 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger) |
-| Permissionless | 17 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 17 methods declare a `state_transition`, 8 are read-only views |
-| Error variants | 45 distinct `Error` variants across all methods |
+| Auth-gated | 22 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger) |
+| Permissionless | 18 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 17 methods declare a `state_transition`, 9 are read-only views |
+| Error variants | 46 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

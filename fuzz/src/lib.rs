@@ -33,7 +33,7 @@ use soroban_sdk::{
 /// Every public function exported by `contracts/escrow`, in declaration
 /// order. `initialize` is included; the target gives it both a structured
 /// argument list and a purely arbitrary one.
-const FUNCTIONS: [&str; 35] = [
+const FUNCTIONS: [&str; 38] = [
     "initialize",
     "get_oracle_config",
     "replace_oracle_config",
@@ -61,6 +61,9 @@ const FUNCTIONS: [&str; 35] = [
     "expire_fx_shortfall_window",
     "cancel",
     "reassign_buyer",
+    "set_buyer_approval",
+    "is_buyer_approved",
+    "transfer_buyer",
     "flag_dispute",
     "resolve_dispute",
     "expire_dispute_window",
@@ -226,8 +229,12 @@ fn build_args(name: &str, u: &mut Unstructured, env: &Env, pool: &Pool) -> Vec<V
             args.push_back((rand(u, u32::MAX as u64) as u32).into_val(env));
             args.push_back((rand(u, 5) as u32).into_val(env));
         }
-        "reassign_buyer" | "flag_dispute" => {
+        "reassign_buyer" | "is_buyer_approved" | "transfer_buyer" | "flag_dispute" => {
             args.push_back(pool.addresses()[rand(u, 5) as usize].clone().into_val(env));
+        }
+        "set_buyer_approval" => {
+            args.push_back(pool.addresses()[rand(u, 5) as usize].clone().into_val(env));
+            args.push_back(coin(u).into_val(env));
         }
         "replace_oracle_config" => {
             if coin(u) {

@@ -323,6 +323,10 @@ pub enum AuthParty {
     /// Current buyer, cooperative, **and** the incoming operator supplied as
     /// `new_operator` — the three signatures `reassign_operator` requires.
     BuyerCooperativeAndNewOperator,
+    /// Current buyer **and** the incoming buyer supplied as `new_buyer` — the
+    /// two signatures `transfer_buyer` requires. The cooperative's consent is
+    /// the approval it recorded earlier.
+    BuyerAndNewBuyer,
 }
 
 /// The timestamp, if any, that bounds a callable action. The variant says
@@ -534,6 +538,10 @@ pub enum Error {
     /// `extend_delivery_deadline` was asked to move the deadline backwards
     /// or leave it unchanged.
     DeliveryDeadlineNotExtended = 48,
+    /// `transfer_buyer` was asked to move the position to an address the
+    /// cooperative has not approved with `set_buyer_approval`, or whose
+    /// approval it has revoked.
+    BuyerNotApproved = 49,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -552,6 +560,10 @@ pub enum DataKey {
     /// Present only when `initialize`'s `oracle_config` was `Some` —
     /// absence means this commitment needs no currency conversion.
     OracleConfig,
+    /// Present while the cooperative approves this address to become the
+    /// buyer through `transfer_buyer`. Persistent storage, one entry per
+    /// address, so the list never adds to the instance entry every call loads.
+    ApprovedBuyer(Address),
 }
 
 /// Which Reflector oracle instance and asset symbol `oracle_rate` and
@@ -709,7 +721,8 @@ struct TrancheRef<'a> {
 #[cfg_attr(test, derive(PartialEq, Eq, Debug))]
 pub struct Commitment {
     /// Account that funded the deposit and receives settlement shortfall
-    /// refunds. Set at `initialize`, rewritten only by `reassign_buyer`.
+    /// refunds. Set at `initialize`, rewritten only by `reassign_buyer`
+    /// and `transfer_buyer`.
     pub buyer: Address,
     /// Agricultural cooperative — receives advance payouts and the final
     /// settlement amount at `settle`. Set at `initialize`.
@@ -1470,6 +1483,16 @@ pub struct DeliveryConfirmed {
     pub settlement_bps: u32,
 }
 
+/// Emitted by `set_buyer_approval` when the cooperative adds an address to
+/// the list `transfer_buyer` checks, or takes one off it (#434).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BuyerApprovalSet {
+    #[topic]
+    pub candidate: Address,
+    pub approved: bool,
+}
+
 /// Emitted by `set_allocation` after the member entitlement ledger is
 /// recorded (#212). Reports the aggregate shape (member count and total
 /// share basis points) without exposing individual hashes, so an indexer
@@ -1531,6 +1554,19 @@ const LOCKED_THROUGH_DELIVERED: &[Status] = &[
     Status::Delivered,
 ];
 
+/// Every status in which the buyer position can still move, plus `Disputed`:
+/// a freeze ends without the cooperative once it lapses, so the cooperative
+/// must be able to withdraw an approval while it lasts.
+const PRE_DELIVERY_OR_DISPUTED: &[Status] = &[
+    Status::Draft,
+    Status::Locked,
+    Status::Advance1Released,
+    Status::CheckpointPassed,
+    Status::Advance2Released,
+    Status::ReadyForDelivery,
+    Status::Disputed,
+];
+
 /// One status-gated public method — the key into the declared transition
 /// table, [`Self::allowed_from`].
 ///
@@ -1582,6 +1618,8 @@ enum Method {
     ExpireFxShortfallWindow,
     Cancel,
     ReassignBuyer,
+    SetBuyerApproval,
+    TransferBuyer,
     ReassignOperator,
     FlagDispute,
     ResolveDispute,
@@ -1620,7 +1658,11 @@ impl Method {
             | Method::ReplaceOracleConfig
             | Method::FundFxShortfall
             | Method::ExpireFxShortfallWindow => Some(&[Status::Delivered]),
-            Method::Cancel | Method::ReassignBuyer | Method::ReassignOperator => Some(PRE_DELIVERY),
+            Method::Cancel
+            | Method::ReassignBuyer
+            | Method::TransferBuyer
+            | Method::ReassignOperator => Some(PRE_DELIVERY),
+            Method::SetBuyerApproval => Some(PRE_DELIVERY_OR_DISPUTED),
             Method::FlagDispute => Some(LOCKED_THROUGH_DELIVERED),
             Method::ResolveDispute | Method::ExpireDisputeWindow => Some(&[Status::Disputed]),
         }
@@ -3029,15 +3071,86 @@ impl EscrowContract {
         let mut c = Self::load(&env)?;
         Self::can_reassign_buyer(&c)?;
         Self::require_once_each(&[&c.buyer, &c.cooperative, &new_buyer]);
+        Self::replace_buyer(&env, &mut c, new_buyer);
+        Ok(())
+    }
 
-        let previous = c.buyer.clone();
-        c.buyer = new_buyer.clone();
-        Self::save(&env, &c);
-        BuyerReassigned {
-            previous,
-            new_buyer,
+    /// Adds `candidate` to the list of addresses `transfer_buyer` may move
+    /// the buyer position to, or removes it (#434).
+    ///
+    /// This is where the cooperative's veto over its counterparty lives once
+    /// a position can be sold: it approves an address after its own checks on
+    /// that party, instead of signing each transfer. An approval stays until
+    /// it is revoked, names one address, and applies to this commitment only.
+    ///
+    /// **Auth**: cooperative (`cooperative.require_auth()`).
+    /// **Precondition**: `Draft` through `ReadyForDelivery`, or `Disputed`.
+    /// **State changes**: none to the commitment. Emits [`BuyerApprovalSet`].
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — the position can no longer move.
+    pub fn set_buyer_approval(env: Env, candidate: Address, approved: bool) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_set_buyer_approval(&c)?;
+        c.cooperative.require_auth();
+
+        let key = DataKey::ApprovedBuyer(candidate.clone());
+        let storage = env.storage().persistent();
+        if approved {
+            storage.set(&key, &true);
+            let max_ttl = env.storage().max_ttl();
+            storage.extend_ttl(&key, max_ttl / 2, max_ttl);
+        } else {
+            storage.remove(&key);
+        }
+        BuyerApprovalSet {
+            candidate,
+            approved,
         }
         .publish(&env);
+        Ok(())
+    }
+
+    /// No auth required — read-only view, callable by anyone.
+    ///
+    /// Whether the cooperative currently approves `candidate` as a buyer for
+    /// `transfer_buyer`. The current buyer is not listed unless it was
+    /// approved, and an address `reassign_buyer` installs never is.
+    pub fn is_buyer_approved(env: Env, candidate: Address) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::ApprovedBuyer(candidate))
+    }
+
+    /// Transfers the buyer position to an address the cooperative approved
+    /// beforehand (#434). Same effect, statuses and [`BuyerReassigned`] event
+    /// as `reassign_buyer`; the only difference is that the recorded approval
+    /// stands in for the cooperative's live signature. This is the call the
+    /// position token in `contracts/position` makes on every transfer.
+    ///
+    /// The incoming buyer still signs, for the reason `reassign_buyer` gives:
+    /// the position carries obligations, and being approved by the
+    /// cooperative is not the same as agreeing to take them on.
+    ///
+    /// **Auth**: current buyer and `new_buyer`, deduplicated.
+    /// **Precondition**: `Draft` through `ReadyForDelivery`.
+    /// **State changes**: rewrites `Commitment::buyer`. No funds move.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — the position can no longer move.
+    /// - [`Error::BuyerNotApproved`] — the cooperative has not approved `new_buyer`.
+    pub fn transfer_buyer(env: Env, new_buyer: Address) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_transfer_buyer(&c)?;
+        if !Self::is_buyer_approved(env.clone(), new_buyer.clone()) {
+            return Err(Error::BuyerNotApproved);
+        }
+        Self::require_once_each(&[&c.buyer, &new_buyer]);
+        Self::replace_buyer(&env, &mut c, new_buyer);
         Ok(())
     }
 
@@ -3473,6 +3586,22 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_set_buyer_approval(&c),
+            "set_buyer_approval",
+            AuthParty::Cooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_transfer_buyer(&c),
+            "transfer_buyer",
+            AuthParty::BuyerAndNewBuyer,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_reassign_operator(&c),
             "reassign_operator",
             AuthParty::BuyerCooperativeAndNewOperator,
@@ -3872,6 +4001,14 @@ impl EscrowContract {
         Self::require_status(c, Method::ReassignBuyer)
     }
 
+    fn can_set_buyer_approval(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::SetBuyerApproval)
+    }
+
+    fn can_transfer_buyer(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::TransferBuyer)
+    }
+
     fn can_reassign_operator(c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ReassignOperator)
     }
@@ -3901,6 +4038,19 @@ impl EscrowContract {
             return Err(Error::DisputeWindowNotPassed);
         }
         Ok(())
+    }
+
+    /// The one place `buyer` is assigned after `initialize`, shared by both
+    /// transfer routes so they cannot differ in effect or event.
+    fn replace_buyer(env: &Env, c: &mut Commitment, new_buyer: Address) {
+        let previous = c.buyer.clone();
+        c.buyer = new_buyer.clone();
+        Self::save(env, c);
+        BuyerReassigned {
+            previous,
+            new_buyer,
+        }
+        .publish(env);
     }
 
     /// The one place `status` is assigned after `initialize` — assigns and

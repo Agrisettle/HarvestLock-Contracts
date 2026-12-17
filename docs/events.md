@@ -71,6 +71,7 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `remainder_funded` | `AAAADwAAABByZW1haW5kZXJfZnVuZGVk` |
 | `fx_shortfall_funded` | `AAAADwAAABNmeF9zaG9ydGZhbGxfZnVuZGVkAA==` |
 | `buyer_reassigned` | `AAAADwAAABBidXllcl9yZWFzc2lnbmVk` |
+| `buyer_approval_set` | `AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA==` |
 | `dispute_flagged` | `AAAADwAAAA9kaXNwdXRlX2ZsYWdnZWQA` |
 | `dispute_ended` | `AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA` |
 | `fx_resolved` | `AAAADwAAAAtmeF9yZXNvbHZlZAA=` |
@@ -121,7 +122,8 @@ indexed topic you want to narrow.
 | `tranche_reclaimed` | `reclaim_advance_1`, `reclaim_advance_2` | after the refund transfer |
 | `remainder_funded` | `fund_remainder` | after the second deposit |
 | `fx_shortfall_funded` | `fund_fx_shortfall` | after the FX top-up |
-| `buyer_reassigned` | `reassign_buyer` | after the buyer address changes |
+| `buyer_reassigned` | `reassign_buyer`, `transfer_buyer` | after the buyer address changes |
+| `buyer_approval_set` | `set_buyer_approval` | every time the cooperative approves an address or revokes it |
 | `dispute_flagged` | `flag_dispute` | after entering `Disputed` |
 | `dispute_ended` | `resolve_dispute`, `expire_dispute_window` | after restoring the pre-dispute status |
 | `fx_resolved` | `resolve_fx_shortfall` | once, after the oracle conversion is recorded |
@@ -207,8 +209,15 @@ shortfall refund).
 
 - Topics: `[symbol("buyer_reassigned"), previous: Address @topic, new_buyer: Address @topic]`
 - Data: empty map
-- Emitted by `reassign_buyer` after the write. No funds move.
+- Emitted by `reassign_buyer` and `transfer_buyer` after the write. No funds move.
 - RPC filter (all): `topics: [["AAAADwAAABBidXllcl9yZWFzc2lnbmVk"]]`
+
+### `buyer_approval_set`
+
+- Topics: `[symbol("buyer_approval_set"), candidate: Address @topic]`
+- Data: `{ approved: bool }`
+- Emitted by `set_buyer_approval`, including when the value does not change.
+- RPC filter (all): `topics: [["AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA=="]]`
 
 ### `dispute_flagged`
 
