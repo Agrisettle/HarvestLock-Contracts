@@ -625,11 +625,11 @@ values it reads without renaming a single field.
 
 *One-time configuration of optional arbitration parameters (`arbiter`, `fee_amount`, `buyer_fee_bps`, `bond_amount`, `ruling_window_secs`) in `Draft` before `lock` (#446). Requires buyer and cooperative auth. Emits `ArbiterConfigured`.*
 
-### 37. `get_arbiter_config`
+### 37. `get_escalation_config`
 
 ```json
 {
-  "name": "get_arbiter_config",
+  "name": "get_escalation_config",
   "args": [],
   "returns": "Result<Option<ArbiterConfig>, Error>",
   "errors": ["NotInitialized"],
@@ -787,7 +787,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 37. `initialize_rollover`
+### 47. `initialize_rollover`
 
 ```json
 {
@@ -810,7 +810,7 @@ values it reads without renaming a single field.
 
 *Creates a new season's commitment in `Draft` linked to a settled predecessor escrow (#450). Verifies `previous_escrow` is in `Status::Settled` with matching `buyer` and `cooperative`, records `Commitment::previous_escrow`, requires both `buyer` and `cooperative` auth, and emits `EscrowRolledOver`.*
 
-### 38. `get_previous_escrow`
+### 48. `get_previous_escrow`
 
 ```json
 {
@@ -825,7 +825,7 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view returning `Commitment::previous_escrow` for walking multi-season rollover history (#450).*
 
-### 39. `configure_arbiter`
+### 49. `configure_arbiter`
 
 ```json
 {
@@ -842,7 +842,7 @@ values it reads without renaming a single field.
 
 *Configures an optional arbiter and negotiation window (`negotiation_window_secs > 0`) once by mutual buyer + cooperative consent from any active pre-dispute status (`Draft` through `Delivered`) (#444).*
 
-### 40. `get_arbiter_config`
+### 50. `get_arbiter_config`
 
 ```json
 {
@@ -857,7 +857,7 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view returning the configured `ArbiterConfig`, if any (#444).*
 
-### 41. `flag_dispute_with_reason`
+### 51. `flag_dispute_with_reason`
 
 ```json
 {
@@ -875,7 +875,7 @@ values it reads without renaming a single field.
 
 *Flags a dispute with an explicit `DisputeReason` (#449). Rejects `DisputeReason::Grade` with `GradeDisputeUseOperatorAppeals` per `docs/dispute-scope.md`. Records `DisputeContext` including `escalation_deadline` when an arbiter is configured.*
 
-### 42. `get_dispute_context`
+### 52. `get_dispute_context`
 
 ```json
 {
@@ -890,7 +890,7 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view returning the active dispute's `DisputeContext` (`reason`, `escalation_deadline`, `escalated`), or `None` when not disputed (#444, #449).*
 
-### 43. `escalate_dispute`
+### 53. `escalate_dispute`
 
 ```json
 {
@@ -905,7 +905,7 @@ values it reads without renaming a single field.
 
 *Permissionless — marks an active dispute escalated once `now > escalation_deadline` and emits `DisputeEscalated` (#444). Party resolution via `resolve_dispute` remains allowed afterwards.*
 
-### 44. `arbiter_rule`
+### 54. `arbiter_rule`
 
 ```json
 {
@@ -931,8 +931,8 @@ values it reads without renaming a single field.
 |---|---|
 | Auth-gated | 30 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter) |
 | Permissionless | 24 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 24 methods declare a `state_transition`, 13 are read-only views |
-| Error variants | 63 distinct `Error` variants across all methods |
+| State transitions | 22 methods declare a `state_transition`, 13 are read-only views |
+| Error variants | 64 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

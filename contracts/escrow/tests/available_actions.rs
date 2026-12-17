@@ -1528,12 +1528,16 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             expected: |w| {
                 list(
                     w,
-                    &[act(
-                        &w.env,
-                        "resolve_dispute",
-                        AuthParty::AllParties,
-                        none(),
-                    )],
+                    &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
+                        act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
+                    ],
                 )
             },
             advertised: vec![Call::ResolveDispute],
@@ -1555,7 +1559,14 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "escalate_dispute", AuthParty::Anyone, after(d)),
                         act(&w.env, "arbiter_rule", AuthParty::Arbiter, after(d)),
                     ],
@@ -1580,7 +1591,14 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "arbiter_rule", AuthParty::Arbiter, after(d)),
                     ],
                 )
