@@ -1242,6 +1242,64 @@ impl CommitmentView {
     }
 }
 
+/// Why a [`Receivable`] is not yet a fixed amount, or not yet collectable.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RiskReason {
+    /// The commitment is frozen. The amounts are those of the status the
+    /// dispute will restore; only the timing is uncertain.
+    Disputed,
+    /// Still `Draft`: the buyer has not escrowed the deposit.
+    NotFunded,
+    /// At least one advance is neither claimed nor reclaimed. An advance the
+    /// cooperative does not claim in time goes back to the buyer.
+    AdvanceUnresolved,
+    /// The buyer still owes the remainder.
+    RemainderUnfunded,
+    /// The warehouse operator has not attested quantity and grade.
+    DeliveryUnconfirmed,
+    /// `delivery_deadline` has passed without an attestation, so the buyer
+    /// can take back everything still in escrow.
+    DeliveryOverdue,
+    /// An oracle is configured and `resolve_fx_shortfall` has not run.
+    FxUnresolved,
+    /// The FX top-up has been computed and the buyer has not paid it.
+    FxShortfallUnfunded,
+}
+
+/// What the cooperative can still be paid by this commitment (#433), for a
+/// lender pricing that payment stream.
+///
+/// `min` and `max` cover payments **from now on** and are in the settlement
+/// token's smallest unit. They are the extremes over every terminal status
+/// still reachable at the current ledger time, so a commitment that has not
+/// been delivered always has `min == 0`: a cancellation or a forfeiture
+/// returns the escrow to the buyer. They say nothing about *when* a terminal
+/// status is reached.
+///
+/// Computed from this contract's own storage alone. Tokens sent to the
+/// contract outside its entry points are therefore not counted, although a
+/// final sweep would pay them out.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receivable {
+    /// The least the cooperative can still receive.
+    pub min: i128,
+    /// The most the cooperative can still receive. `None` while an
+    /// unresolved FX rate decides the amount: the buyer's top-up has no
+    /// ceiling this contract knows before `resolve_fx_shortfall` runs.
+    pub max: Option<i128>,
+    /// What the cooperative has already been paid.
+    pub settled: i128,
+    /// Who the remaining payments have been assigned to. Always `None`: the
+    /// contract has no assignment entry point yet (#432), so every payment
+    /// goes to `cooperative`.
+    pub assigned_to: Option<Address>,
+    /// Why the payment is uncertain, in the order [`RiskReason`] declares.
+    /// When it is empty, `min == max`.
+    pub at_risk_reasons: Vec<RiskReason>,
+}
+
 /// Published on every real status transition — `lock`, both advance
 /// releases, checkpoint, delivery confirmation, settlement, cancellation,
 /// both default paths, and the dispute freeze/resume pair. Every emission
@@ -3464,6 +3522,44 @@ impl EscrowContract {
         Ok(CommitmentView::from_commitment(&c, oracle_configured))
     }
 
+    /// No auth required — read-only view, callable by anyone.
+    ///
+    /// What the cooperative has been paid and can still be paid, as a range
+    /// (#433). See [`Receivable`] for what the bounds promise. Reads only
+    /// this contract's storage and the ledger clock; it never calls the
+    /// oracle or the token.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    pub fn get_receivable(env: Env) -> Result<Receivable, Error> {
+        let c = Self::load(&env)?;
+        let fx_pending = !c.fx_resolved && env.storage().instance().has(&DataKey::OracleConfig);
+        let status = if c.status == Status::Disputed {
+            c.dispute_pre_status
+        } else {
+            c.status
+        };
+        let settled = Self::paid_to_coop(&c, status);
+        let (min, max) = match status {
+            Status::Settled | Status::Cancelled | Status::Defaulted | Status::Forfeited => {
+                (settled, Some(settled))
+            }
+            Status::Delivered => Self::coop_total_after_delivery(&env, &c, fx_pending),
+            _ => (
+                settled,
+                Self::best_coop_total_before_delivery(&env, &c, status, fx_pending),
+            ),
+        };
+        Ok(Receivable {
+            min: min - settled,
+            max: max.map(|max| max - settled),
+            settled,
+            assigned_to: None,
+            at_risk_reasons: Self::risk_reasons(&env, &c, status, fx_pending),
+        })
+    }
+
     // -- internal --
 
     /// Extends the instance/code entry and the separate persistent
@@ -3909,6 +4005,202 @@ impl EscrowContract {
         } else {
             0
         })
+    }
+
+    // -- receivable arithmetic (#433) --
+    //
+    // Each helper works in *lifetime* totals — everything the cooperative
+    // ends up with, advances included — because that is the quantity
+    // `settle` and the default sweeps fix. `get_receivable` subtracts what
+    // has already been paid.
+
+    /// What the cooperative holds once `settle` pays an entitlement of
+    /// `adjusted_total` out of `pot`, the funds not returned to the buyer.
+    /// Advances are never clawed back, hence the floor.
+    fn coop_total_at_settlement(adjusted_total: i128, claimed: i128, pot: i128) -> i128 {
+        adjusted_total.max(claimed).min(pot)
+    }
+
+    /// What the cooperative has been paid so far.
+    fn paid_to_coop(c: &Commitment, status: Status) -> i128 {
+        let claimed = Self::claimed_by_coop(c);
+        let reclaimed = Self::reclaimed_by_buyer(c);
+        match status {
+            Status::Settled => {
+                let (adjusted_total, top_up) = if c.fx_resolved {
+                    (c.fx_adjusted_total, c.fx_shortfall_amount)
+                } else {
+                    (Self::bps_amount(c.total_amount, c.settlement_bps), 0)
+                };
+                Self::coop_total_at_settlement(
+                    adjusted_total,
+                    claimed,
+                    c.total_amount + top_up - reclaimed,
+                )
+            }
+            // Both default sweeps pay out the whole escrow: the deposit when
+            // the remainder was never funded, everything otherwise.
+            Status::Defaulted if c.remainder_funded => c.total_amount - reclaimed,
+            Status::Defaulted => Self::deposit_amount(c) - reclaimed,
+            _ => claimed,
+        }
+    }
+
+    /// The advances still unresolved, as `(claimable, lapsed)`: what the
+    /// cooperative can still claim, and what only the buyer can now take.
+    fn open_advances(env: &Env, c: &Commitment) -> (i128, i128) {
+        let now = env.ledger().timestamp();
+        let mut claimable = 0;
+        let mut lapsed = 0;
+        for (bps, deadline, resolved) in [
+            (
+                c.advance1_bps,
+                c.advance1_deadline,
+                c.advance1_claimed || c.advance1_expired,
+            ),
+            (
+                c.advance2_bps,
+                c.advance2_deadline,
+                c.advance2_claimed || c.advance2_expired,
+            ),
+        ] {
+            if resolved {
+                continue;
+            }
+            let amount = Self::bps_amount(c.total_amount, bps);
+            // A deadline of 0 is a window that has not opened yet.
+            if deadline == 0 || now <= deadline {
+                claimable += amount;
+            } else {
+                lapsed += amount;
+            }
+        }
+        (claimable, lapsed)
+    }
+
+    /// The worst and best lifetime totals once delivery is attested.
+    fn coop_total_after_delivery(
+        env: &Env,
+        c: &Commitment,
+        fx_pending: bool,
+    ) -> (i128, Option<i128>) {
+        let claimed = Self::claimed_by_coop(c);
+        let pot = c.total_amount - Self::reclaimed_by_buyer(c);
+
+        if c.fx_resolved {
+            let funded = Self::coop_total_at_settlement(
+                c.fx_adjusted_total,
+                claimed,
+                pot + c.fx_shortfall_amount,
+            );
+            if c.fx_shortfall_funded {
+                return (funded, Some(funded));
+            }
+            // Unpaid, the top-up ends in a default that sweeps the escrow.
+            let best = if env.ledger().timestamp() > c.fx_shortfall_deadline {
+                pot
+            } else {
+                funded
+            };
+            return (pot, Some(best));
+        }
+
+        // Worst case: the cooperative misses every advance it has not
+        // claimed. Best case: it claims every one that has not lapsed.
+        let (claimable, lapsed) = Self::open_advances(env, c);
+        if fx_pending && c.settlement_bps > 0 {
+            return (claimed, None);
+        }
+        let adjusted_total = Self::bps_amount(c.total_amount, c.settlement_bps);
+        (
+            Self::coop_total_at_settlement(adjusted_total, claimed, pot - claimable - lapsed),
+            Some(Self::coop_total_at_settlement(
+                adjusted_total,
+                claimed + claimable,
+                pot - lapsed,
+            )),
+        )
+    }
+
+    /// The best lifetime total while delivery is not attested. The worst is
+    /// always what was already paid, so it needs no helper.
+    fn best_coop_total_before_delivery(
+        env: &Env,
+        c: &Commitment,
+        status: Status,
+        fx_pending: bool,
+    ) -> Option<i128> {
+        let now = env.ledger().timestamp();
+        let overdue = now > c.delivery_deadline;
+        // `lock` refuses from here on, so nothing can ever be escrowed.
+        if status == Status::Draft && overdue {
+            return Some(0);
+        }
+
+        let (claimable, lapsed) = Self::open_advances(env, c);
+        let claimed = Self::claimed_by_coop(c) + claimable;
+        let reclaimed = Self::reclaimed_by_buyer(c);
+        let mut best = claimed;
+
+        // The buyer defaults on the remainder. The sweep includes a lapsed
+        // advance the buyer has not reclaimed.
+        if !c.remainder_funded && Self::remainder_amount(c) > 0 {
+            best = best.max(Self::deposit_amount(c) - reclaimed);
+        }
+
+        // A full delivery at the best agreed grade settles.
+        let remainder_possible =
+            c.remainder_funded || c.remainder_deadline == 0 || now <= c.remainder_deadline;
+        if !overdue && remainder_possible {
+            let best_bps = c.grade_price_bps.iter().max().unwrap_or(0);
+            if fx_pending && best_bps > 0 {
+                return None;
+            }
+            best = best.max(Self::coop_total_at_settlement(
+                Self::bps_amount(c.total_amount, best_bps),
+                claimed,
+                c.total_amount - reclaimed - lapsed,
+            ));
+        }
+        Some(best)
+    }
+
+    fn risk_reasons(
+        env: &Env,
+        c: &Commitment,
+        status: Status,
+        fx_pending: bool,
+    ) -> Vec<RiskReason> {
+        let before_delivery = PRE_DELIVERY.contains(&status);
+        let live = before_delivery || status == Status::Delivered;
+        let mut reasons = Vec::new(env);
+        for (applies, reason) in [
+            (c.status == Status::Disputed, RiskReason::Disputed),
+            (status == Status::Draft, RiskReason::NotFunded),
+            (
+                live && Self::tranches_resolved(c).is_err(),
+                RiskReason::AdvanceUnresolved,
+            ),
+            (
+                before_delivery && !c.remainder_funded && Self::remainder_amount(c) > 0,
+                RiskReason::RemainderUnfunded,
+            ),
+            (before_delivery, RiskReason::DeliveryUnconfirmed),
+            (
+                before_delivery && env.ledger().timestamp() > c.delivery_deadline,
+                RiskReason::DeliveryOverdue,
+            ),
+            (live && fx_pending, RiskReason::FxUnresolved),
+            (
+                live && c.fx_shortfall_amount > 0 && !c.fx_shortfall_funded,
+                RiskReason::FxShortfallUnfunded,
+            ),
+        ] {
+            if applies {
+                reasons.push_back(reason);
+            }
+        }
+        reasons
     }
 
     /// Field accessors for a given tranche, so `claim_tranche`/

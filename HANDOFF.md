@@ -1635,3 +1635,27 @@ advance tranches, a real fairness bug in `settle` caught and fixed
 during self-audit, reentrancy-hardened transfer ordering, 24 passing
 tests at the time. Update the date/context here when you next touch
 this repo.*
+
+*Last updated: 17 Dec 2026 — #433, `get_receivable`. One additive read-only
+entry point; no storage, state-transition or payout change. **No workflow
+files touched.***
+
+- **#433 — what a lender can expect.** `get_receivable()` returns
+  `Receivable { min, max, settled, assigned_to, at_risk_reasons }`. `min` and
+  `max` are the extremes of what the cooperative can *still* be paid over
+  every terminal status reachable at the current ledger time; `settled` is
+  what it already has. Decisions behind the shape:
+  - Before `Delivered`, `min` is always 0. `cancel` and the two
+    non-delivery paths return the escrow to the buyer, and a claim window
+    that is open now can still be missed.
+  - `max` is an `Option`. With an oracle configured and unresolved, the
+    buyer's top-up has no ceiling this contract can know, and reporting the
+    escrowed amount would understate a real payout.
+  - `assigned_to` is always `None`. #432 (assign the receivable to a lender)
+    is not built; the field is there so adding it does not change the shape.
+  - It reads storage only, never the token balance, so tokens sent in outside
+    the entry points are not counted even though a sweep would pay them out.
+  - The payout arithmetic repeats `settle`'s instead of sharing it, because
+    `settle` works from the live balance. `tests/receivable.rs` is what keeps
+    the two equal: it compares the bounds with real balances at every stage,
+    and a property test does the same over random call orders.

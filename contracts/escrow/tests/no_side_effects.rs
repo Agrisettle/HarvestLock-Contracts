@@ -359,6 +359,7 @@ enum Method {
     GetCommitment,
     AvailableActions,
     GetCommitmentView,
+    GetReceivable,
 }
 
 fn arb_method() -> impl Strategy<Value = Method> {
@@ -397,6 +398,7 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::GetCommitment),
         Just(Method::AvailableActions),
         Just(Method::GetCommitmentView),
+        Just(Method::GetReceivable),
     ]
 }
 
@@ -580,6 +582,10 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::GetCommitmentView => f
                 .escrow
                 .try_get_commitment_view()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetReceivable => f
+                .escrow
+                .try_get_receivable()
                 .is_ok_and(|inner| inner.is_ok()),
         }
     }));

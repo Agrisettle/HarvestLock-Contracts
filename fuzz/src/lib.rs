@@ -33,7 +33,7 @@ use soroban_sdk::{
 /// Every public function exported by `contracts/escrow`, in declaration
 /// order. `initialize` is included; the target gives it both a structured
 /// argument list and a purely arbitrary one.
-const FUNCTIONS: [&str; 34] = [
+const FUNCTIONS: [&str; 35] = [
     "initialize",
     "get_oracle_config",
     "replace_oracle_config",
@@ -68,6 +68,7 @@ const FUNCTIONS: [&str; 34] = [
     "get_commitment",
     "available_actions",
     "get_commitment_view",
+    "get_receivable",
 ];
 
 const SYMBOLS: [&str; 5] = ["NGN", "USD", "x", "status", "delivered_quantity"];

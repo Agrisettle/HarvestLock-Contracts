@@ -624,13 +624,40 @@ values it reads without renaming a single field.
 
 ---
 
+### 37. `get_receivable`
+
+```json
+{
+  "name": "get_receivable",
+  "args": [],
+  "returns": "Result<Receivable, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — what the cooperative has been paid and can still be paid (#433), for a lender pricing the payment stream. Amounts are in the settlement token's smallest unit.*
+
+| field | type | meaning |
+|---|---|---|
+| `min` | `i128` | the least the cooperative can still receive, over every terminal status still reachable now. Always `0` before `Delivered`, because a cancellation or forfeiture returns the escrow to the buyer |
+| `max` | `Option<i128>` | the most it can still receive. `None` while an unresolved FX rate decides the amount, because the buyer's top-up has no known ceiling before `resolve_fx_shortfall` |
+| `settled` | `i128` | what it has already been paid, advances included |
+| `assigned_to` | `Option<Address>` | always `None` until the receivable can be assigned (#432) |
+| `at_risk_reasons` | `Vec<RiskReason>` | why the payment is uncertain; when empty, `min == max` |
+
+*`RiskReason` is one of `Disputed`, `NotFunded`, `AdvanceUnresolved`, `RemainderUnfunded`, `DeliveryUnconfirmed`, `DeliveryOverdue`, `FxUnresolved`, `FxShortfallUnfunded`. The bounds say nothing about timing: a buyer who never reclaims a lapsed advance delays settlement without changing what it pays. Tokens sent to the contract outside its entry points are not counted.*
+
+---
+
 ## Summary
 
-| Total Methods | 36 public methods |
+| Total Methods | 37 public methods |
 |---|---|
 | Auth-gated | 20 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger) |
-| Permissionless | 16 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 17 methods declare a `state_transition`, 7 are read-only views |
+| Permissionless | 17 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 17 methods declare a `state_transition`, 8 are read-only views |
 | Error variants | 45 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*

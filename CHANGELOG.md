@@ -193,6 +193,15 @@ charges the **new** buyer's wallet, leaves the outgoing buyer's balance
 untouched, refuses the outgoing buyer's signature for `lock`, and pays
 both refund paths (`cancel`, `reclaim_on_nondelivery`) to the new buyer.
 
+`get_receivable` (#433, additive) reports what the cooperative has already
+been paid and the least and most it can still receive, with the reasons the
+payment is uncertain, so a lender can price it. The bounds are the extremes
+over every terminal status still reachable: `min` is always zero before
+delivery is attested, and `max` is `None` while an unresolved FX rate decides
+the amount. `assigned_to` is always `None` until #432 adds assignment.
+`tests/receivable.rs` drives each lifecycle stage to its worst and best real
+outcome and compares the balances with the bounds.
+
 ## [Deployment 11] — 2026-10-20
 
 ### Added

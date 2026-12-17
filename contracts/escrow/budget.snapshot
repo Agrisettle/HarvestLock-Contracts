@@ -49,3 +49,4 @@ get_status cpu=191656 mem=100389 read_entries=3 write_entries=0 read_bytes=0 wri
 get_commitment cpu=243286 mem=105146 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 available_actions cpu=227158 mem=104525 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 get_commitment_view cpu=243899 mem=105378 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+get_receivable cpu=207744 mem=102000 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0

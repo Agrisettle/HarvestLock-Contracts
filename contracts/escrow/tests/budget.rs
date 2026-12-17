@@ -119,6 +119,7 @@ const PUBLIC_METHODS: &[&str] = &[
     "get_commitment",
     "available_actions",
     "get_commitment_view",
+    "get_receivable",
 ];
 
 // ---------- the fixed-quote oracle ----------
@@ -648,6 +649,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         rec.measure(&s, "get_commitment_view", || {
             s.contract.get_commitment_view()
         });
+        rec.measure(&s, "get_receivable", || s.contract.get_receivable());
     }
 
     rec.samples
