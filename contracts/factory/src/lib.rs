@@ -67,7 +67,8 @@ pub struct CommitmentTerms {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OracleConfig {
     pub oracle_contract: Address,
-    pub price_asset: Symbol,
+    pub price_asset: Option<Symbol>,
+    pub stellar_asset: Option<Address>,
     pub max_age_secs: u64,
     pub denominated_amount: i128,
 }
@@ -199,13 +200,15 @@ mod test {
         let oracle_contract = Address::generate(&env);
         let ours = OracleConfig {
             oracle_contract: oracle_contract.clone(),
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 300,
             denominated_amount: 500_000,
         };
         let theirs = harvestlock_escrow::OracleConfig {
             oracle_contract,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 300,
             denominated_amount: 500_000,
         };

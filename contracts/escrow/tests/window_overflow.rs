@@ -297,7 +297,8 @@ impl Case {
             },
             &Some(OracleConfig {
                 oracle_contract: oracle_id,
-                price_asset: Symbol::new(&self.env, "NGN"),
+                price_asset: Some(Symbol::new(&self.env, "NGN")),
+                stellar_asset: None,
                 max_age_secs: ORACLE_MAX_AGE,
                 denominated_amount: ORACLE_DENOMINATED,
             }),

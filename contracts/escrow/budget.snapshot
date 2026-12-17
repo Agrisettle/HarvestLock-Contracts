@@ -16,9 +16,9 @@
 # host-model figures for native Rust execution under the test env (hermetic,
 # no network), not testnet fee quotes — see docs/gas-costs.md.
 initialize cpu=192355 mem=102585 read_entries=5 write_entries=2 read_bytes=0 write_bytes=1684
-get_oracle_config cpu=227215 mem=113973 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-oracle_rate cpu=244713 mem=126049 read_entries=4 write_entries=0 read_bytes=0 write_bytes=0
-replace_oracle_config cpu=351736 mem=159114 read_entries=7 write_entries=3 read_bytes=0 write_bytes=1980
+get_oracle_config cpu=232245 mem=115975 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+oracle_rate cpu=248285 mem=127918 read_entries=4 write_entries=0 read_bytes=0 write_bytes=0
+replace_oracle_config cpu=362565 mem=161770 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2008
 set_allocation cpu=266852 mem=128527 read_entries=5 write_entries=2 read_bytes=0 write_bytes=372
 get_allocation cpu=223913 mem=115249 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 lock cpu=521543 mem=211261 read_entries=8 write_entries=4 read_bytes=92 write_bytes=2132
@@ -36,10 +36,10 @@ reclaim_on_nondelivery cpu=571990 mem=215295 read_entries=8 write_entries=4 read
 expire_delivery_window cpu=552176 mem=205979 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2064
 confirm_delivery cpu=339536 mem=137640 read_entries=5 write_entries=2 read_bytes=0 write_bytes=1688
 settle cpu=577298 mem=210072 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2060
-resolve_fx_shortfall cpu=471066 mem=206058 read_entries=6 write_entries=1 read_bytes=0 write_bytes=1836
-refresh_fx_quote_status cpu=365924 mem=155363 read_entries=4 write_entries=1 read_bytes=0 write_bytes=1836
-fund_fx_shortfall cpu=571649 mem=227401 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2356
-expire_fx_shortfall_window cpu=608796 mem=225837 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2284
+resolve_fx_shortfall cpu=475798 mem=208369 read_entries=6 write_entries=1 read_bytes=0 write_bytes=1864
+refresh_fx_quote_status cpu=370656 mem=157674 read_entries=4 write_entries=1 read_bytes=0 write_bytes=1864
+fund_fx_shortfall cpu=576227 mem=229712 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2384
+expire_fx_shortfall_window cpu=613374 mem=228148 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2312
 cancel cpu=601912 mem=225976 read_entries=10 write_entries=5 read_bytes=0 write_bytes=2208
 reassign_buyer cpu=370652 mem=154868 read_entries=9 write_entries=4 read_bytes=0 write_bytes=1828
 flag_dispute cpu=332825 mem=135918 read_entries=5 write_entries=2 read_bytes=0 write_bytes=1684

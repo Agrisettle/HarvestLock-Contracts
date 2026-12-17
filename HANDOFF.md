@@ -23,6 +23,16 @@ implementation surfaces things neither anticipated. When it drifts, trust
 this file for "what actually exists" and flag the drift rather than
 silently reconciling it.
 
+## Reflector feed selection (#427)
+
+Each commitment selects a symbol or a Stellar token address. The
+[interface guide](docs/0002-interface-spec.md#2-get_oracle_config) covers
+client migration and the delivery quote on replacement. The
+[offline example](examples/reflector-replay/EXAMPLE.md) calls the locally
+built escrow against both Testnet oracles at ledger 6,304,213. No deployment
+was made. Regenerate clients for the new contract only. Existing deployed
+contracts keep their original interface.
+
 ## Toolchain state (as of this session)
 
 - Rust `1.97.1`, target `wasm32v1-none` already installed (this is the

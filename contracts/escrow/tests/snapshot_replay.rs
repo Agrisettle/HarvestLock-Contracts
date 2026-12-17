@@ -615,7 +615,8 @@ fn build(snap: &Snapshot) -> Scene {
                 );
                 OracleConfig {
                     oracle_contract: id,
-                    price_asset: Symbol::new(&env, symbol),
+                    price_asset: Some(Symbol::new(&env, symbol)),
+                    stellar_asset: None,
                     max_age_secs: *max_age,
                     denominated_amount: *denominated,
                 }

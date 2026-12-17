@@ -86,7 +86,7 @@
 //! resolved, so the comparison uses final, settled figures rather than
 //! a snapshot that could still change — reads a fresh oracle rate,
 //! converts `oracle_config.denominated_amount` (the deal's true value
-//! in `price_asset`, adjusted by `confirm_delivery`'s `settlement_bps`)
+//! in the selected asset, adjusted by `confirm_delivery`'s `settlement_bps`)
 //! into the settlement token, and compares it against what's actually
 //! escrowed. A shortfall (the settlement currency strengthened enough
 //! since funding that the escrowed amount no longer covers the
@@ -425,7 +425,8 @@ pub enum Error {
     InvalidAllocation = 22,
     /// `get_allocation` called before `set_allocation` ever ran.
     AllocationNotSet = 23,
-    /// `initialize`'s `oracle_config` was `Some` with either:
+    /// The supplied oracle config has one of these problems:
+    /// - both asset fields are present or both are missing;
     /// - `max_age_secs == 0`: a zero staleness bound would reject every
     ///   real quote, which is never what a caller actually wants (that's
     ///   what leaving `oracle_config` as `None` is for); or
@@ -439,7 +440,7 @@ pub enum Error {
     /// functions that read the oracle at all (#124).
     OracleNotConfigured = 25,
     /// The configured Reflector oracle returned `None` for
-    /// `oracle_config.price_asset` — it doesn't quote that asset at all
+    /// the configured asset — it doesn't quote that asset at all
     /// (call the oracle's own `assets()` to check what it does quote).
     OraclePriceUnavailable = 26,
     /// The most recent quote is older than `oracle_config.max_age_secs`
@@ -713,10 +714,11 @@ impl ArbitrationState {
     }
 }
 
-/// Which Reflector oracle instance and asset symbol `oracle_rate` and
+/// Which Reflector oracle instance and asset `oracle_rate` and
 /// `resolve_fx_shortfall` read from, how old a quote they'll accept, and
-/// what the deal is actually worth in that currency. Set once, at
-/// `initialize`.
+/// what the deal is actually worth in that currency. Exactly one asset
+/// field selects the feed. A legacy map with only `price_asset` still
+/// decodes as a symbol quote on Protocol 30.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OracleConfig {
@@ -724,14 +726,14 @@ pub struct OracleConfig {
     /// "Fiat exchange rates" instance, `CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W`
     /// (see `reflector.rs`).
     pub oracle_contract: Address,
-    /// The asset symbol to quote against that oracle's `base()` — e.g.
-    /// `NGN`. Always queried as `ReflectorAsset::Other`, since this
-    /// contract's use case is fiat/FX symbols, not Stellar-native assets.
-    pub price_asset: Symbol,
+    /// Fiat/CEX feed, e.g. `Other(EUR)`. Leave unset for a DEX quote.
+    pub price_asset: Option<Symbol>,
+    /// DEX feed, quoted as `Stellar(token_contract)`.
+    pub stellar_asset: Option<Address>,
     /// Maximum age, in seconds, a quote may have and still be accepted —
     /// PRD §16.3's oracle staleness bound. Must be > 0.
     pub max_age_secs: u64,
-    /// The deal's true value in `price_asset`, in the same "smallest
+    /// The deal's true value in the selected asset, in the same "smallest
     /// unit, 7 decimal places" convention `total_amount` already uses
     /// for the settlement token (so e.g. 1 NGN == 10_000_000 units here,
     /// matching how 1 XLM == 10_000_000 stroops) — **not** the same
@@ -759,6 +761,26 @@ pub struct OracleConfig {
     /// trap at settlement. Both mistakes are caught at deploy time instead
     /// of only showing up when the deal settles.
     pub denominated_amount: i128,
+}
+
+impl OracleConfig {
+    fn asset(&self) -> Result<ReflectorAsset, Error> {
+        match (&self.price_asset, &self.stellar_asset) {
+            (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
+            (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+            _ => Err(Error::InvalidOracleConfig),
+        }
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        if self.max_age_secs == 0
+            || !(1..=MAX_DENOMINATED_AMOUNT).contains(&self.denominated_amount)
+        {
+            return Err(Error::InvalidOracleConfig);
+        }
+        self.asset()?;
+        Ok(())
+    }
 }
 
 /// A live rate read from the configured Reflector oracle, returned by
@@ -1931,7 +1953,7 @@ impl EscrowContract {
     /// - [`Error::InvalidQuantity`] — `contracted_quantity` is zero.
     /// - [`Error::InvalidGradeSchedule`] — `grade_price_bps` is empty or contains an entry exceeding 10_000.
     /// - [`Error::GradeScheduleTooLong`] — `grade_price_bps` has more than `MAX_GRADE_ENTRIES` entries.
-    /// - [`Error::InvalidOracleConfig`] — `oracle_config` is `Some` with `max_age_secs == 0`.
+    /// - [`Error::InvalidOracleConfig`] — invalid asset selection, quote age or denomination.
     /// **Signature (#270)**: the eight numeric/list terms travel as one
     /// named [`CommitmentTerms`] struct rather than eight positional
     /// parameters, so a swapped `advance1_bps`/`advance2_bps` — or
@@ -1995,22 +2017,7 @@ impl EscrowContract {
             return Err(Error::GradeScheduleTooLong);
         }
         if let Some(oc) = &oracle_config {
-            if oc.max_age_secs == 0 {
-                return Err(Error::InvalidOracleConfig);
-            }
-            // #247: `denominated_amount` is what decides the cooperative's
-            // payout on an oracle deal (`resolve_fx_shortfall` reprices it),
-            // so it gets the same "must be positive" bar `total_amount` gets
-            // above. Zero or negative would make `fx_adjusted_total <= 0`,
-            // clamp `owed_from_remainder` to 0, and let `settle` refund the
-            // whole escrow to the buyer after a full delivery. The upper
-            // bound rejects any value for which `bps_amount(_, 10_000)` —
-            // the largest multiplier `resolve_fx_shortfall` can apply, since
-            // `settlement_bps <= 10_000` — would overflow `i128` and trap at
-            // settlement instead of being refused here.
-            if oc.denominated_amount <= 0 || oc.denominated_amount > MAX_DENOMINATED_AMOUNT {
-                return Err(Error::InvalidOracleConfig);
-            }
+            oc.validate()?;
         }
         buyer.require_auth();
 
@@ -2084,22 +2091,27 @@ impl EscrowContract {
     ///
     /// Only legal in `Status::Delivered` while `fx_resolved` is false.
     /// The new config is validated the same way `initialize` does
-    /// (`max_age_secs != 0`). Requires buyer and cooperative to co-sign.
+    /// (one asset, positive age and bounded denomination). Requires buyer
+    /// and cooperative to co-sign. Switching provider or asset discards the
+    /// previous delivery quote so it cannot be priced in the new units.
     pub fn replace_oracle_config(env: Env, new_config: OracleConfig) -> Result<(), Error> {
-        let c = Self::load(&env)?;
-        if c.status != Status::Delivered {
-            return Err(Error::InvalidState);
-        }
-        if c.fx_resolved {
-            return Err(Error::FxAlreadyResolved);
-        }
-        if !env.storage().instance().has(&DataKey::OracleConfig) {
-            return Err(Error::OracleNotConfigured);
-        }
-        if new_config.max_age_secs == 0 {
-            return Err(Error::InvalidOracleConfig);
-        }
+        let mut c = Self::load(&env)?;
+        Self::can_replace_oracle_config(&env, &c)?;
+        new_config.validate()?;
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        let old: OracleConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::OracleConfig)
+            .unwrap();
+        if old.oracle_contract != new_config.oracle_contract
+            || old.asset()? != new_config.asset()?
+        {
+            c.fx_recorded_price = 0;
+            c.fx_recorded_timestamp = 0;
+            c.fx_quote_stale = false;
+            Self::save(&env, &c);
+        }
         let new_oracle_contract = new_config.oracle_contract.clone();
         env.storage()
             .instance()
@@ -2140,15 +2152,14 @@ impl EscrowContract {
     /// instead of aborting the caller's whole invocation.
     fn read_oracle_rate(env: &Env, config: &OracleConfig) -> Result<OracleRate, Error> {
         let client = ReflectorPulseClient::new(env, &config.oracle_contract);
-        let quote =
-            match client.try_lastprice(&ReflectorAsset::Other(config.price_asset.clone())) {
-                Ok(Ok(quote)) => quote,
-                // Outer `Err`: the call itself failed (no contract there, the
-                // callee panicked or returned an error). Inner `Err`: it
-                // answered, but not with a value of the expected type.
-                Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
-            }
-            .ok_or(Error::OraclePriceUnavailable)?;
+        let quote = match client.try_lastprice(&config.asset()?) {
+            Ok(Ok(quote)) => quote,
+            // Outer `Err`: the call itself failed (no contract there, the
+            // callee panicked or returned an error). Inner `Err`: it
+            // answered, but not with a value of the expected type.
+            Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
+        }
+        .ok_or(Error::OraclePriceUnavailable)?;
         if quote.price <= 0 {
             return Err(Error::OraclePriceInvalid);
         }

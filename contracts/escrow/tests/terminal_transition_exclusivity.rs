@@ -89,7 +89,8 @@ fn scene(
         let oracle_id = env.register(TestOracle, ());
         Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: FX_DENOMINATED_AMOUNT,
         })

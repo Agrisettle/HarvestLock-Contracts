@@ -30,7 +30,8 @@ on either side.
 
 ## Files
 
-- `initialize_with_oracle.json` — all 13 `initialize` arguments, `oracle_config = Some`
-- `initialize_without_oracle.json` — all 13 `initialize` arguments, `oracle_config = None`
+- `initialize_with_oracle.json` — all six `initialize` arguments, `oracle_config = Some`
+- `dex_oracle.json` — `OracleConfig` with a Stellar asset address and no price symbol
+- `initialize_without_oracle.json` — all six `initialize` arguments, `oracle_config = None`
 - `allocation_members.json` — a `Vec<AllocationMember>` (two members)
 - `commitment_mid_lifecycle.json` — a `Commitment` read back mid-lifecycle (`Delivered`)
