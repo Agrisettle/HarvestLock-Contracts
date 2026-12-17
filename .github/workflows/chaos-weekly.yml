@@ -1,0 +1,107 @@
+# Weekly chaos run (issue #476).
+#
+# Two jobs:
+#   chaos-sim   — VALIDATED. Runs tools/chaos/chaos.ts against the independent
+#                 model: 100+ commitments driven by keepers and randomly-behaving
+#                 parties, asserting money conservation and no wedged commitment.
+#                 This runs locally and on every push too (see test.yml's chaos
+#                 job is not added there to keep PR CI fast — it runs here and in
+#                 `just` locally). It is the real signal.
+#   chaos-live  — ⚠️ NOT YET VALIDATED. Intended to replay the same chaos load
+#                 against a deployed contract on a quickstart network. The deploy
+#                 wiring is a bring-up TODO (same state as model-nightly.yml);
+#                 it fails loud until completed so it is never mistaken for green.
+
+name: chaos-weekly
+
+on:
+  schedule:
+    # Sundays 04:23 UTC.
+    - cron: "23 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      commitments:
+        description: "number of commitments to simulate"
+        default: "500"
+      seed:
+        description: "RNG seed"
+        default: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  chaos-sim:
+    name: chaos (model simulation)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+
+      - name: Chaos invariant tests
+        run: node --test tools/chaos/
+
+      - name: Chaos run + report
+        run: |
+          node tools/chaos/chaos.ts \
+            --commitments "${{ github.event.inputs.commitments || '500' }}" \
+            --seed "${{ github.event.inputs.seed || '1' }}" \
+            | tee chaos-report.md
+
+      - name: Upload chaos report
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-report
+          path: chaos-report.md
+          if-no-files-found: error
+
+  chaos-live:
+    name: chaos (deployed contract)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      quickstart:
+        image: stellar/quickstart:testnet
+        ports:
+          - 8000:8000
+        options: >-
+          --health-cmd "curl -sf http://localhost:8000/soroban/rpc || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      RPC_URL: http://localhost:8000/soroban/rpc
+      NETWORK_PASSPHRASE: "Standalone Network ; February 2017"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Install stellar-cli native deps
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config
+
+      - name: Install Stellar CLI
+        run: cargo install --locked stellar-cli
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+
+      # ⚠️ BRING-UP TODO (unvalidated): deploy the escrow + token on the
+      # quickstart network, create and fund N buyer/coop/operator triples, then
+      # run the live chaos driver. The deploy/fund wiring is shared with
+      # model-nightly.yml and is expected to be completed together with it.
+      - name: Deploy and run live chaos
+        run: |
+          set -euo pipefail
+          stellar contract build --locked
+          echo "::error::chaos-live deploy wiring is not yet validated — see model-nightly.yml and tools/chaos/README.md"
+          exit 1

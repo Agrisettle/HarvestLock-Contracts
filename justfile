@@ -19,8 +19,13 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 crate := "contracts/escrow"
 
+# Absolute line-coverage floor; mirrors COVERAGE_MIN_LINES in the CI job (#478).
+coverage_min_lines := "70"
+# Diff-coverage gate; mirrors COVERAGE_MIN_DIFF in the CI job (#478).
+coverage_min_diff := "90"
+
 # Run the CI checks that do not need network access.
-ci: fmt test coverage permissionless-release-review deadline-boundary address-equality oracle-fault-injection snapshot-replay window-overflow build repro error-discriminants auth-docs
+ci: fmt test coverage model-test econ-sim-test permissionless-release-review deadline-boundary address-equality oracle-fault-injection snapshot-replay window-overflow build repro error-discriminants auth-docs
 
 # CI job "cargo test" -> "Check Rust formatting".
 fmt:
@@ -30,9 +35,43 @@ fmt:
 test:
     cd {{ crate }} && cargo test --locked --verbose
 
-# CI job "code coverage".
+# CI job "code coverage" (#478). Collects the profile once, prints the summary,
+# writes the per-function JSON + lcov artifacts, then enforces the absolute
+# line-coverage floor. Run `just diff-coverage` for the per-PR diff gate.
 coverage:
-    cargo llvm-cov --workspace --all-targets --locked
+    cargo llvm-cov --workspace --all-targets --locked --no-report
+    cargo llvm-cov report | tee coverage-summary.txt
+    cargo llvm-cov report --json --output-path coverage.json
+    cargo llvm-cov report --lcov --output-path lcov.info
+    cargo llvm-cov report --fail-under-lines {{ coverage_min_lines }}
+
+# CI job "code coverage" -> diff gate (#478). Coverage of the Rust lines this
+# branch changes relative to `base` must be >= coverage_min_diff. Reuses the
+# lcov.info that `just coverage` wrote, so run that first.
+diff-coverage base="main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -f lcov.info ]; then
+        echo "lcov.info not found -- run 'just coverage' first." >&2
+        exit 1
+    fi
+    git fetch --no-tags origin "+refs/heads/{{ base }}:refs/remotes/origin/{{ base }}"
+    merge_base=$(git merge-base HEAD "origin/{{ base }}")
+    diff_file=$(mktemp)
+    trap 'rm -f "$diff_file"' EXIT
+    git diff --no-ext-diff --unified=0 "$merge_base" HEAD -- '*.rs' > "$diff_file"
+    python3 .github/scripts/diff_coverage.py \
+        --lcov lcov.info --diff "$diff_file" --min {{ coverage_min_diff }}
+
+# CI job "model unit tests" (#475). Runs the independent TypeScript escrow model
+# and its unit tests via Node's built-in type-stripping; needs Node >= 22.6.
+model-test:
+    node --test tools/model-ts/
+
+# CI job "econ-sim tests" (#477). Monte Carlo economic simulation unit tests;
+# pure Python stdlib, no dependencies.
+econ-sim-test:
+    cd tools/econ-sim && python3 -m unittest -v
 
 # CI job "#2 permissionless release review".
 permissionless-release-review:

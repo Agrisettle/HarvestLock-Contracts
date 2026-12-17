@@ -7,9 +7,11 @@ on:
 
 # Explicit least-privilege token, not relying on the repo/org default
 # (currently "read" too, checked directly -- but shouldn't depend on
-# that staying true). No job pushes, comments, or writes anything --
-# checkout, the static guard scripts, cargo test, Clippy, and the stellar
-# contract build all only need read access.
+# that staying true). The default for every job is read-only; the single
+# exception is the `coverage` job, which raises pull-requests:write at the
+# JOB level (not here) solely to post its diff-coverage comment (#478). Every
+# other job -- checkout, the static guard scripts, cargo test, Clippy, the
+# stellar contract build -- only needs read access.
 permissions:
   contents: read
 
@@ -44,14 +46,40 @@ jobs:
         working-directory: contracts/escrow
         run: cargo test --locked --verbose
 
+  # Coverage gate (#478). Three things on top of the old "just print it" step:
+  #   1. an absolute line-coverage floor (COVERAGE_MIN_LINES) that fails the run;
+  #   2. a per-function machine-readable report uploaded as an artifact;
+  #   3. a diff-coverage gate + PR comment — the lines THIS change adds must be
+  #      tested, which never retroactively breaks main on legacy untested code.
+  # The profile is collected once (--no-report) and then rendered into every
+  # format, so the instrumented test run happens a single time.
   coverage:
     name: code coverage
     runs-on: ubuntu-latest
+    # contents:read is the repo default; pull-requests:write is scoped to THIS
+    # job and used only by the diff-coverage comment step below. Fork PRs are
+    # handed a read-only token regardless, so that step is best-effort (see it).
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      # Absolute line-coverage floor. Conservative on purpose: raise it toward
+      # the number the "Coverage summary" step prints once a real run reports
+      # it, so the floor ratchets up and never silently regresses. The diff
+      # gate below (COVERAGE_MIN_DIFF) is the strict per-PR gate.
+      COVERAGE_MIN_LINES: "70"
+      COVERAGE_MIN_DIFF: "90"
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Full history so diff coverage can find the merge base with the base
+          # branch; a shallow checkout has no base ref to diff against.
+          fetch-depth: 0
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
 
       - name: Cache cargo
         uses: actions/cache@v6
@@ -67,8 +95,112 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
-      - name: Report line coverage
-        run: cargo llvm-cov --workspace --all-targets --locked
+      # Collect the profile once; render reports from it in the steps that
+      # follow without re-running the instrumented suite.
+      - name: Collect coverage profile
+        run: cargo llvm-cov --workspace --all-targets --locked --no-report
+
+      - name: Coverage summary (human)
+        run: cargo llvm-cov report | tee coverage-summary.txt
+
+      - name: Per-function report (machine-readable artifact)
+        run: |
+          # The JSON carries per-function coverage; lcov feeds the diff gate.
+          cargo llvm-cov report --json --output-path coverage.json
+          cargo llvm-cov report --lcov --output-path lcov.info
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: |
+            coverage.json
+            lcov.info
+            coverage-summary.txt
+          if-no-files-found: error
+
+      # Absolute floor: re-renders the already-collected profile and exits
+      # non-zero below the floor. No second test run.
+      - name: Enforce absolute line-coverage floor
+        run: cargo llvm-cov report --fail-under-lines "${COVERAGE_MIN_LINES}"
+
+      # Diff coverage: only the lines this PR touches. Computes the ratio from
+      # lcov.info + the PR diff (.github/scripts/diff_coverage.py, pure stdlib),
+      # writes a markdown comment body, and exits non-zero below the gate.
+      - name: Compute diff coverage
+        if: github.event_name == 'pull_request'
+        id: diffcov
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin \
+            "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
+          BASE="$(git merge-base HEAD "origin/${GITHUB_BASE_REF}")"
+          git diff --no-ext-diff --unified=0 "$BASE" HEAD -- '*.rs' > pr.diff
+          # Tee: fail the job on a low diff, but still publish the comment body.
+          if python3 .github/scripts/diff_coverage.py \
+              --lcov lcov.info --diff pr.diff \
+              --min "${COVERAGE_MIN_DIFF}" --out diffcov.md; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Best-effort PR comment. Fork pull requests get a read-only GITHUB_TOKEN,
+      # so this cannot comment on them — continue-on-error keeps that from
+      # failing the run; the gate itself is the step above.
+      - name: Comment diff coverage on PR
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --body-file diffcov.md --edit-last --create-if-none || \
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file diffcov.md
+
+      - name: Fail if diff coverage gate was not met
+        if: github.event_name == 'pull_request' && steps.diffcov.outputs.passed == 'false'
+        run: |
+          echo "::error::Diff coverage below ${COVERAGE_MIN_DIFF}% — see the PR comment."
+          exit 1
+
+  # Independent TypeScript escrow model (#475). Runs the model's own unit tests
+  # via Node's built-in TypeScript type-stripping — no build, no npm install.
+  # The live-network differential harness (tools/model-ts/harness/) is NOT run
+  # here; it needs a deployed contract and runs in model-nightly.yml.
+  model-ts:
+    name: "#475 independent model unit tests"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          # 24.x: native TypeScript type-stripping and `.ts` ESM imports are on
+          # by default (they are flagged/absent before Node 22.18, which is why
+          # "22.x" was unreliable here).
+          node-version: "24.x"
+
+      - name: Run the independent escrow model tests
+        run: node --test tools/model-ts/
+
+  # Economic simulation (#477). Pure-stdlib Monte Carlo model of the deal
+  # economics and its unit tests; no third-party dependencies.
+  econ-sim:
+    name: "#477 economic simulation tests"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run the economic-simulation tests
+        working-directory: tools/econ-sim
+        run: python -m unittest -v
 
   # ---------------------------------------------------------------------
   # #2, #111, #122, #124, #125, and the window-overflow property suite —
