@@ -354,7 +354,7 @@ fn apply_to_contract(op: &Op, w: &World, new_buyer: &Address) -> bool {
             ok(w.contract.try_set_allocation(&members))
         }
         Op::ReassignBuyer => ok(w.contract.try_reassign_buyer(new_buyer)),
-        Op::FlagDispute => ok(w.contract.try_flag_dispute(&w.buyer)),
+        Op::FlagDispute => ok(w.contract.try_flag_dispute(&w.buyer, &None, &None)),
         Op::ResolveDispute => ok(w.contract.try_resolve_dispute()),
         Op::ExpireDisputeWindow => ok(w.contract.try_expire_dispute_window()),
     }));

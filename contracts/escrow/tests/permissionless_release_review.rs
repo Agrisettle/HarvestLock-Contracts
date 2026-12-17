@@ -265,7 +265,7 @@ fn a_stranger_cannot_reclaim_a_window_it_opened() {
 fn no_clock_can_be_started_during_a_dispute_freeze() {
     let s = world(1_500, 2_000);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     assert_eq!(s.status(), Status::Disputed);
 
     let stranger = Address::generate(&s.env);

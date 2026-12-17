@@ -12,7 +12,8 @@ use common::{
     advance_time, advance_to_remainder_funded, mock_invoke, world_in, World, REMAINDER_WINDOW,
     WINDOW,
 };
-use harvestlock_escrow::{Error, Status};
+use harvestlock_escrow::{DataKey, Error, Status};
+use soroban_sdk::testutils::storage::Persistent as _;
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, MockAuth};
 use soroban_sdk::{Address, Env, IntoVal, Val, Vec};
 
@@ -67,6 +68,17 @@ fn an_address_the_cooperative_never_approved_is_refused() {
         Err(Ok(Error::BuyerNotApproved))
     );
     assert_eq!(s.contract.get_commitment().buyer, s.buyer);
+}
+
+#[test]
+fn an_approval_is_kept_for_the_network_maximum() {
+    let s = world();
+    let key = DataKey::ApprovedBuyer(approved(&s));
+    let (ttl, max_ttl) = s.env.as_contract(&s.contract.address, || {
+        let storage = s.env.storage();
+        (storage.persistent().get_ttl(&key), storage.max_ttl())
+    });
+    assert_eq!(ttl, max_ttl);
 }
 
 #[test]
@@ -148,7 +160,7 @@ fn a_dispute_stops_transfers_but_not_the_cooperatives_veto() {
     let s = world();
     s.contract.lock();
     let next = approved(&s);
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     assert_eq!(
         s.contract.try_transfer_buyer(&next),
         Err(Ok(Error::InvalidState))

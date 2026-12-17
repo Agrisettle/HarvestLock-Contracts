@@ -21,16 +21,24 @@ error Error::AlreadyClaimed = 8
 error Error::AlreadyExpired = 9
 error Error::AlreadyInitialized = 1
 error Error::AmountTooLarge = 39
-error Error::BuyerNotApproved = 49
+error Error::ArbiterAlreadyConfigured = 50
+error Error::ArbiterFeeAlreadyFunded = 53
+error Error::ArbiterFeeNotFunded = 54
+error Error::ArbiterNotConfigured = 51
+error Error::ArbitrationActive = 59
+error Error::ArbitrationAlreadyAccepted = 55
+error Error::ArbitrationNotAccepted = 56
+error Error::BuyerNotApproved = 60
 error Error::ClaimWindowNotPassed = 11
 error Error::ClaimWindowPassed = 10
-error Error::CoverNotActivated = 50
+error Error::CoverNotActivated = 61
 error Error::DeliveryDeadlineNotExtended = 48
 error Error::DeliveryDeadlineNotPassed = 17
 error Error::DeliveryDeadlinePassed = 43
 error Error::DeliveryGraceWindowNotPassed = 41
 error Error::DisputeCapReached = 42
 error Error::DisputeWindowNotPassed = 36
+error Error::EvidenceCapReached = 49
 error Error::FxAlreadyResolved = 28
 error Error::FxNotResolved = 29
 error Error::FxShortfallAlreadyFunded = 32
@@ -39,6 +47,7 @@ error Error::FxShortfallWindowNotPassed = 34
 error Error::FxShortfallWindowPassed = 33
 error Error::GradeScheduleTooLong = 37
 error Error::InvalidAllocation = 22
+error Error::InvalidArbiterConfig = 52
 error Error::InvalidBps = 4
 error Error::InvalidGradeIndex = 20
 error Error::InvalidGradeSchedule = 19
@@ -62,15 +71,23 @@ error Error::RemainderAlreadyFunded = 13
 error Error::RemainderNotFunded = 16
 error Error::RemainderWindowNotPassed = 15
 error Error::RemainderWindowPassed = 14
+error Error::RulingWindowNotPassed = 58
+error Error::RulingWindowPassed = 57
 error Error::TrancheUnresolved = 12
 error Error::ZeroAmount = 5
 event AllocationRecorded(topics: [allocation_recorded]; member_count: u32 @data, total_share_bps: u32 @data; data: map)
+event ArbiterAccepted(topics: [arbiter_accepted]; arbiter: Address @topic, bond_amount: i128 @data, ruling_deadline: u64 @data; data: map)
+event ArbiterBondForfeited(topics: [arbiter_bond_forfeited]; arbiter: Address @topic, buyer_bond: i128 @data, cooperative_bond: i128 @data, buyer_fee_refund: i128 @data, cooperative_fee_refund: i128 @data; data: map)
+event ArbiterConfigured(topics: [arbiter_configured]; arbiter: Address @topic, fee_amount: i128 @data, buyer_fee_bps: u32 @data, bond_amount: i128 @data, ruling_window_secs: u64 @data; data: map)
+event ArbiterFeeFunded(topics: [arbiter_fee_funded]; payer: Address @topic, amount: i128 @data, fully_funded: bool @data; data: map)
 event BuyerApprovalSet(topics: [buyer_approval_set]; candidate: Address @topic, approved: bool @data; data: map)
 event BuyerReassigned(topics: [buyer_reassigned]; previous: Address @topic, new_buyer: Address @topic; data: map)
 event CoverSet(topics: [cover_set]; cover: Option<Address> @data; data: map)
 event DeliveryConfirmed(topics: [delivery_confirmed]; grade_index: u32 @topic, delivered_quantity: u32 @data, settlement_bps: u32 @data; data: map)
 event DisputeEnded(topics: [dispute_ended]; outcome: DisputeOutcome @topic, restored: Status @data; data: map)
-event DisputeFlagged(topics: [dispute_flagged]; flagger: Address @topic, pre_status: Status @data, deadline: u64 @data; data: map)
+event DisputeFlagged(topics: [dispute_flagged]; flagger: Address @topic, pre_status: Status @data, deadline: u64 @data, reason_code: Option<u32> @data; data: map)
+event DisputeSplitSettled(topics: [dispute_split_settled]; outcome: DisputeOutcome @topic, cooperative_bps: u32 @data, cooperative_amount: i128 @data, buyer_amount: i128 @data; data: map)
+event EvidenceAdded(topics: [evidence_added]; submitter: Address @topic, evidence_hash: BytesN<32> @data, index: u32 @data; data: map)
 event FxQuoteStaleChanged(topics: [fx_quote_stale_changed]; stale: bool @data; data: single)
 event FxResolved(topics: [fx_resolved]; rate: i128 @data, rate_timestamp: u64 @data, fx_adjusted_total: i128 @data, shortfall: i128 @data, deadline: u64 @data; data: map)
 event FxShortfallFunded(topics: [fx_shortfall_funded]; from: Address @data, amount: i128 @data; data: map)
@@ -80,23 +97,32 @@ event RemainderFunded(topics: [remainder_funded]; from: Address @data, amount: i
 event StatusChanged(topics: [status_changed]; from: Status @topic, to: Status @topic; data: single)
 event TrancheClaimed(topics: [tranche_claimed]; tranche: u32 @topic, to: Address @data, amount: i128 @data; data: map)
 event TrancheReclaimed(topics: [tranche_reclaimed]; tranche: u32 @topic, to: Address @data, amount: i128 @data; data: map)
+fn accept_arbitration() -> Result<(), Error>
+fn add_evidence(caller: Address, evidence_hash: BytesN<32>) -> Result<(), Error>
+fn arbiter_rule_split(cooperative_bps: u32) -> Result<(), Error>
 fn available_actions() -> Vec<Action>
 fn cancel() -> Result<(), Error>
 fn claim_advance_1() -> Result<(), Error>
 fn claim_advance_2() -> Result<(), Error>
+fn configure_arbitration(config: ArbiterConfig) -> Result<(), Error>
 fn confirm_delivery(delivered_quantity: u32, grade_index: u32) -> Result<(), Error>
 fn expire_delivery_window() -> Result<(), Error>
 fn expire_dispute_window() -> Result<(), Error>
 fn expire_fx_shortfall_window() -> Result<(), Error>
 fn expire_remainder_window() -> Result<(), Error>
 fn extend_delivery_deadline(new_deadline: u64) -> Result<(), Error>
-fn flag_dispute(flagger: Address) -> Result<(), Error>
+fn flag_dispute(flagger: Address, reason_code: Option<u32>, evidence_hash: Option<BytesN<32>>) -> Result<(), Error>
+fn forfeit_arbiter_bond() -> Result<(), Error>
+fn fund_arbiter_fee(payer: Address) -> Result<(), Error>
 fn fund_fx_shortfall() -> Result<(), Error>
 fn fund_remainder() -> Result<(), Error>
 fn get_allocation() -> Result<Vec<AllocationMember>, Error>
+fn get_arbiter_config() -> Result<Option<ArbiterConfig>, Error>
+fn get_arbitration_state() -> Result<ArbitrationState, Error>
 fn get_commitment() -> Result<Commitment, Error>
 fn get_commitment_view() -> Result<CommitmentView, Error>
 fn get_cover() -> Option<Address>
+fn get_dispute_evidence() -> Result<Vec<DisputeEvidence>, Error>
 fn get_oracle_config() -> Result<Option<OracleConfig>, Error>
 fn get_receivable() -> Result<Receivable, Error>
 fn get_status() -> Result<Status, Error>
@@ -116,6 +142,7 @@ fn release_advance_1() -> Result<(), Error>
 fn release_advance_2() -> Result<(), Error>
 fn replace_oracle_config(new_config: OracleConfig) -> Result<(), Error>
 fn resolve_dispute() -> Result<(), Error>
+fn resolve_dispute_split(cooperative_bps: u32) -> Result<(), Error>
 fn resolve_fx_shortfall() -> Result<(), Error>
 fn set_allocation(members: Vec<AllocationMember>) -> Result<(), Error>
 fn set_buyer_approval(candidate: Address, approved: bool) -> Result<(), Error>
@@ -127,6 +154,18 @@ struct Action.deadline: ActionDeadline
 struct Action.function: Symbol
 struct AllocationMember.member_hash: BytesN<32>
 struct AllocationMember.share_bps: u32
+struct ArbiterConfig.arbiter: Address
+struct ArbiterConfig.bond_amount: i128
+struct ArbiterConfig.buyer_fee_bps: u32
+struct ArbiterConfig.fee_amount: i128
+struct ArbiterConfig.ruling_window_secs: u64
+struct ArbitrationState.bond_held: i128
+struct ArbitrationState.buyer_fee_funded: bool
+struct ArbitrationState.buyer_fee_paid: i128
+struct ArbitrationState.cooperative_fee_funded: bool
+struct ArbitrationState.cooperative_fee_paid: i128
+struct ArbitrationState.phase: ArbitrationPhase
+struct ArbitrationState.ruling_deadline: u64
 struct Commitment.advance1_bps: u32
 struct Commitment.advance1_claimed: bool
 struct Commitment.advance1_deadline: u64
@@ -201,6 +240,9 @@ struct CommitmentView.schema_version: u32
 struct CommitmentView.status: Status
 struct CommitmentView.terms: CommitmentTerms
 struct CommitmentView.tranches: CommitmentTranches
+struct DisputeEvidence.evidence_hash: BytesN<32>
+struct DisputeEvidence.submitted_at: u64
+struct DisputeEvidence.submitter: Address
 struct OracleConfig.denominated_amount: i128
 struct OracleConfig.max_age_secs: u64
 struct OracleConfig.oracle_contract: Address
@@ -218,18 +260,26 @@ struct TrancheView.expired: bool
 union ActionDeadline::Exclusive(u64)
 union ActionDeadline::Inclusive(u64)
 union ActionDeadline::None
+union ArbitrationPhase::Accepted
+union ArbitrationPhase::FeeFunded
+union ArbitrationPhase::Funding
+union ArbitrationPhase::None
 union AuthParty::AllParties
 union AuthParty::AnyNamedParty
 union AuthParty::Anyone
+union AuthParty::Arbiter
 union AuthParty::Buyer
 union AuthParty::BuyerAndCooperative
 union AuthParty::BuyerAndNewBuyer
 union AuthParty::BuyerCooperativeAndNewBuyer
 union AuthParty::BuyerCooperativeAndNewOperator
+union AuthParty::BuyerOrCooperative
 union AuthParty::Cooperative
 union AuthParty::WarehouseOperator
+union DisputeOutcome::Arbitrated
 union DisputeOutcome::Expired
 union DisputeOutcome::Resolved
+union DisputeOutcome::Split
 union RiskReason::AdvanceUnresolved
 union RiskReason::DeliveryOverdue
 union RiskReason::DeliveryUnconfirmed
@@ -250,3 +300,4 @@ union Status::Forfeited
 union Status::Locked
 union Status::ReadyForDelivery
 union Status::Settled
+union Status::SettledBySplit

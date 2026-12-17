@@ -198,7 +198,9 @@ been paid and the least and most it can still receive, with the reasons the
 payment is uncertain, so a lender can price it. The bounds are the extremes
 over every terminal status still reachable: `min` is always zero before
 delivery is attested, and `max` is `None` while an unresolved FX rate decides
-the amount. `assigned_to` is always `None` until #432 adds assignment.
+the amount. While a dispute is open the range also covers every split
+`resolve_dispute_split` or the arbiter could make of the escrow. `assigned_to`
+is always `None` until #432 adds assignment.
 `tests/receivable.rs` drives each lifecycle stage to its worst and best real
 outcome and compares the balances with the bounds.
 

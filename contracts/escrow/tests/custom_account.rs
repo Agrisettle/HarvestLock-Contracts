@@ -566,12 +566,17 @@ impl Scene {
         let entry = self.entry(
             flagger,
             "flag_dispute",
-            (flagger.account.clone(),).into_val(&self.env),
+            (
+                flagger.account.clone(),
+                Option::<u32>::None,
+                Option::<BytesN<32>>::None,
+            )
+                .into_val(&self.env),
             &[],
             flagger.threshold,
         );
         self.env.set_auths(&[entry]);
-        self.contract.flag_dispute(&flagger.account);
+        self.contract.flag_dispute(&flagger.account, &None, &None);
     }
 
     fn resolve_dispute_as(&self, buyer: &Party) {

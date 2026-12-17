@@ -41,8 +41,8 @@ returns, read back from a live testnet event.
 | --- | --- | --- | --- | --- |
 | `Draft` | `AAAAEAAAAAEAAAABAAAADwAAAAVEcmFmdAAAAA==` | | `Resolved` | `AAAAEAAAAAEAAAABAAAADwAAAAhSZXNvbHZlZA==` |
 | `Locked` | `AAAAEAAAAAEAAAABAAAADwAAAAZMb2NrZWQAAA==` | | `Expired` | `AAAAEAAAAAEAAAABAAAADwAAAAdFeHBpcmVkAA==` |
-| `Advance1Released` | `AAAAEAAAAAEAAAABAAAADwAAABBBZHZhbmNlMVJlbGVhc2Vk` | | | |
-| `CheckpointPassed` | `AAAAEAAAAAEAAAABAAAADwAAABBDaGVja3BvaW50UGFzc2Vk` | | | |
+| `Advance1Released` | `AAAAEAAAAAEAAAABAAAADwAAABBBZHZhbmNlMVJlbGVhc2Vk` | | `Split` | `AAAAEAAAAAEAAAABAAAADwAAAAVTcGxpdAAAAA==` |
+| `CheckpointPassed` | `AAAAEAAAAAEAAAABAAAADwAAABBDaGVja3BvaW50UGFzc2Vk` | | `Arbitrated` | `AAAAEAAAAAEAAAABAAAADwAAAApBcmJpdHJhdGVkAAA=` |
 | `Advance2Released` | `AAAAEAAAAAEAAAABAAAADwAAABBBZHZhbmNlMlJlbGVhc2Vk` | | | |
 | `ReadyForDelivery` | `AAAAEAAAAAEAAAABAAAADwAAABBSZWFkeUZvckRlbGl2ZXJ5` | | | |
 | `Delivered` | `AAAAEAAAAAEAAAABAAAADwAAAAlEZWxpdmVyZWQAAAA=` | | | |
@@ -51,6 +51,7 @@ returns, read back from a live testnet event.
 | `Defaulted` | `AAAAEAAAAAEAAAABAAAADwAAAAlEZWZhdWx0ZWQAAAA=` | | | |
 | `Forfeited` | `AAAAEAAAAAEAAAABAAAADwAAAAlGb3JmZWl0ZWQAAAA=` | | | |
 | `Disputed` | `AAAAEAAAAAEAAAABAAAADwAAAAhEaXNwdXRlZA==` | | | |
+| `SettledBySplit` | `AAAAEAAAAAEAAAABAAAADwAAAA5TZXR0bGVkQnlTcGxpdAAA` | | | |
 
 A diagnostic consumer can read a topic `0` value as
 `ScVal::Symbol("status_changed")`; an RPC filter must send the serialized form
@@ -75,6 +76,12 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `cover_set` | `AAAADwAAAAljb3Zlcl9zZXQAAAA=` |
 | `dispute_flagged` | `AAAADwAAAA9kaXNwdXRlX2ZsYWdnZWQA` |
 | `dispute_ended` | `AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA` |
+| `evidence_added` | `AAAADwAAAA5ldmlkZW5jZV9hZGRlZAAA` |
+| `dispute_split_settled` | `AAAADwAAABVkaXNwdXRlX3NwbGl0X3NldHRsZWQAAAA=` |
+| `arbiter_configured` | `AAAADwAAABJhcmJpdGVyX2NvbmZpZ3VyZWQAAA==` |
+| `arbiter_fee_funded` | `AAAADwAAABJhcmJpdGVyX2ZlZV9mdW5kZWQAAA==` |
+| `arbiter_accepted` | `AAAADwAAABBhcmJpdGVyX2FjY2VwdGVk` |
+| `arbiter_bond_forfeited` | `AAAADwAAABZhcmJpdGVyX2JvbmRfZm9yZmVpdGVkAAA=` |
 | `fx_resolved` | `AAAADwAAAAtmeF9yZXNvbHZlZAA=` |
 | `fx_quote_stale_changed` | `AAAADwAAABZmeF9xdW90ZV9zdGFsZV9jaGFuZ2VkAAA=` |
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
@@ -117,8 +124,8 @@ indexed topic you want to narrow.
 
 | Event | Emitted by | When |
 | --- | --- | --- |
-| `status_changed` | every status transition via `set_status` | `lock`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `flag_dispute`, `resolve_dispute`, `expire_dispute_window` |
-| `payout` | `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window` | after each non-zero transfer to a party |
+| `status_changed` | every status transition via `set_status` | `lock`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `flag_dispute`, `resolve_dispute`, `resolve_dispute_split`, `arbiter_rule_split`, `expire_dispute_window` |
+| `payout` | `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `resolve_dispute`, `resolve_dispute_split`, `expire_dispute_window`, `arbiter_rule_split`, `forfeit_arbiter_bond` | after each non-zero transfer to a party or arbiter |
 | `tranche_claimed` | `claim_advance_1`, `claim_advance_2` | after the tranche transfer |
 | `tranche_reclaimed` | `reclaim_advance_1`, `reclaim_advance_2` | after the refund transfer |
 | `remainder_funded` | `fund_remainder` | after the second deposit |
@@ -127,7 +134,13 @@ indexed topic you want to narrow.
 | `buyer_approval_set` | `set_buyer_approval` | every time the cooperative approves an address or revokes it |
 | `cover_set` | `set_cover` | every time both parties attach or detach a parametric cover |
 | `dispute_flagged` | `flag_dispute` | after entering `Disputed` |
-| `dispute_ended` | `resolve_dispute`, `expire_dispute_window` | after restoring the pre-dispute status |
+| `dispute_ended` | `resolve_dispute`, `expire_dispute_window`, `resolve_dispute_split`, `arbiter_rule_split` | after restoring pre-dispute status or settling into `SettledBySplit` |
+| `evidence_added` | `flag_dispute` (when `evidence_hash` is `Some`), `add_evidence` | after anchoring a 32-byte evidence digest |
+| `dispute_split_settled` | `resolve_dispute_split`, `arbiter_rule_split` | after splitting the remaining escrow balance into `SettledBySplit` |
+| `arbiter_configured` | `configure_arbitration` | once in `Draft` after buyer + cooperative configure arbitration |
+| `arbiter_fee_funded` | `fund_arbiter_fee` | after a party funds its share of the arbiter fee |
+| `arbiter_accepted` | `accept_arbitration` | after the arbiter posts the no-show bond and opens `ruling_deadline` |
+| `arbiter_bond_forfeited` | `forfeit_arbiter_bond` | after a no-show arbiter's bond is forfeited and fees are refunded |
 | `fx_resolved` | `resolve_fx_shortfall` | once, after the oracle conversion is recorded |
 | `fx_quote_stale_changed` | `refresh_fx_quote_status` | only when the stale flag actually flips |
 | `delivery_confirmed` | `confirm_delivery` | after the operator's attestation |
@@ -175,6 +188,12 @@ shortfall refund).
   | `exp_fx` | `expire_fx_shortfall_window` | cooperative |
   | `forfeit` | `reclaim_on_nondelivery` | buyer |
   | `exp_del` | `expire_delivery_window` | buyer |
+  | `spl_coop` | `resolve_dispute_split`, `arbiter_rule_split` | cooperative |
+  | `spl_buy` | `resolve_dispute_split`, `arbiter_rule_split` | buyer |
+  | `arb_pay` | `arbiter_rule_split` | configured arbiter (fee + returned bond) |
+  | `fee_ref` | `resolve_dispute`, `resolve_dispute_split`, `expire_dispute_window`, `forfeit_arbiter_bond` | buyer / cooperative (refunded arbiter fee) |
+  | `bond_ret` | `resolve_dispute`, `resolve_dispute_split` | configured arbiter (bond returned on early settlement) |
+  | `bond_forf` | `forfeit_arbiter_bond` | buyer / cooperative (50/50 split of forfeited no-show bond) |
 
 - RPC filter (all): `topics: [["AAAADwAAAAZwYXlvdXQAAA=="]]`
 
@@ -232,19 +251,67 @@ shortfall refund).
 ### `dispute_flagged`
 
 - Topics: `[symbol("dispute_flagged"), flagger: Address @topic]`
-- Data: `{ pre_status: Status, deadline: u64 }`
+- Data: `{ pre_status: Status, deadline: u64, reason_code: Option<u32> }`
 - Emitted by `flag_dispute`. `deadline` is the dispute window's end, computed
-  from `remainder_window_secs`.
+  from `remainder_window_secs`. `reason_code` is optional (#445).
 - RPC filter (all): `topics: [["AAAADwAAAA9kaXNwdXRlX2ZsYWdnZWQA"]]`
 
 ### `dispute_ended`
 
 - Topics: `[symbol("dispute_ended"), outcome: DisputeOutcome @topic]`
 - Data: `{ restored: Status }`
-- Emitted by `resolve_dispute` (`Resolved`) and `expire_dispute_window`
-  (`Expired`).
+- Emitted by `resolve_dispute` (`Resolved`), `expire_dispute_window`
+  (`Expired`), `resolve_dispute_split` (`Split`, `restored = SettledBySplit`),
+  and `arbiter_rule_split` (`Arbitrated`, `restored = SettledBySplit`).
 - RPC filter (all): `topics: [["AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA"]]`
 - RPC filter (expired only): `topics: [["AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA"], ["AAAAEAAAAAEAAAABAAAADwAAAAdFeHBpcmVkAA=="]]`
+
+### `evidence_added`
+
+- Topics: `[symbol("evidence_added"), submitter: Address @topic]`
+- Data: `{ evidence_hash: BytesN<32>, index: u32 }`
+- Emitted by `flag_dispute` (when `evidence_hash` is `Some`) and `add_evidence`
+  whenever a named party anchors a 32-byte evidence digest on chain (#445).
+- RPC filter (all): `topics: [["AAAADwAAAA5ldmlkZW5jZV9hZGRlZAAA"]]`
+
+### `dispute_split_settled`
+
+- Topics: `[symbol("dispute_split_settled"), outcome: DisputeOutcome @topic]`
+- Data: `{ cooperative_bps: u32, cooperative_amount: i128, buyer_amount: i128 }`
+- Emitted by `resolve_dispute_split` (`Split`) and `arbiter_rule_split`
+  (`Arbitrated`) when a disputed commitment terminates in `SettledBySplit` (#443).
+- RPC filter (all): `topics: [["AAAADwAAABVkaXNwdXRlX3NwbGl0X3NldHRsZWQAAAA="]]`
+
+### `arbiter_configured`
+
+- Topics: `[symbol("arbiter_configured"), arbiter: Address @topic]`
+- Data: `{ fee_amount: i128, buyer_fee_bps: u32, bond_amount: i128, ruling_window_secs: u64 }`
+- Emitted once in `Draft` by `configure_arbitration` (#446).
+- RPC filter (all): `topics: [["AAAADwAAABJhcmJpdGVyX2NvbmZpZ3VyZWQAAA=="]]`
+
+### `arbiter_fee_funded`
+
+- Topics: `[symbol("arbiter_fee_funded"), payer: Address @topic]`
+- Data: `{ amount: i128, fully_funded: bool }`
+- Emitted by `fund_arbiter_fee` after a party escrows its share of the
+  arbitration fee (#446).
+- RPC filter (all): `topics: [["AAAADwAAABJhcmJpdGVyX2ZlZV9mdW5kZWQAAA=="]]`
+
+### `arbiter_accepted`
+
+- Topics: `[symbol("arbiter_accepted"), arbiter: Address @topic]`
+- Data: `{ bond_amount: i128, ruling_deadline: u64 }`
+- Emitted by `accept_arbitration` when the arbiter posts the no-show bond and
+  opens the ruling window (#446).
+- RPC filter (all): `topics: [["AAAADwAAABBhcmJpdGVyX2FjY2VwdGVk"]]`
+
+### `arbiter_bond_forfeited`
+
+- Topics: `[symbol("arbiter_bond_forfeited"), arbiter: Address @topic]`
+- Data: `{ buyer_bond: i128, cooperative_bond: i128, buyer_fee_refund: i128, cooperative_fee_refund: i128 }`
+- Emitted by `forfeit_arbiter_bond` after `ruling_deadline` passes without a
+  ruling (#446).
+- RPC filter (all): `topics: [["AAAADwAAABZhcmJpdGVyX2JvbmRfZm9yZmVpdGVkAAA="]]`
 
 ### `fx_resolved`
 

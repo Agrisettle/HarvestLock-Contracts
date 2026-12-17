@@ -178,7 +178,7 @@ proptest! {
                     }
                 }
                 Op::Lock => drop(s.contract.try_lock()),
-                Op::Dispute => drop(s.contract.try_flag_dispute(&s.cooperative)),
+                Op::Dispute => drop(s.contract.try_flag_dispute(&s.cooperative, &None, &None)),
                 Op::Resolve => drop(s.contract.try_resolve_dispute()),
                 Op::Cancel => drop(s.contract.try_cancel()),
             }
