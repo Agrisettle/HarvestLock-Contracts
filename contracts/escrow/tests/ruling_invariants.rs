@@ -256,8 +256,12 @@ impl RulingFixture {
         }
     }
 
-    fn assert_payout_events_only_target_parties(&self, expected_coop: i128, expected_buyer: i128) {
-        let escrow_events = self.env.events().all().filter_by_contract(&self.escrow_id);
+    fn assert_payout_events_only_target_parties(
+        &self,
+        escrow_events: &soroban_sdk::testutils::ContractEvents,
+        expected_coop: i128,
+        expected_buyer: i128,
+    ) {
         let mut payout_events = 0usize;
         for ev in escrow_events.events() {
             let ContractEventBody::V0(body) = &ev.body;
@@ -457,6 +461,7 @@ proptest! {
         }))
         .unwrap_or(false);
 
+        let rule_events = f.env.events().all().filter_by_contract(&f.escrow_id);
         let after_rule = f.snapshot();
 
         if !rule_succeeded {
@@ -503,7 +508,7 @@ proptest! {
                 prop_assert_eq!(after_rule.escrow_bal, 0);
                 prop_assert_eq!(buyer_delta + coop_delta, before_rule.escrow_bal);
             }
-            f.assert_payout_events_only_target_parties(coop_delta, buyer_delta);
+            f.assert_payout_events_only_target_parties(&rule_events, coop_delta, buyer_delta);
         }
     }
 
