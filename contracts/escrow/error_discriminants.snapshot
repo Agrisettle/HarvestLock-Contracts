@@ -65,3 +65,4 @@ OracleUnavailable = 46
 LockAfterDeliveryDeadline = 47
 DeliveryDeadlineNotExtended = 48
 BuyerNotApproved = 49
+CoverNotActivated = 50

@@ -355,6 +355,8 @@ enum Method {
     SetBuyerApproval,
     TransferBuyer,
     IsBuyerApproved,
+    SetCover,
+    GetCover,
     FlagDispute,
     ResolveDispute,
     ExpireDisputeWindow,
@@ -397,6 +399,8 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::SetBuyerApproval),
         Just(Method::TransferBuyer),
         Just(Method::IsBuyerApproved),
+        Just(Method::SetCover),
+        Just(Method::GetCover),
         Just(Method::FlagDispute),
         Just(Method::ResolveDispute),
         Just(Method::ExpireDisputeWindow),
@@ -574,6 +578,13 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                     .try_transfer_buyer(&new_buyer)
                     .is_ok_and(|inner| inner.is_ok())
             }
+            Method::SetCover => {
+                let cover = Address::generate(&f.env);
+                f.escrow
+                    .try_set_cover(&Some(cover))
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetCover => f.escrow.try_get_cover().is_ok_and(|inner| inner.is_ok()),
             Method::IsBuyerApproved => {
                 let candidate = Address::generate(&f.env);
                 f.escrow

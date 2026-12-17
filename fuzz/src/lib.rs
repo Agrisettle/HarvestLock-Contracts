@@ -33,13 +33,15 @@ use soroban_sdk::{
 /// Every public function exported by `contracts/escrow`, in declaration
 /// order. `initialize` is included; the target gives it both a structured
 /// argument list and a purely arbitrary one.
-const FUNCTIONS: [&str; 38] = [
+const FUNCTIONS: [&str; 40] = [
     "initialize",
     "get_oracle_config",
     "replace_oracle_config",
     "oracle_rate",
     "set_allocation",
     "get_allocation",
+    "set_cover",
+    "get_cover",
     "lock",
     "release_advance_1",
     "claim_advance_1",
@@ -231,6 +233,10 @@ fn build_args(name: &str, u: &mut Unstructured, env: &Env, pool: &Pool) -> Vec<V
         }
         "reassign_buyer" | "is_buyer_approved" | "transfer_buyer" | "flag_dispute" => {
             args.push_back(pool.addresses()[rand(u, 5) as usize].clone().into_val(env));
+        }
+        "set_cover" => {
+            let cover = coin(u).then(|| pool.addresses()[rand(u, 5) as usize].clone());
+            args.push_back(cover.into_val(env));
         }
         "set_buyer_approval" => {
             args.push_back(pool.addresses()[rand(u, 5) as usize].clone().into_val(env));

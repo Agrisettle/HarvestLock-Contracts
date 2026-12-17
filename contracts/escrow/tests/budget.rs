@@ -91,6 +91,8 @@ const PUBLIC_METHODS: &[&str] = &[
     "oracle_rate",
     "set_allocation",
     "get_allocation",
+    "set_cover",
+    "get_cover",
     "lock",
     "release_advance_1",
     "claim_advance_1",
@@ -611,6 +613,12 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let s = scene(false);
         s.to_locked();
         rec.measure(&s, "cancel", || s.contract.cancel());
+    }
+    {
+        let s = scene(false);
+        let cover = Some(s.stranger.clone());
+        rec.measure(&s, "set_cover", || s.contract.set_cover(&cover));
+        rec.measure(&s, "get_cover", || s.contract.get_cover());
     }
     {
         let s = scene(false);

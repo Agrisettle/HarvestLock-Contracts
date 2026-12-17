@@ -20,6 +20,7 @@ remainder_funded topics=[Symbol(remainder_funded)] data=Map({Symbol(amount): I12
 fx_shortfall_funded topics=[Symbol(fx_shortfall_funded)] data=Map({Symbol(amount): I128(0,334000), Symbol(from): Address})
 buyer_reassigned topics=[Symbol(buyer_reassigned), Address, Address] data=Map({})
 buyer_approval_set topics=[Symbol(buyer_approval_set), Address] data=Map({Symbol(approved): Bool(true)})
+cover_set topics=[Symbol(cover_set)] data=Map({Symbol(cover): Address})
 dispute_flagged topics=[Symbol(dispute_flagged), Address] data=Map({Symbol(deadline): U64(604800), Symbol(pre_status): Vec([Symbol(Locked)])})
 dispute_ended topics=[Symbol(dispute_ended), Vec([Symbol(Resolved)])] data=Map({Symbol(restored): Vec([Symbol(Locked)])})
 fx_resolved topics=[Symbol(fx_resolved)] data=Map({Symbol(deadline): U64(604800), Symbol(fx_adjusted_total): I128(0,1334000), Symbol(rate): I128(0,66700000000), Symbol(rate_timestamp): U64(1), Symbol(shortfall): I128(0,334000)})

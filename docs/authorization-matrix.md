@@ -18,10 +18,10 @@ full matrix.
 
 ## TL;DR
 
-- 37 public functions, 5 authorization shapes, **zero un-gated
+- 39 public functions, 5 authorization shapes, **zero un-gated
   fund-moving paths**: 14 single-party gates, 8 permissionless state
-  changes, 5 multi-party mutual actions, 1 caller-authenticated flag,
-  9 no-auth views.
+  changes, 6 multi-party mutual actions, 1 caller-authenticated flag,
+  10 no-auth views.
 - **Permissionless is deliberate, and safe by construction** — a
   permissionless call can only complete a check the deal already fixed at
   lock-in (a deadline lapsed, both tranches resolved, FX comparison
@@ -46,6 +46,7 @@ calls no `require_auth()` at all.
 | --- | --- | --- |
 | `initialize` | **Buyer only** | §4.5 — the buyer fixes the deal's release conditions at creation; cooperative/operator co-signing creation is not asked for. |
 | `set_allocation` | **Cooperative** | §4.9 Rung 1 — the cooperative authors the member entitlement record. Cooperative-gated, not buyer-consented (it is the cooperative's own membership data). |
+| `set_cover` | **Buyer + cooperative** | #435 — attaches or detaches a parametric cover before the lock. Both sign because it changes what `lock` charges the buyer and what the cooperative is protected by. |
 | `lock` | **Buyer** | §8 — deposit of the advance tranches happens "on lock-in". |
 | `release_advance_1` | **Permissionless** | §8 tranche 1 — merely opens the claim window; can't move funds. |
 | `claim_advance_1` | **Cooperative** | §8 — the tranche-1 entitlement holder claims it. |
@@ -73,7 +74,7 @@ calls no `require_auth()` at all.
 | `flag_dispute` | **The flagger**, who must be one of the three named parties (own auth; strangers rejected `NotAParty`) | §4.8 must-have "dispute flagging with defined escalation". See `dispute-scope.md`. |
 | `resolve_dispute` | **All three parties** | Unanimous resume — `dispute-scope.md` §2. |
 | `expire_dispute_window` | **Permissionless** | Timeout resume so one refuser can't freeze a commitment forever. |
-| `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_status`, `get_commitment`, `get_commitment_view`, `get_receivable`, `is_buyer_approved`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
+| `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_status`, `get_commitment`, `get_commitment_view`, `get_receivable`, `is_buyer_approved`, `get_cover`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
 
 Auth internals worth knowing when reading the code: `claim_advance_1/2`
 route through the private `claim_tranche` (cooperative auth) and
@@ -116,7 +117,7 @@ amount as well as the call:
 
 | Call | Amount covered by the buyer's signature tree |
 | --- | --- |
-| `lock` | `deposit_amount` = `(advance1_bps + advance2_bps)` of `total_amount` |
+| `lock` | `deposit_amount` = `(advance1_bps + advance2_bps)` of `total_amount`, and a second transfer of the premium to the cover when `set_cover` attached one |
 | `fund_remainder` | `total_amount - deposit_amount` |
 | `fund_fx_shortfall` | `Commitment::fx_shortfall_amount` as computed by `resolve_fx_shortfall` |
 

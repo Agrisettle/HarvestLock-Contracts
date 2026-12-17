@@ -31,8 +31,8 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, BuyerApprovalSet, BuyerReassigned, DeliveryConfirmed, DisputeEnded,
-    DisputeFlagged, DisputeOutcome, EscrowContract, FxQuoteStaleChanged, FxResolved,
+    AllocationRecorded, BuyerApprovalSet, BuyerReassigned, CoverSet, DeliveryConfirmed,
+    DisputeEnded, DisputeFlagged, DisputeOutcome, EscrowContract, FxQuoteStaleChanged, FxResolved,
     FxShortfallFunded, OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged,
     TrancheClaimed, TrancheReclaimed,
 };
@@ -180,6 +180,13 @@ fn every_event_matches_the_committed_snapshot() {
             BuyerApprovalSet {
                 candidate: party.clone(),
                 approved: true,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CoverSet {
+                cover: Some(party.clone()),
             },
         ),
         line(

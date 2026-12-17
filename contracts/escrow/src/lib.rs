@@ -542,6 +542,9 @@ pub enum Error {
     /// cooperative has not approved with `set_buyer_approval`, or whose
     /// approval it has revoked.
     BuyerNotApproved = 49,
+    /// `lock` could not put the attached cover in force: its provider has not
+    /// funded it, its season is over, or the premium transfer failed.
+    CoverNotActivated = 50,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -564,6 +567,8 @@ pub enum DataKey {
     /// buyer through `transfer_buyer`. Persistent storage, one entry per
     /// address, so the list never adds to the instance entry every call loads.
     ApprovedBuyer(Address),
+    /// Present only while `set_cover` has a parametric cover attached.
+    Cover,
 }
 
 /// Which Reflector oracle instance and asset symbol `oracle_rate` and
@@ -1483,6 +1488,22 @@ pub struct DeliveryConfirmed {
     pub settlement_bps: u32,
 }
 
+/// The one call the escrow makes on a parametric cover (`contracts/cover`,
+/// #435): it puts the cover in force and takes the premium from `buyer`.
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "CoverClient")]
+trait Cover {
+    fn activate(env: Env, buyer: Address);
+}
+
+/// Emitted by `set_cover` when both parties attach a parametric cover or
+/// detach it (#435).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CoverSet {
+    pub cover: Option<Address>,
+}
+
 /// Emitted by `set_buyer_approval` when the cooperative adds an address to
 /// the list `transfer_buyer` checks, or takes one off it (#434).
 #[contractevent]
@@ -1595,6 +1616,7 @@ const PRE_DELIVERY_OR_DISPUTED: &[Status] = &[
 #[derive(Clone, Copy)]
 enum Method {
     SetAllocation,
+    SetCover,
     Lock,
     ExtendDeliveryDeadline,
     ReleaseAdvance1,
@@ -1636,7 +1658,7 @@ impl Method {
     /// impossible to exercise.
     const fn allowed_from(self) -> Option<&'static [Status]> {
         match self {
-            Method::SetAllocation | Method::Lock => Some(&[Status::Draft]),
+            Method::SetAllocation | Method::SetCover | Method::Lock => Some(&[Status::Draft]),
             Method::ExtendDeliveryDeadline => Some(LOCKED_THROUGH_READY),
             Method::ReleaseAdvance1 => Some(&[Status::Locked]),
             Method::MarkCheckpoint => Some(&[Status::Advance1Released]),
@@ -2101,12 +2123,15 @@ impl EscrowContract {
     /// **Auth**: buyer (`buyer.require_auth()`).
     /// **Precondition**: commitment must be in `Draft`.
     /// **State changes**: transitions to `Locked`; transfers `advance1_bps + advance2_bps`
-    /// of `total_amount` from buyer into the contract.
+    /// of `total_amount` from buyer into the contract. If `set_cover` attached a
+    /// parametric cover, also puts it in force, which transfers the premium from
+    /// the buyer to the cover contract; the lock fails if that does.
     ///
     /// # Errors
     ///
     /// - [`Error::NotInitialized`] — `initialize` has not run yet.
     /// - [`Error::InvalidState`] — commitment is not in `Draft`.
+    /// - [`Error::CoverNotActivated`] — the attached cover refused to come into force.
     pub fn lock(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_lock(&c, env.ledger().timestamp())?;
@@ -2143,7 +2168,53 @@ impl EscrowContract {
                 &deposit,
             );
         }
+        if let Some(cover) = Self::attached_cover(&env) {
+            if CoverClient::new(&env, &cover)
+                .try_activate(&c.buyer)
+                .is_err()
+            {
+                return Err(Error::CoverNotActivated);
+            }
+        }
         Ok(())
+    }
+
+    /// Attaches a parametric cover to this commitment, replaces it, or
+    /// detaches it with `None` (#435).
+    ///
+    /// The cover is a separate contract (`contracts/cover`) that holds its
+    /// own money under its own terms. Once one is attached, `lock` puts it in
+    /// force in the same transaction or fails, so neither party can end up in
+    /// a locked deal without the cover both agreed to. Nothing else in this
+    /// contract reads it: no payout, deadline or status depends on a cover.
+    ///
+    /// This contract does not inspect the cover's terms. Both parties sign
+    /// its address, so each must check what is deployed there first.
+    ///
+    /// **Auth**: buyer and cooperative, deduplicated.
+    /// **Precondition**: commitment must be in `Draft`.
+    /// **State changes**: records the address. Emits [`CoverSet`]. No funds move.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Draft`.
+    pub fn set_cover(env: Env, cover: Option<Address>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_set_cover(&c)?;
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        let storage = env.storage().instance();
+        match &cover {
+            Some(address) => storage.set(&DataKey::Cover, address),
+            None => storage.remove(&DataKey::Cover),
+        }
+        CoverSet { cover }.publish(&env);
+        Ok(())
+    }
+
+    /// No auth required — read-only view: the attached parametric cover, if any.
+    pub fn get_cover(env: Env) -> Option<Address> {
+        Self::attached_cover(&env)
     }
 
     /// Locked -> Advance1Released. Opens tranche 1's claim window — does
@@ -3398,6 +3469,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_set_cover(&c),
+            "set_cover",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_lock(&c, now),
             "lock",
             AuthParty::Buyer,
@@ -3999,6 +4078,14 @@ impl EscrowContract {
 
     fn can_reassign_buyer(c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ReassignBuyer)
+    }
+
+    fn attached_cover(env: &Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Cover)
+    }
+
+    fn can_set_cover(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::SetCover)
     }
 
     fn can_set_buyer_approval(c: &Commitment) -> Result<(), Error> {

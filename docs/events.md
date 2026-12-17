@@ -72,6 +72,7 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `fx_shortfall_funded` | `AAAADwAAABNmeF9zaG9ydGZhbGxfZnVuZGVkAA==` |
 | `buyer_reassigned` | `AAAADwAAABBidXllcl9yZWFzc2lnbmVk` |
 | `buyer_approval_set` | `AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA==` |
+| `cover_set` | `AAAADwAAAAljb3Zlcl9zZXQAAAA=` |
 | `dispute_flagged` | `AAAADwAAAA9kaXNwdXRlX2ZsYWdnZWQA` |
 | `dispute_ended` | `AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA` |
 | `fx_resolved` | `AAAADwAAAAtmeF9yZXNvbHZlZAA=` |
@@ -124,6 +125,7 @@ indexed topic you want to narrow.
 | `fx_shortfall_funded` | `fund_fx_shortfall` | after the FX top-up |
 | `buyer_reassigned` | `reassign_buyer`, `transfer_buyer` | after the buyer address changes |
 | `buyer_approval_set` | `set_buyer_approval` | every time the cooperative approves an address or revokes it |
+| `cover_set` | `set_cover` | every time both parties attach or detach a parametric cover |
 | `dispute_flagged` | `flag_dispute` | after entering `Disputed` |
 | `dispute_ended` | `resolve_dispute`, `expire_dispute_window` | after restoring the pre-dispute status |
 | `fx_resolved` | `resolve_fx_shortfall` | once, after the oracle conversion is recorded |
@@ -218,6 +220,14 @@ shortfall refund).
 - Data: `{ approved: bool }`
 - Emitted by `set_buyer_approval`, including when the value does not change.
 - RPC filter (all): `topics: [["AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA=="]]`
+
+### `cover_set`
+
+- Topics: `[symbol("cover_set")]`
+- Data: `{ cover: Option<Address> }`, where `None` means detached
+- Emitted by `set_cover`. No funds move. The cover contract publishes its own
+  `cover_activated` and `cover_paid`.
+- RPC filter (all): `topics: [["AAAADwAAAAljb3Zlcl9zZXQAAAA="]]`
 
 ### `dispute_flagged`
 

@@ -211,6 +211,15 @@ signatures only; anyone else is refused with `BuyerNotApproved`. The new
 read from the escrow's `buyer`, so the two cannot disagree. `reassign_buyer`
 is unchanged.
 
+A commitment can carry parametric drought cover (#435, additive). The new
+`contracts/cover` crate is a pre-funded pool per escrow that pays the buyer
+and the cooperative, in an agreed split, when an index oracle reports a final
+season value at or below a threshold; `claim_cover` is permissionless. The
+escrow gains `set_cover` (both parties, `Draft` only, event `cover_set`) and
+`get_cover`. With a cover attached, `lock` also pays its premium from the
+buyer and fails with `CoverNotActivated` if it cannot come into force. Without
+one, nothing changes. Payouts and limits: `docs/parametric-cover.md`.
+
 ## [Deployment 11] — 2026-10-20
 
 ### Added

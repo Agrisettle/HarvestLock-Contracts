@@ -1636,9 +1636,9 @@ during self-audit, reentrancy-hardened transfer ordering, 24 passing
 tests at the time. Update the date/context here when you next touch
 this repo.*
 
-*Last updated: 17 Dec 2026 — #433 (`get_receivable`) and #434 (the buyer
-position as a token). Both additive: no existing entry point, payout or
-status transition changed. **No workflow files touched.***
+*Last updated: 17 Dec 2026 — #433 (`get_receivable`), #434 (the buyer
+position as a token) and #435 (parametric cover). All additive: a commitment
+that uses none of them behaves as before. **No workflow files touched.***
 
 - **#433 — what a lender can expect.** `get_receivable()` returns
   `Receivable { min, max, settled, assigned_to, at_risk_reasons }`. `min` and
@@ -1676,3 +1676,21 @@ status transition changed. **No workflow files touched.***
     wait for the freeze to end could lose the race to revoke.
   - Not included: `approve`/`transfer_from`. The escrow needs the buyer's own
     signature, so an operator could not complete a transfer anyway.
+
+- **#435 — parametric drought cover.** `contracts/cover` holds one escrow's
+  cover; `docs/parametric-cover.md` has the payouts and limits. Decisions:
+  - **The pool is not in the escrow.** `settle`, `cancel` and both sweeps pay
+    out `balance()`, so cover money held there would go to the wrong party.
+  - **The terms are the cover's, not `CommitmentTerms`'.** Adding them to
+    `initialize` would break every caller and the factory for an optional
+    feature. `set_cover` records an address both parties sign.
+  - **`lock` fails without the agreed cover.** Otherwise a buyer could skip
+    the premium and leave the cooperative unprotected without noticing.
+  - **The coverage is deposited in full before `lock`,** and the provider
+    cannot withdraw while a claim is possible.
+  - **Readings from before `season_end` never pay.** A cumulative index is
+    below any threshold early in the season; freshness alone would not catch
+    that.
+  - **Still open: #436, who funds cover.** `provider` is only an address, so
+    the code does not settle that question. It needs an answer, and a real
+    index oracle, before any use with real money.

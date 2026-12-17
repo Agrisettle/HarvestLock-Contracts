@@ -175,7 +175,7 @@ values it reads without renaming a single field.
   "name": "lock",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "LockAfterDeliveryDeadline"],
+  "errors": ["InvalidState", "LockAfterDeliveryDeadline", "CoverNotActivated"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -709,14 +709,50 @@ values it reads without renaming a single field.
 
 ---
 
+### 41. `set_cover`
+
+```json
+{
+  "name": "set_cover",
+  "args": [
+    { "name": "cover", "type": "Option<Address>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Attaches, replaces or (with `None`) detaches a parametric cover contract while in `Draft` (#435). Once one is attached, `lock` puts it in force and takes the premium from the buyer in the same transaction, or fails with `CoverNotActivated`. See [parametric-cover.md](./parametric-cover.md).*
+
+---
+
+### 42. `get_cover`
+
+```json
+{
+  "name": "get_cover",
+  "args": [],
+  "returns": "Option<Address>",
+  "errors": [],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — the attached parametric cover, if any.*
+
+---
+
 ## Summary
 
-| Total Methods | 40 public methods |
+| Total Methods | 42 public methods |
 |---|---|
-| Auth-gated | 22 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger) |
-| Permissionless | 18 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 17 methods declare a `state_transition`, 9 are read-only views |
-| Error variants | 46 distinct `Error` variants across all methods |
+| Auth-gated | 23 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger) |
+| Permissionless | 19 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 17 methods declare a `state_transition`, 10 are read-only views |
+| Error variants | 47 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

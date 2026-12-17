@@ -482,6 +482,7 @@ fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     SetAllocation,
+    SetCover,
     Lock,
     Release1,
     Claim1,
@@ -514,6 +515,7 @@ impl Call {
     fn name(self) -> &'static str {
         match self {
             Call::SetAllocation => "set_allocation",
+            Call::SetCover => "set_cover",
             Call::Lock => "lock",
             Call::Release1 => "release_advance_1",
             Call::Claim1 => "claim_advance_1",
@@ -598,6 +600,7 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
             let new_op = Address::generate(&w.env);
             outcome(w.contract.try_reassign_operator(&new_op))
         }
+        Call::SetCover => outcome(w.contract.try_set_cover(&None)),
         Call::SetBuyerApproval => {
             let candidate = Address::generate(&w.env);
             outcome(w.contract.try_set_buyer_approval(&candidate, &true))
@@ -651,6 +654,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     AuthParty::Cooperative,
                     none(),
                 ));
+                v.push_back(act(
+                    &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
                 // #277: `lock` stops being legal once the delivery window
                 // that `initialize` started is over, so the advertised bound
                 // is that window's end, not "no deadline".
@@ -664,6 +673,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::SetCover,
                 Call::SetAllocation,
                 Call::Lock,
                 Call::Cancel,
@@ -687,6 +697,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 let mut v = Vec::new(&w.env);
                 v.push_back(act(
                     &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "lock",
                     AuthParty::Buyer,
                     at(w.contract.get_commitment().delivery_deadline),
@@ -695,6 +711,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::SetCover,
                 Call::Lock,
                 Call::Cancel,
                 Call::Reassign,
@@ -719,10 +736,21 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     AuthParty::Cooperative,
                     none(),
                 ));
+                v.push_back(act(
+                    &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
                 push_pre_delivery_common(w, &mut v);
                 v
             },
-            advertised: vec![Call::SetAllocation, Call::Cancel, Call::Reassign],
+            advertised: vec![
+                Call::SetCover,
+                Call::SetAllocation,
+                Call::Cancel,
+                Call::Reassign,
+            ],
             absent: vec![
                 absent(Call::Lock, Error::LockAfterDeliveryDeadline),
                 absent(Call::ReclaimNondelivery, Error::InvalidState),
@@ -757,6 +785,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::Release2, Error::InvalidState),
                 absent(Call::ReclaimNondelivery, Error::DeliveryDeadlineNotPassed),
+                absent(Call::SetCover, Error::InvalidState),
                 absent(Call::FundRemainder, Error::InvalidState),
             ],
         },

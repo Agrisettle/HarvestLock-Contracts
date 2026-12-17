@@ -488,6 +488,21 @@ fn reassign_buyer_requires_buyer_cooperative_and_incoming_buyer() {
 }
 
 #[test]
+fn set_cover_requires_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    let cover = Address::generate(&w.env);
+    w.contract.set_cover(&Some(cover));
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "set_cover",
+    );
+    w.contract.get_cover();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_cover");
+}
+
+#[test]
 fn the_allow_list_route_needs_the_cooperative_first_and_both_buyers_after() {
     let w = world(1_500, 2_000);
     drive_to_locked(&w);

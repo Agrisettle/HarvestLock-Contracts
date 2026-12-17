@@ -21,7 +21,7 @@ oracle_rate cpu=244625 mem=126049 read_entries=4 write_entries=0 read_bytes=0 wr
 replace_oracle_config cpu=351647 mem=159114 read_entries=7 write_entries=3 read_bytes=0 write_bytes=1980
 set_allocation cpu=266764 mem=128527 read_entries=5 write_entries=2 read_bytes=0 write_bytes=372
 get_allocation cpu=223825 mem=115249 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-lock cpu=521455 mem=211261 read_entries=8 write_entries=4 read_bytes=92 write_bytes=2132
+lock cpu=523020 mem=211365 read_entries=8 write_entries=4 read_bytes=92 write_bytes=2132
 release_advance_1 cpu=304487 mem=125393 read_entries=3 write_entries=1 read_bytes=0 write_bytes=1620
 claim_advance_1 cpu=522656 mem=212909 read_entries=8 write_entries=4 read_bytes=92 write_bytes=2140
 reclaim_advance_1 cpu=523150 mem=206177 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2140
@@ -41,6 +41,8 @@ refresh_fx_quote_status cpu=365835 mem=155363 read_entries=4 write_entries=1 rea
 fund_fx_shortfall cpu=571560 mem=227401 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2356
 expire_fx_shortfall_window cpu=608707 mem=225837 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2284
 cancel cpu=601824 mem=225976 read_entries=10 write_entries=5 read_bytes=0 write_bytes=2208
+set_cover cpu=297883 mem=141160 read_entries=7 write_entries=3 read_bytes=0 write_bytes=1824
+get_cover cpu=145293 mem=87610 read_entries=1 write_entries=0 read_bytes=0 write_bytes=0
 reassign_buyer cpu=370564 mem=154868 read_entries=9 write_entries=4 read_bytes=0 write_bytes=1828
 set_buyer_approval cpu=249844 mem=124701 read_entries=6 write_entries=2 read_bytes=0 write_bytes=212
 is_buyer_approved cpu=103272 mem=88377 read_entries=2 write_entries=0 read_bytes=0 write_bytes=0
