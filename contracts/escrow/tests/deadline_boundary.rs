@@ -306,6 +306,7 @@ fn escalate_dispute_one_tick_past_negotiation_deadline_succeeds_and_emits_event(
 
     s.set_time(deadline + 1);
     s.contract.escalate_dispute();
+    let events = s.env.events().all().filter_by_contract(&s.contract.address);
 
     let ctx = s.contract.get_dispute_context().unwrap();
     assert!(ctx.escalated);
@@ -317,7 +318,6 @@ fn escalate_dispute_one_tick_past_negotiation_deadline_succeeds_and_emits_event(
         escalated_at: deadline + 1,
     }
     .to_xdr(&s.env, &s.contract.address);
-    let events = s.env.events().all().filter_by_contract(&s.contract.address);
     assert!(
         events.events().contains(&expected_event),
         "escalate_dispute must emit DisputeEscalated"
@@ -351,6 +351,7 @@ fn arbiter_rule_at_negotiation_deadline_is_rejected_and_succeeds_one_tick_past()
     // DisputeEscalated automatically if escalate_dispute wasn't called first.
     s.set_time(deadline + 1);
     s.contract.arbiter_rule(&RulingOutcome::CancelAndRefund, &0);
+    let events = s.env.events().all().filter_by_contract(&s.contract.address);
 
     assert_eq!(s.status(), Status::Cancelled);
     assert_eq!(s.contract.get_dispute_context(), None);
@@ -363,7 +364,6 @@ fn arbiter_rule_at_negotiation_deadline_is_rejected_and_succeeds_one_tick_past()
         escalated_at: deadline + 1,
     }
     .to_xdr(&s.env, &s.contract.address);
-    let events = s.env.events().all().filter_by_contract(&s.contract.address);
     assert!(
         events.events().contains(&expected_esc),
         "direct arbiter_rule after negotiation window must emit DisputeEscalated"
