@@ -788,7 +788,7 @@ values it reads without renaming a single field.
 
 *Every entry is produced by the same private guard predicate (`can_lock`, `can_claim_tranche`, `can_settle`, …) the real method calls, so the view cannot drift from the checks that actually authorize the call. `initialize` is deliberately excluded (there is no commitment to derive actions from before it runs — an empty list is returned), and the read-only getters/`oracle_rate` are excluded (they do not change state and are always callable). Oracle-backed actions are advertised purely from local state (a configured oracle and an unresolved FX step); quote freshness is an external read, so an advertised `resolve_fx_shortfall` can still return `Error::OracleStale` until the oracle publishes a fresh quote — the `fx_quote_stale` flag on `get_commitment` is the companion "waiting on a fresh quote" signal.*
 
-### 37. `expire_draft`
+### 47. `expire_draft`
 
 ```json
 {
@@ -803,7 +803,7 @@ values it reads without renaming a single field.
 
 *Permissionless Draft expiry (#454): closes an unlocked `Draft` strictly after `draft_deadline` (`now > draft_deadline`), removes any pre-lock `DataKey::Allocation` persistent entry, transitions `Draft -> Cancelled`, and emits `StatusChanged` and `DraftExpired`. No funds move.*
 
-### 38. `expire_remainder_with_bounty`
+### 48. `expire_remainder_with_bounty`
 
 ```json
 {
@@ -820,7 +820,7 @@ values it reads without renaming a single field.
 
 *Permissionless buyer-default expiry with optional caller bounty (#453): identical guard and transition to `expire_remainder_window`, paying `caller_bounty_bps` (<= 100 bps) of the swept balance to `caller` and the rest to the cooperative.*
 
-### 39. `expire_delivery_with_bounty`
+### 49. `expire_delivery_with_bounty`
 
 ```json
 {
@@ -837,7 +837,7 @@ values it reads without renaming a single field.
 
 *Permissionless forfeiture fallback with optional caller bounty (#453): identical guard (`now > delivery_deadline + remainder_window_secs`) and transition to `expire_delivery_window`, paying `caller_bounty_bps` of the swept balance to `caller` and the rest to the buyer.*
 
-### 40. `fund_floor_topup`
+### 50. `fund_floor_topup`
 
 ```json
 {
@@ -852,7 +852,7 @@ values it reads without renaming a single field.
 
 *Buyer funds the floor-price top-up owed at settlement (#451). Deadline-inclusive (`now <= floor_topup_deadline`). Emits `FloorTopupFunded`.*
 
-### 41. `expire_floor_topup_window`
+### 51. `expire_floor_topup_window`
 
 ```json
 {
@@ -869,7 +869,7 @@ values it reads without renaming a single field.
 
 *Permissionless buyer-default expiry when a floor-price top-up goes unfunded strictly past `floor_topup_deadline` (#451, #453). Sweeps escrow to the cooperative (paying optional `caller_bounty_bps` to `caller` when `Some`) and transitions `Delivered -> Defaulted`.*
 
-### 42. `expire_fx_shortfall_with_bounty`
+### 52. `expire_fx_shortfall_with_bounty`
 
 ```json
 {
@@ -886,7 +886,7 @@ values it reads without renaming a single field.
 
 *Permissionless FX-shortfall buyer-default expiry with optional caller bounty (#453): identical guard and transition to `expire_fx_shortfall_window`, paying `caller_bounty_bps` of the swept balance to `caller` and the rest to the cooperative.*
 
-### 43. `cancel_with_unwind`
+### 53. `cancel_with_unwind`
 
 ```json
 {
@@ -903,7 +903,7 @@ values it reads without renaming a single field.
 
 *Mutual cancellation with the PRD §7 defined unwind schedule (#452): requires buyer and cooperative auth, records `UnwindTerms` (`Forgiven`, `OffsetAgainstSuccessor(Address)`, or `RepaidByDate(u64)`), returns remaining escrow to the buyer, sets `Cancelled` (no reputation penalty), and emits `CancelledWithUnwind`.*
 
-### 44. `get_unwind_terms`
+### 54. `get_unwind_terms`
 
 ```json
 {
@@ -926,8 +926,8 @@ values it reads without renaming a single field.
 |---|---|
 | Auth-gated | 28 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter) |
 | Permissionless | 26 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 26 methods declare a `state_transition`, 11 are read-only views |
-| Error variants | 57 distinct `Error` variants across all methods |
+| State transitions | 25 methods declare a `state_transition`, 11 are read-only views |
+| Error variants | 69 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
