@@ -518,18 +518,53 @@ values it reads without renaming a single field.
 {
   "name": "flag_dispute",
   "args": [
-    { "name": "flagger", "type": "Address" }
+    { "name": "flagger", "type": "Address" },
+    { "name": "reason_code", "type": "Option<u32>" },
+    { "name": "evidence_hash", "type": "Option<BytesN<32>>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "NotAParty"],
+  "errors": ["InvalidState", "NotAParty", "DisputeCapReached", "EvidenceCapReached"],
   "state_transition": { "from": "Locked|Advance1Released|CheckpointPassed|Advance2Released|ReadyForDelivery|Delivered", "to": "Disputed" },
   "auth_requirement": "flagger"
 }
 ```
 
-*Dispute flagging (PRD's must-have "dispute flagging with defined escalation"). Any one of the three named parties can freeze the commitment by moving it to `Status::Disputed`, which blocks every other state-changing call.*
+*Dispute flagging (PRD's must-have "dispute flagging with defined escalation"). Any one of the three named parties can freeze the commitment by moving it to `Status::Disputed`, optionally recording an application-defined `reason_code` and anchoring an initial 32-byte `evidence_hash` (#445).*
 
-### 31. `resolve_dispute`
+### 31. `add_evidence`
+
+```json
+{
+  "name": "add_evidence",
+  "args": [
+    { "name": "caller", "type": "Address" },
+    { "name": "evidence_hash", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "NotAParty", "EvidenceCapReached"],
+  "state_transition": null,
+  "auth_requirement": "caller"
+}
+```
+
+*Anchors an additional 32-byte dispute evidence digest on chain while `Disputed` (#445). Callable by any named party (`buyer`, `cooperative`, or `warehouse_operator`), capped at `MAX_DISPUTE_EVIDENCE` digests per commitment. Emits `EvidenceAdded`.*
+
+### 32. `get_dispute_evidence`
+
+```json
+{
+  "name": "get_dispute_evidence",
+  "args": [],
+  "returns": "Result<Vec<DisputeEvidence>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view returning all anchored `DisputeEvidence` entries for this commitment (#445).*
+
+### 33. `resolve_dispute`
 
 ```json
 {
@@ -542,24 +577,152 @@ values it reads without renaming a single field.
 }
 ```
 
-*Resolves a dispute by unanimous consent — all three named parties' auth. Restores `status` to exactly whatever it was the moment `flag_dispute` ran. Deadline-free on purpose.*
+*Resolves a dispute by unanimous consent — all three named parties' auth. Restores `status` to exactly whatever it was the moment `flag_dispute` ran. If arbitration fees or an arbiter bond were escrowed, refunds fees to payers and returns the bond to the arbiter (#446). Deadline-free on purpose.*
 
-### 32. `expire_dispute_window`
+### 34. `resolve_dispute_split`
+
+```json
+{
+  "name": "resolve_dispute_split",
+  "args": [
+    { "name": "cooperative_bps", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "InvalidBps"],
+  "state_transition": { "from": "Disputed", "to": "SettledBySplit" },
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Terminates a disputed commitment by dividing the remaining escrow balance by `cooperative_bps` (`floor(escrow * cooperative_bps / 10_000)` to cooperative, remainder to buyer) (#443). If arbitration fees or an arbiter bond were escrowed before early settlement, refunds fees to payers and returns the bond to the arbiter (#446). Requires buyer and cooperative auth.*
+
+### 35. `expire_dispute_window`
 
 ```json
 {
   "name": "expire_dispute_window",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "DisputeWindowNotPassed"],
+  "errors": ["InvalidState", "ArbitrationActive", "DisputeWindowNotPassed"],
   "state_transition": { "from": "Disputed", "to": "<previous_status>" },
   "auth_requirement": "permissionless"
 }
 ```
 
-*The dispute-side escape hatch: permissionless, deadline-gated. If the three parties can't reach unanimous consent before `dispute_deadline`, this restores the pre-dispute status, exactly like `resolve_dispute` would.*
+*The dispute-side escape hatch: permissionless, deadline-gated. Refuses with `ArbitrationActive` while an accepted arbiter holds an active bond; refunds any unaccepted arbitration fee funding before restoring the pre-dispute status and incrementing `dispute_count`.*
 
-### 33. `get_status`
+### 36. `configure_arbitration`
+
+```json
+{
+  "name": "configure_arbitration",
+  "args": [
+    { "name": "config", "type": "ArbiterConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "ArbiterAlreadyConfigured", "InvalidArbiterConfig"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*One-time configuration of optional arbitration parameters (`arbiter`, `fee_amount`, `buyer_fee_bps`, `bond_amount`, `ruling_window_secs`) in `Draft` before `lock` (#446). Requires buyer and cooperative auth. Emits `ArbiterConfigured`.*
+
+### 37. `get_arbiter_config`
+
+```json
+{
+  "name": "get_arbiter_config",
+  "args": [],
+  "returns": "Result<Option<ArbiterConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view returning the configured `ArbiterConfig`, if any (#446).*
+
+### 38. `get_arbitration_state`
+
+```json
+{
+  "name": "get_arbitration_state",
+  "args": [],
+  "returns": "Result<ArbitrationState, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view returning current arbitration phase, paid fee amounts, bond held, and ruling deadline (#446).*
+
+### 39. `fund_arbiter_fee`
+
+```json
+{
+  "name": "fund_arbiter_fee",
+  "args": [
+    { "name": "payer", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "ArbiterNotConfigured", "NotAParty", "ArbiterFeeAlreadyFunded"],
+  "state_transition": null,
+  "auth_requirement": "payer"
+}
+```
+
+*Escrows `payer`'s agreed share of `ArbiterConfig::fee_amount` while `Disputed` (#446). Once both buyer and cooperative shares are satisfied, transitions arbitration phase to `FeeFunded`. Emits `ArbiterFeeFunded`.*
+
+### 40. `accept_arbitration`
+
+```json
+{
+  "name": "accept_arbitration",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "ArbiterNotConfigured", "ArbiterFeeNotFunded", "ArbitrationAlreadyAccepted"],
+  "state_transition": null,
+  "auth_requirement": "arbiter"
+}
+```
+
+*Configured arbiter accepts a fee-funded dispute, posts `bond_amount`, opens `ruling_deadline = now + ruling_window_secs`, and extends `dispute_deadline` to at least `ruling_deadline` (#446). Emits `ArbiterAccepted`.*
+
+### 41. `arbiter_rule_split`
+
+```json
+{
+  "name": "arbiter_rule_split",
+  "args": [
+    { "name": "cooperative_bps", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "ArbiterNotConfigured", "ArbitrationNotAccepted", "RulingWindowPassed", "InvalidBps"],
+  "state_transition": { "from": "Disputed", "to": "SettledBySplit" },
+  "auth_requirement": "arbiter"
+}
+```
+
+*Configured arbiter issues a binding partial-split ruling within `ruling_deadline` (inclusive), receiving the escrowed fee plus their returned bond and splitting the remaining escrow balance by `cooperative_bps` (#443, #446).*
+
+### 42. `forfeit_arbiter_bond`
+
+```json
+{
+  "name": "forfeit_arbiter_bond",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "ArbiterNotConfigured", "ArbitrationNotAccepted", "RulingWindowNotPassed"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless no-show penalty callable strictly after `ruling_deadline`: refunds paid arbitration fees to buyer and cooperative, splits the forfeited arbiter bond 50/50 between buyer and cooperative (buyer receives the odd stroop), and clears arbitration state while keeping `Status::Disputed` (#446). Emits `ArbiterBondForfeited`.*
+
+### 43. `get_status`
 
 ```json
 {
@@ -574,7 +737,7 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view, callable by anyone.*
 
-### 34. `get_commitment`
+### 44. `get_commitment`
 
 ```json
 {
@@ -591,7 +754,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 35. `get_commitment_view`
+### 45. `get_commitment_view`
 
 ```json
 {
@@ -608,7 +771,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 36. `available_actions`
+### 46. `available_actions`
 
 ```json
 {
@@ -759,11 +922,11 @@ values it reads without renaming a single field.
 
 ## Summary
 
-| Total Methods | 44 public methods |
+| Total Methods | 54 public methods |
 |---|---|
-| Auth-gated | 22 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger) |
-| Permissionless | 22 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 23 methods declare a `state_transition`, 8 are read-only views |
+| Auth-gated | 28 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter) |
+| Permissionless | 26 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 26 methods declare a `state_transition`, 11 are read-only views |
 | Error variants | 57 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*

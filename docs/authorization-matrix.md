@@ -68,10 +68,17 @@ calls no `require_auth()` at all.
 | `cancel` | **Buyer + cooperative** | Edge table — "Mutual cancellation: defined unwind… no penalty, logged". Mutual by definition, both signatures required. |
 | `reassign_buyer` | **Current buyer + cooperative + incoming buyer** | §4.8 — "transferable to another KYB-verified buyer with cooperative consent". The *incoming buyer's* signature is deliberately beyond the PRD (see §3.1). |
 | `reassign_operator` | **Current buyer + cooperative + incoming operator** | #203 — three-party consent transfers the `warehouse_operator` position. Requires the incoming operator's signature so a third party cannot be saddled with the `confirm_delivery` attestation obligation without their knowledge. |
-| `flag_dispute` | **The flagger**, who must be one of the three named parties (own auth; strangers rejected `NotAParty`) | §4.8 must-have "dispute flagging with defined escalation". See `dispute-scope.md`. |
-| `resolve_dispute` | **All three parties** | Unanimous resume — `dispute-scope.md` §2. |
-| `expire_dispute_window` | **Permissionless** | Timeout resume so one refuser can't freeze a commitment forever. |
-| `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_status`, `get_commitment`, `get_commitment_view`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
+| `flag_dispute` | **The flagger**, who must be one of the three named parties (own auth; strangers rejected `NotAParty`) | §4.8 must-have "dispute flagging with defined escalation"; optionally records `reason_code` and anchors an initial `evidence_hash` (#445). See `dispute-scope.md`. |
+| `add_evidence` | **The caller**, who must be one of the three named parties (own auth; strangers rejected `NotAParty`) | Anchors a 32-byte evidence digest while `Disputed`, capped at `MAX_DISPUTE_EVIDENCE` (#445). |
+| `resolve_dispute` | **All three parties** | Unanimous resume — `dispute-scope.md` §2; refunds any active arbitration fees and returns any posted arbiter bond (#446). |
+| `resolve_dispute_split` | **Buyer + cooperative** | Agreed partial split of remaining escrow into `SettledBySplit` (#443); refunds any active arbitration fees and returns any posted arbiter bond (#446). |
+| `expire_dispute_window` | **Permissionless** | Timeout resume so one refuser can't freeze a commitment forever; refused (`ArbitrationActive`) while an accepted arbiter holds a bond; refunds unaccepted arbitration fees (#446). |
+| `configure_arbitration` | **Buyer + cooperative** | One-time opt-in configuration of `ArbiterConfig` in `Draft` before `lock` (#446). |
+| `fund_arbiter_fee` | **The payer**, who must be `buyer` or `cooperative` | Escrows the payer's share of `ArbiterConfig::fee_amount` while `Disputed` (#446). |
+| `accept_arbitration` | **Configured arbiter** | Posts `bond_amount`, opens `ruling_deadline`, and extends `dispute_deadline` to at least `ruling_deadline` (#446). |
+| `arbiter_rule_split` | **Configured arbiter** | Issues binding partial-split ruling within `ruling_deadline`, receiving `fee + bond` and settling remaining escrow into `SettledBySplit` (#443, #446). |
+| `forfeit_arbiter_bond` | **Permissionless** | Callable strictly after `ruling_deadline` on arbiter no-show: refunds paid fees and splits forfeited bond 50/50 between buyer and cooperative (#446). |
+| `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
 
 Auth internals worth knowing when reading the code: `claim_advance_1/2`
 route through the private `claim_tranche` (cooperative auth) and

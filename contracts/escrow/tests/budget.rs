@@ -42,7 +42,8 @@
 //! fee quote. Absolute testnet charges stay in `docs/gas-costs.md`.
 
 use harvestlock_escrow::{
-    AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig,
+    AllocationMember, ArbiterConfig, CommitmentTerms, EscrowContract, EscrowContractClient,
+    OracleConfig,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
@@ -121,8 +122,18 @@ const PUBLIC_METHODS: &[&str] = &[
     "get_unwind_terms",
     "reassign_buyer",
     "flag_dispute",
+    "add_evidence",
+    "get_dispute_evidence",
     "resolve_dispute",
+    "resolve_dispute_split",
     "expire_dispute_window",
+    "configure_arbitration",
+    "get_arbiter_config",
+    "get_arbitration_state",
+    "fund_arbiter_fee",
+    "accept_arbitration",
+    "arbiter_rule_split",
+    "forfeit_arbiter_bond",
     "get_status",
     "get_commitment",
     "available_actions",
@@ -235,6 +246,8 @@ fn fresh_env() -> Env {
 struct Scene {
     env: Env,
     contract: EscrowContractClient<'static>,
+    token_admin: token::StellarAssetClient<'static>,
+    buyer: Address,
     cooperative: Address,
     stranger: Address,
     oracle: Option<Address>,
@@ -320,9 +333,10 @@ fn scene(with_oracle: bool) -> Scene {
     let token_admin = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(token_admin);
     let token_address = sac.address();
+    let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
     // Three times the deal value: the buyer must be able to fund the deposit
     // (35%), the remainder (65%), and an FX shortfall on top.
-    token::StellarAssetClient::new(&env, &token_address).mint(&buyer, &(TOTAL_AMOUNT * 3));
+    token_admin_client.mint(&buyer, &(TOTAL_AMOUNT * 3));
 
     let oracle = with_oracle.then(|| {
         let oracle_id = env.register(budget_oracle::BudgetOracle, ());
@@ -366,6 +380,8 @@ fn scene(with_oracle: bool) -> Scene {
     Scene {
         env: env.clone(),
         contract,
+        token_admin: token_admin_client,
+        buyer,
         cooperative,
         stranger,
         oracle,
@@ -426,12 +442,15 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let token_admin = Address::generate(&env);
         let sac = env.register_stellar_asset_contract_v2(token_admin);
         let token_address = sac.address();
-        token::StellarAssetClient::new(&env, &token_address).mint(&buyer, &TOTAL_AMOUNT);
+        let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
+        token_admin_client.mint(&buyer, &TOTAL_AMOUNT);
         let contract_id = env.register(EscrowContract, ());
         let contract = EscrowContractClient::new(&env, &contract_id);
         let scene = Scene {
             env: env.clone(),
             contract,
+            token_admin: token_admin_client,
+            buyer: buyer.clone(),
             cooperative: cooperative.clone(),
             stranger: cooperative.clone(),
             oracle: None,
@@ -529,9 +548,12 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             &None,
         );
         env.ledger().set_timestamp(101);
+        let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
         let s = Scene {
             env: env.clone(),
             contract,
+            token_admin: token_admin_client,
+            buyer: buyer.clone(),
             cooperative: cooperative.clone(),
             stranger: cooperative,
             oracle: None,
@@ -684,9 +706,12 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         contract.ready_for_delivery();
         contract.fund_remainder();
         contract.confirm_delivery(&CONTRACTED_QUANTITY, &2);
+        let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
         let s = Scene {
             env: env.clone(),
             contract,
+            token_admin: token_admin_client,
+            buyer: buyer.clone(),
             cooperative: cooperative.clone(),
             stranger: cooperative,
             oracle: None,
@@ -740,9 +765,12 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let dl = contract.get_commitment().floor_topup_deadline;
         env.ledger().set_timestamp(dl + 1);
         let caller = Address::generate(&env);
+        let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
         let s = Scene {
             env: env.clone(),
             contract,
+            token_admin: token_admin_client,
+            buyer: buyer.clone(),
             cooperative: cooperative.clone(),
             stranger: caller.clone(),
             oracle: None,
@@ -825,21 +853,139 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let s = scene(false);
         s.to_locked();
         let flagger = s.cooperative.clone();
-        rec.measure(&s, "flag_dispute", || s.contract.flag_dispute(&flagger));
+        rec.measure(&s, "flag_dispute", || {
+            s.contract.flag_dispute(&flagger, &None, &None)
+        });
     }
     {
         let s = scene(false);
         s.to_locked();
-        s.contract.flag_dispute(&s.cooperative);
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
+        let caller = s.buyer.clone();
+        let hash = BytesN::from_array(&s.env, &[0xABu8; 32]);
+        rec.measure(&s, "add_evidence", || {
+            s.contract.add_evidence(&caller, &hash)
+        });
+        rec.measure(&s, "get_dispute_evidence", || {
+            s.contract.get_dispute_evidence()
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
         rec.measure(&s, "resolve_dispute", || s.contract.resolve_dispute());
     }
     {
         let s = scene(false);
         s.to_locked();
-        s.contract.flag_dispute(&s.cooperative);
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
+        rec.measure(&s, "resolve_dispute_split", || {
+            s.contract.resolve_dispute_split(&5_000)
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
         s.advance(REMAINDER_WINDOW + 1);
         rec.measure(&s, "expire_dispute_window", || {
             s.contract.expire_dispute_window()
+        });
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        rec.measure(&s, "configure_arbitration", || {
+            s.contract.configure_arbitration(&cfg)
+        });
+        rec.measure(&s, "get_arbiter_config", || s.contract.get_arbiter_config());
+        rec.measure(&s, "get_arbitration_state", || {
+            s.contract.get_arbitration_state()
+        });
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        s.contract.configure_arbitration(&cfg);
+        s.to_locked();
+        s.contract.flag_dispute(&s.buyer, &None, &None);
+        let payer = s.buyer.clone();
+        rec.measure(&s, "fund_arbiter_fee", || {
+            s.contract.fund_arbiter_fee(&payer)
+        });
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        s.contract.configure_arbitration(&cfg);
+        s.token_admin.mint(&s.cooperative, &10_000);
+        s.token_admin.mint(&s.stranger, &20_000);
+        s.to_locked();
+        s.contract.flag_dispute(&s.buyer, &None, &None);
+        s.contract.fund_arbiter_fee(&s.buyer);
+        s.contract.fund_arbiter_fee(&s.cooperative);
+        rec.measure(&s, "accept_arbitration", || s.contract.accept_arbitration());
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        s.contract.configure_arbitration(&cfg);
+        s.token_admin.mint(&s.cooperative, &10_000);
+        s.token_admin.mint(&s.stranger, &20_000);
+        s.to_locked();
+        s.contract.flag_dispute(&s.buyer, &None, &None);
+        s.contract.fund_arbiter_fee(&s.buyer);
+        s.contract.fund_arbiter_fee(&s.cooperative);
+        s.contract.accept_arbitration();
+        rec.measure(&s, "arbiter_rule_split", || {
+            s.contract.arbiter_rule_split(&4_000)
+        });
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        s.contract.configure_arbitration(&cfg);
+        s.token_admin.mint(&s.cooperative, &10_000);
+        s.token_admin.mint(&s.stranger, &20_000);
+        s.to_locked();
+        s.contract.flag_dispute(&s.buyer, &None, &None);
+        s.contract.fund_arbiter_fee(&s.buyer);
+        s.contract.fund_arbiter_fee(&s.cooperative);
+        s.contract.accept_arbitration();
+        s.advance(REMAINDER_WINDOW + 1);
+        rec.measure(&s, "forfeit_arbiter_bond", || {
+            s.contract.forfeit_arbiter_bond()
         });
     }
 

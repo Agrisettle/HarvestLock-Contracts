@@ -47,7 +47,7 @@ fn extending_delivery_deadline_rejects_non_extension_and_dispute_state() {
         Err(Ok(Error::DeliveryDeadlineNotExtended))
     );
 
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     assert_eq!(
         s.contract.try_extend_delivery_deadline(&(original + 100)),
         Err(Ok(Error::InvalidState))
@@ -3857,7 +3857,7 @@ fn flag_dispute_by_buyer_moves_to_disputed_and_records_pre_status() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
 
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     assert_eq!(s.contract.get_status(), Status::Disputed);
     assert_eq!(
@@ -3871,7 +3871,7 @@ fn flag_dispute_by_cooperative_works() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
 
-    s.contract.flag_dispute(&s.cooperative);
+    s.contract.flag_dispute(&s.cooperative, &None, &None);
 
     assert_eq!(s.contract.get_status(), Status::Disputed);
 }
@@ -3881,7 +3881,7 @@ fn flag_dispute_by_warehouse_operator_works() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
 
-    s.contract.flag_dispute(&s.warehouse);
+    s.contract.flag_dispute(&s.warehouse, &None, &None);
 
     assert_eq!(s.contract.get_status(), Status::Disputed);
 }
@@ -3892,7 +3892,7 @@ fn flag_dispute_rejects_a_non_party() {
     s.contract.lock();
     let stranger = Address::generate(&s.env);
 
-    let result = s.contract.try_flag_dispute(&stranger);
+    let result = s.contract.try_flag_dispute(&stranger, &None, &None);
     assert_eq!(result, Err(Ok(Error::NotAParty)));
 }
 
@@ -3900,7 +3900,7 @@ fn flag_dispute_rejects_a_non_party() {
 fn flag_dispute_rejects_from_draft() {
     let s = setup(1_500, 1_500);
 
-    let result = s.contract.try_flag_dispute(&s.buyer);
+    let result = s.contract.try_flag_dispute(&s.buyer, &None, &None);
     assert_eq!(result, Err(Ok(Error::InvalidState)));
 }
 
@@ -3913,7 +3913,7 @@ fn flag_dispute_rejects_after_settlement() {
         .confirm_delivery(&CONTRACTED_QUANTITY, &FULL_PRICE_GRADE);
     s.contract.settle();
 
-    let result = s.contract.try_flag_dispute(&s.buyer);
+    let result = s.contract.try_flag_dispute(&s.buyer, &None, &None);
     assert_eq!(result, Err(Ok(Error::InvalidState)));
 }
 
@@ -3923,14 +3923,14 @@ fn flag_dispute_rejects_after_settlement() {
 fn flag_dispute_rejects_a_second_flag() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     // Calling a second time while already Disputed (by another party)
-    let result = s.contract.try_flag_dispute(&s.cooperative);
+    let result = s.contract.try_flag_dispute(&s.cooperative, &None, &None);
     assert_eq!(result, Err(Ok(Error::InvalidState)));
 
     // Calling a second time while already Disputed (by the same party)
-    let result_same = s.contract.try_flag_dispute(&s.buyer);
+    let result_same = s.contract.try_flag_dispute(&s.buyer, &None, &None);
     assert_eq!(result_same, Err(Ok(Error::InvalidState)));
 }
 
@@ -3947,7 +3947,7 @@ fn second_dispute_on_the_same_commitment_is_flagged_and_resolved_later_in_its_li
     s.contract.lock();
 
     // Round one: the buyer disputes from Locked.
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     assert_eq!(s.contract.get_status(), Status::Disputed);
     assert_eq!(
         s.contract.get_commitment().dispute_pre_status,
@@ -3969,7 +3969,7 @@ fn second_dispute_on_the_same_commitment_is_flagged_and_resolved_later_in_its_li
 
     // Round two: a different party disputes from a different stage, and the
     // freeze records the new pre-dispute status, not the old one.
-    s.contract.flag_dispute(&s.warehouse);
+    s.contract.flag_dispute(&s.warehouse, &None, &None);
     assert_eq!(s.contract.get_status(), Status::Disputed);
     assert_eq!(
         s.contract.get_commitment().dispute_pre_status,
@@ -3994,7 +3994,7 @@ fn flag_dispute_reaches_from_delivered_too() {
     s.contract
         .confirm_delivery(&CONTRACTED_QUANTITY, &FULL_PRICE_GRADE);
 
-    s.contract.flag_dispute(&s.cooperative);
+    s.contract.flag_dispute(&s.cooperative, &None, &None);
 
     assert_eq!(s.contract.get_status(), Status::Disputed);
     assert_eq!(
@@ -4011,7 +4011,7 @@ fn flag_dispute_reaches_from_delivered_too() {
 fn flag_dispute_freezes_every_other_state_changing_call() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     assert_eq!(
         s.contract.try_release_advance_1(),
@@ -4039,7 +4039,7 @@ fn claim_advance_1_while_disputed_still_pays() {
     let s = setup(1_500, 2_000);
     s.contract.lock();
     s.contract.release_advance_1();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     assert_eq!(s.contract.get_status(), Status::Disputed);
 
     s.contract.claim_advance_1();
@@ -4062,7 +4062,7 @@ fn reclaim_advance_1_while_disputed_still_refunds() {
     // Flag first, then let the window lapse mid-dispute — the documented
     // "deadlines keep ticking" limitation, here exercised on the reclaim
     // right rather than a status transition.
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     advance_time(&s, WINDOW + 1);
     let balance_before = s.token.balance(&s.buyer);
 
@@ -4081,7 +4081,7 @@ fn claim_advance_2_while_disputed_still_pays() {
     s.contract.claim_advance_1();
     s.contract.mark_checkpoint();
     s.contract.release_advance_2();
-    s.contract.flag_dispute(&s.cooperative);
+    s.contract.flag_dispute(&s.cooperative, &None, &None);
     assert_eq!(s.contract.get_status(), Status::Disputed);
 
     s.contract.claim_advance_2();
@@ -4104,7 +4104,7 @@ fn reclaim_advance_2_while_disputed_still_refunds() {
     s.contract.claim_advance_1();
     s.contract.mark_checkpoint();
     s.contract.release_advance_2();
-    s.contract.flag_dispute(&s.warehouse);
+    s.contract.flag_dispute(&s.warehouse, &None, &None);
     advance_time(&s, WINDOW + 1);
     let balance_before = s.token.balance(&s.buyer);
 
@@ -4120,7 +4120,7 @@ fn resolve_dispute_restores_the_exact_pre_dispute_status() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
     s.contract.release_advance_1();
-    s.contract.flag_dispute(&s.cooperative);
+    s.contract.flag_dispute(&s.cooperative, &None, &None);
 
     s.contract.resolve_dispute();
 
@@ -4135,7 +4135,7 @@ fn resolve_dispute_restores_the_exact_pre_dispute_status() {
 fn resolve_dispute_allows_normal_flow_to_continue_afterward() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     s.contract.resolve_dispute();
 
     // Proves the freeze genuinely lifted, not just that the status field
@@ -4148,7 +4148,7 @@ fn resolve_dispute_allows_normal_flow_to_continue_afterward() {
 fn resolve_dispute_requires_all_three_parties_auth() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     // mock_all_auths() means this can't check *rejection* of a missing
     // signer -- see reassign_buyer_requires_current_buyer_cooperative_and_new_buyer_auth's
@@ -4178,7 +4178,7 @@ fn resolve_dispute_rejects_when_not_disputed() {
 fn expire_dispute_window_rejects_before_the_deadline() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     let result = s.contract.try_expire_dispute_window();
     assert_eq!(result, Err(Ok(Error::DisputeWindowNotPassed)));
@@ -4196,7 +4196,7 @@ fn dispute_deadline_boundary_keeps_resolve_open_and_expire_closed() {
     // At exactly the deadline: timeout refused, unanimous resolve accepted.
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     let deadline = s.contract.get_commitment().dispute_deadline;
     assert!(deadline > 0, "flagging a dispute must open a deadline");
     set_time(&s, deadline);
@@ -4213,7 +4213,7 @@ fn dispute_deadline_boundary_keeps_resolve_open_and_expire_closed() {
     // pre-dispute status.
     let s2 = setup(1_500, 1_500);
     s2.contract.lock();
-    s2.contract.flag_dispute(&s2.buyer);
+    s2.contract.flag_dispute(&s2.buyer, &None, &None);
     let deadline2 = s2.contract.get_commitment().dispute_deadline;
     set_time(&s2, deadline2 + 1);
 
@@ -4230,7 +4230,7 @@ fn expire_dispute_window_restores_pre_dispute_status_after_the_deadline() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
     s.contract.release_advance_1();
-    s.contract.flag_dispute(&s.warehouse);
+    s.contract.flag_dispute(&s.warehouse, &None, &None);
     advance_time(&s, REMAINDER_WINDOW + 1);
 
     s.contract.expire_dispute_window();
@@ -4252,7 +4252,7 @@ fn expire_dispute_window_is_permissionless() {
     // if some require_auth() were secretly present and mock-satisfied.
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     advance_time(&s, REMAINDER_WINDOW + 1);
 
     s.contract.expire_dispute_window();
@@ -4277,7 +4277,7 @@ fn dispute_does_not_pause_an_already_ticking_deadline_known_limitation() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
     s.contract.release_advance_1();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     advance_time(&s, WINDOW + 1); // outlives both the claim window and (since REMAINDER_WINDOW == WINDOW here) the dispute window
 
     s.contract.expire_dispute_window();
@@ -4314,7 +4314,7 @@ fn dispute_in_the_remainder_window_the_remainder_deadline_still_governs() {
     s.contract.ready_for_delivery();
 
     advance_time(&s, REMAINDER_WINDOW - 1);
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     advance_time(&s, 2); // past remainder_deadline (604_800), still inside dispute_deadline (1_209_599)
 
     // The dispute is genuinely still open — it's the other deadline that
@@ -4356,7 +4356,7 @@ fn dispute_in_the_fx_shortfall_window_the_fx_shortfall_deadline_still_governs() 
     s.contract.resolve_fx_shortfall();
 
     advance_time(&s, REMAINDER_WINDOW - 1);
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     advance_time(&s, 2); // past fx_shortfall_deadline, still inside dispute_deadline
 
     let result = s.contract.try_expire_dispute_window();
@@ -4616,7 +4616,7 @@ mod dispute_round_trip_property {
                 Flagger::Cooperative => s.cooperative.clone(),
                 Flagger::Warehouse => s.warehouse.clone(),
             };
-            s.contract.flag_dispute(&flagger_addr);
+            s.contract.flag_dispute(&flagger_addr, &None, &None);
 
             // Spend some arbitrary time inside the freeze before exiting.
             advance_time(&s, freeze_tail_secs);
@@ -4688,7 +4688,7 @@ mod dispute_round_trip_property {
 fn expired_staged_auth_entry_fails_cleanly_with_no_partial_state() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     let before = s.contract.get_commitment();
 
     let invoke = mock_invoke(&s.contract.address, "resolve_dispute", ().into_val(&s.env));
@@ -4744,7 +4744,7 @@ fn two_of_three_identical_parties_still_require_the_distinct_partys_auth() {
     assert_ne!(s.cooperative, s.buyer);
 
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     let invoke = mock_invoke(&s.contract.address, "resolve_dispute", ().into_val(&s.env));
     let shared = s.buyer.clone(); // == s.warehouse
@@ -4869,7 +4869,7 @@ fn resolve_dispute_requires_three_distinct_signatures_when_parties_are_distinct(
     assert_ne!(s.buyer, s.warehouse);
 
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     let invoke = mock_invoke(&s.contract.address, "resolve_dispute", ().into_val(&s.env));
 
@@ -4922,7 +4922,7 @@ fn all_three_identical_parties_accept_only_that_principals_signature() {
     assert_eq!(s.cooperative, s.warehouse);
 
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     let invoke = mock_invoke(&s.contract.address, "resolve_dispute", ().into_val(&s.env));
     let stranger = Address::generate(&s.env);
@@ -5149,8 +5149,8 @@ fn resolve_dispute_auth_entry_for_one_instance_cannot_resolve_another() {
     let (a, b) = setup_two_instances_same_parties();
     a.contract.lock();
     b.contract.lock();
-    a.contract.flag_dispute(&a.buyer);
-    b.contract.flag_dispute(&b.buyer);
+    a.contract.flag_dispute(&a.buyer, &None, &None);
+    b.contract.flag_dispute(&b.buyer, &None, &None);
 
     let before = b.contract.get_commitment();
     assert_eq!(before.status, Status::Disputed);
@@ -5378,7 +5378,7 @@ fn dispute_resolve_and_expire_race_leaves_consistent_state_regardless_of_order()
     let s = setup(1_500, 1_500);
     s.contract.lock();
     s.contract.release_advance_1();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     s.contract.resolve_dispute();
     assert_eq!(s.contract.get_status(), Status::Advance1Released);
@@ -5397,7 +5397,7 @@ fn dispute_resolve_and_expire_race_leaves_consistent_state_regardless_of_order()
     let s2 = setup(1_500, 1_500);
     s2.contract.lock();
     s2.contract.release_advance_1();
-    s2.contract.flag_dispute(&s2.buyer);
+    s2.contract.flag_dispute(&s2.buyer, &None, &None);
     advance_time(&s2, REMAINDER_WINDOW + 1);
 
     s2.contract.expire_dispute_window();
@@ -5489,6 +5489,7 @@ fn dispute_flagged_event(
         flagger: flagger.clone(),
         pre_status,
         deadline,
+        reason_code: None,
     }
     .to_xdr(&s.env, &s.contract.address)
 }
@@ -5581,7 +5582,7 @@ fn every_transition_publishes_status_changed() {
 fn dispute_freeze_and_resume_publish_status_changed() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     // flag_dispute emits StatusChanged AND DisputeFlagged.
     assert_eq!(
         s.env.events().all().filter_by_contract(&s.contract.address),
@@ -5731,7 +5732,7 @@ fn flag_dispute_during_an_open_fx_shortfall_window_freezes_settle_without_distur
         "precondition: the shortfall funding window is still open"
     );
 
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     assert_eq!(s.contract.get_status(), Status::Disputed);
 
     // Everything the open window would otherwise allow is frozen — by the
@@ -5858,7 +5859,7 @@ fn resolve_dispute_restores_a_ready_for_delivery_commitment_still_inside_its_fun
     );
 
     // Freeze it while the buyer's outstanding funding obligation is live.
-    s.contract.flag_dispute(&s.warehouse);
+    s.contract.flag_dispute(&s.warehouse, &None, &None);
     assert_eq!(s.contract.get_status(), Status::Disputed);
     assert_eq!(
         s.contract.try_fund_remainder(),
@@ -5994,7 +5995,7 @@ fn kitchen_sink_all_optional_features_on_one_commitment() {
     s.contract.claim_advance_2();
 
     // Flag a dispute mid-lifecycle (Advance2Released → Disputed)
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     assert_eq!(s.contract.get_status(), Status::Disputed);
 
     // Resolve the dispute — should restore pre-dispute status (Disputed → Advance2Released)
@@ -6044,7 +6045,7 @@ fn get_commitment_view_maps_every_commitment_field() {
     let (s, _oracle) = setup_with_oracle_denomination(3_600, SHORTFALL_DENOMINATION);
     advance_to_delivered_with_shortfall(&s);
     s.contract.resolve_fx_shortfall();
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
 
     let c = s.contract.get_commitment();
     let v = s.contract.get_commitment_view();
@@ -6654,7 +6655,7 @@ fn flag_dispute_capped_after_max_lapsed_disputes() {
 
     // Exhaust all three allowed lapses.
     for _ in 0..3 {
-        s.contract.flag_dispute(&s.buyer);
+        s.contract.flag_dispute(&s.buyer, &None, &None);
         assert_eq!(s.contract.get_status(), Status::Disputed);
         advance_time(&s, WINDOW + 1);
         s.contract.expire_dispute_window();
@@ -6663,7 +6664,7 @@ fn flag_dispute_capped_after_max_lapsed_disputes() {
     assert_eq!(s.contract.get_commitment().dispute_count, 3);
 
     // The cap is now hit; a fourth flag must be rejected.
-    let result = s.contract.try_flag_dispute(&s.buyer);
+    let result = s.contract.try_flag_dispute(&s.buyer, &None, &None);
     assert_eq!(result, Err(Ok(Error::DisputeCapReached)));
 }
 
@@ -6674,7 +6675,7 @@ fn unanimous_resolve_does_not_count_against_cap() {
 
     // Three unanimous resolutions must NOT consume cap slots.
     for _ in 0..3 {
-        s.contract.flag_dispute(&s.buyer);
+        s.contract.flag_dispute(&s.buyer, &None, &None);
         s.contract.resolve_dispute();
     }
     assert_eq!(
@@ -6684,7 +6685,7 @@ fn unanimous_resolve_does_not_count_against_cap() {
     );
 
     // Because no lapse happened the cap is untouched; a fourth flag works.
-    s.contract.flag_dispute(&s.cooperative);
+    s.contract.flag_dispute(&s.cooperative, &None, &None);
     assert_eq!(s.contract.get_status(), Status::Disputed);
 }
 
@@ -6693,7 +6694,7 @@ fn expire_dispute_window_increments_dispute_count() {
     let s = setup(1_500, 1_500);
     s.contract.lock();
 
-    s.contract.flag_dispute(&s.buyer);
+    s.contract.flag_dispute(&s.buyer, &None, &None);
     advance_time(&s, WINDOW + 1);
     s.contract.expire_dispute_window();
 

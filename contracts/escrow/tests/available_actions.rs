@@ -17,8 +17,8 @@ mod common;
 
 use common::*;
 use harvestlock_escrow::{
-    Action, ActionDeadline, AllocationMember, AuthParty, CommitmentTerms, Error, EscrowContract,
-    EscrowContractClient, OracleConfig, Status,
+    Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty, CommitmentTerms, Error,
+    EscrowContract, EscrowContractClient, OracleConfig, Status,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, ConversionError, Env, InvokeError, Symbol, Vec};
@@ -340,7 +340,13 @@ fn forfeited() -> World {
 
 fn disputed() -> World {
     let w = locked();
-    w.contract.flag_dispute(&w.buyer.clone());
+    w.contract.flag_dispute(&w.buyer.clone(), &None, &None);
+    w
+}
+
+fn settled_by_split() -> World {
+    let w = disputed();
+    w.contract.resolve_dispute_split(&5_000);
     w
 }
 
@@ -500,8 +506,11 @@ enum Call {
     Reassign,
     ReassignOperator,
     FlagDispute,
+    AddEvidence,
     ResolveDispute,
+    ResolveDisputeSplit,
     ExpireDispute,
+    ConfigureArbitration,
 }
 
 impl Call {
@@ -534,8 +543,11 @@ impl Call {
             Call::Reassign => "reassign_buyer",
             Call::ReassignOperator => "reassign_operator",
             Call::FlagDispute => "flag_dispute",
+            Call::AddEvidence => "add_evidence",
             Call::ResolveDispute => "resolve_dispute",
+            Call::ResolveDisputeSplit => "resolve_dispute_split",
             Call::ExpireDispute => "expire_dispute_window",
+            Call::ConfigureArbitration => "configure_arbitration",
         }
     }
 }
@@ -601,9 +613,24 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
             let new_op = Address::generate(&w.env);
             outcome(w.contract.try_reassign_operator(&new_op))
         }
-        Call::FlagDispute => outcome(w.contract.try_flag_dispute(&w.buyer.clone())),
+        Call::FlagDispute => outcome(w.contract.try_flag_dispute(&w.buyer.clone(), &None, &None)),
+        Call::AddEvidence => {
+            let hash = BytesN::from_array(&w.env, &[0x11u8; 32]);
+            outcome(w.contract.try_add_evidence(&w.buyer.clone(), &hash))
+        }
         Call::ResolveDispute => outcome(w.contract.try_resolve_dispute()),
+        Call::ResolveDisputeSplit => outcome(w.contract.try_resolve_dispute_split(&5_000)),
         Call::ExpireDispute => outcome(w.contract.try_expire_dispute_window()),
+        Call::ConfigureArbitration => {
+            let cfg = ArbiterConfig {
+                arbiter: Address::generate(&w.env),
+                fee_amount: 10_000,
+                buyer_fee_bps: 5_000,
+                bond_amount: 20_000,
+                ruling_window_secs: 86_400,
+            };
+            outcome(w.contract.try_configure_arbitration(&cfg))
+        }
     }
 }
 
@@ -643,6 +670,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     AuthParty::Cooperative,
                     none(),
                 ));
+                v.push_back(act(
+                    &w.env,
+                    "configure_arbitration",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
                 // #277: `lock` stops being legal once the delivery window
                 // that `initialize` started is over, so the advertised bound
                 // is that window's end, not "no deadline".
@@ -657,6 +690,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             },
             advertised: vec![
                 Call::SetAllocation,
+                Call::ConfigureArbitration,
                 Call::Lock,
                 Call::Cancel,
                 Call::Reassign,
@@ -677,6 +711,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 let mut v = Vec::new(&w.env);
                 v.push_back(act(
                     &w.env,
+                    "configure_arbitration",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "lock",
                     AuthParty::Buyer,
                     at(w.contract.get_commitment().delivery_deadline),
@@ -685,6 +725,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::ConfigureArbitration,
                 Call::Lock,
                 Call::Cancel,
                 Call::Reassign,
@@ -707,10 +748,21 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     AuthParty::Cooperative,
                     none(),
                 ));
+                v.push_back(act(
+                    &w.env,
+                    "configure_arbitration",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
                 push_pre_delivery_common(w, &mut v);
                 v
             },
-            advertised: vec![Call::SetAllocation, Call::Cancel, Call::Reassign],
+            advertised: vec![
+                Call::SetAllocation,
+                Call::ConfigureArbitration,
+                Call::Cancel,
+                Call::Reassign,
+            ],
             absent: vec![
                 absent(Call::Lock, Error::LockAfterDeliveryDeadline),
                 absent(Call::ReclaimNondelivery, Error::InvalidState),
@@ -1356,20 +1408,40 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
         },
         Scenario {
+            name: "SettledBySplit (terminal)",
+            setup: settled_by_split,
+            expected: |w| list(w, &[]),
+            advertised: vec![],
+            absent: vec![
+                absent(Call::ResolveDispute, Error::InvalidState),
+                absent(Call::ResolveDisputeSplit, Error::InvalidState),
+                absent(Call::AddEvidence, Error::InvalidState),
+                absent(Call::FlagDispute, Error::InvalidState),
+            ],
+        },
+        Scenario {
             name: "Disputed, before the dispute deadline",
             setup: disputed_before_deadline,
             expected: |w| {
                 list(
                     w,
-                    &[act(
-                        &w.env,
-                        "resolve_dispute",
-                        AuthParty::AllParties,
-                        none(),
-                    )],
+                    &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
+                        act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
+                    ],
                 )
             },
-            advertised: vec![Call::ResolveDispute],
+            advertised: vec![
+                Call::AddEvidence,
+                Call::ResolveDispute,
+                Call::ResolveDisputeSplit,
+            ],
             absent: vec![
                 absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
                 absent(Call::Lock, Error::InvalidState),
@@ -1382,15 +1454,23 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             expected: |w| {
                 list(
                     w,
-                    &[act(
-                        &w.env,
-                        "resolve_dispute",
-                        AuthParty::AllParties,
-                        none(),
-                    )],
+                    &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
+                        act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
+                    ],
                 )
             },
-            advertised: vec![Call::ResolveDispute],
+            advertised: vec![
+                Call::AddEvidence,
+                Call::ResolveDispute,
+                Call::ResolveDisputeSplit,
+            ],
             absent: vec![
                 absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
                 absent(Call::Lock, Error::InvalidState),
@@ -1406,7 +1486,14 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(
                             &w.env,
                             "expire_dispute_window",
@@ -1416,7 +1503,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     ],
                 )
             },
-            advertised: vec![Call::ResolveDispute, Call::ExpireDispute],
+            advertised: vec![
+                Call::AddEvidence,
+                Call::ResolveDispute,
+                Call::ResolveDisputeSplit,
+                Call::ExpireDispute,
+            ],
             absent: vec![
                 absent(Call::Lock, Error::InvalidState),
                 absent(Call::Settle, Error::InvalidState),
@@ -1605,6 +1697,7 @@ fn table_covers_every_status() {
         Status::Defaulted,
         Status::Forfeited,
         Status::Disputed,
+        Status::SettledBySplit,
     ] {
         assert!(
             covered.contains(&status),

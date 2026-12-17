@@ -41,7 +41,7 @@ fn drive_to_locked(w: &World) {
 
 fn drive_to_disputed(w: &World) {
     w.contract.lock();
-    w.contract.flag_dispute(&w.buyer);
+    w.contract.flag_dispute(&w.buyer, &None, &None);
 }
 
 fn drive_to_locked_world_in(env: &Env, buyer: Address, coop: Address, wh: Address) -> World {
@@ -335,7 +335,7 @@ fn resolve_dispute_succeeds_when_buyer_and_warehouse_share_one_address() {
     let shared = Address::generate(&env);
     let cooperative = Address::generate(&env);
     let w = drive_to_locked_world_in(&env, shared.clone(), cooperative.clone(), shared.clone());
-    w.contract.flag_dispute(&shared);
+    w.contract.flag_dispute(&shared, &None, &None);
 
     // shared satisfies buyer + warehouse roles; cooperative signs for itself.
     w.contract.resolve_dispute();
@@ -348,7 +348,7 @@ fn resolve_dispute_succeeds_when_all_three_share_one_address() {
     env.mock_all_auths();
     let shared = Address::generate(&env);
     let w = drive_to_locked_world_in(&env, shared.clone(), shared.clone(), shared.clone());
-    w.contract.flag_dispute(&shared);
+    w.contract.flag_dispute(&shared, &None, &None);
 
     // Single address satisfies all three roles — one auth entry needed.
     w.contract.resolve_dispute();
@@ -365,7 +365,7 @@ fn resolve_dispute_fails_when_only_buyer_and_cooperative_sign() {
         env.mock_all_auths();
         let w =
             drive_to_locked_world_in(&env, buyer.clone(), cooperative.clone(), warehouse.clone());
-        w.contract.flag_dispute(&buyer);
+        w.contract.flag_dispute(&buyer, &None, &None);
         w
     };
 
@@ -401,7 +401,7 @@ fn resolve_dispute_fails_when_only_buyer_and_warehouse_sign() {
         env.mock_all_auths();
         let w =
             drive_to_locked_world_in(&env, buyer.clone(), cooperative.clone(), warehouse.clone());
-        w.contract.flag_dispute(&buyer);
+        w.contract.flag_dispute(&buyer, &None, &None);
         w
     };
 
@@ -437,7 +437,7 @@ fn resolve_dispute_fails_when_only_cooperative_and_warehouse_sign() {
         env.mock_all_auths();
         let w =
             drive_to_locked_world_in(&env, buyer.clone(), cooperative.clone(), warehouse.clone());
-        w.contract.flag_dispute(&buyer);
+        w.contract.flag_dispute(&buyer, &None, &None);
         w
     };
 
@@ -477,7 +477,7 @@ fn auth_entry_for_cancel_cannot_authorize_resolve_dispute() {
         env.mock_all_auths();
         let w =
             drive_to_locked_world_in(&env, buyer.clone(), cooperative.clone(), warehouse.clone());
-        w.contract.flag_dispute(&buyer);
+        w.contract.flag_dispute(&buyer, &None, &None);
         w
     };
 
@@ -558,7 +558,7 @@ fn two_of_three_identical_parties_still_require_the_distinct_partys_auth() {
     let w = {
         env.mock_all_auths();
         let w = drive_to_locked_world_in(&env, shared.clone(), cooperative.clone(), shared.clone());
-        w.contract.flag_dispute(&shared);
+        w.contract.flag_dispute(&shared, &None, &None);
         w
     };
 
@@ -599,7 +599,7 @@ fn all_three_identical_parties_accept_only_that_principals_signature() {
     let w = {
         env.mock_all_auths();
         let w = drive_to_locked_world_in(&env, shared.clone(), shared.clone(), shared.clone());
-        w.contract.flag_dispute(&shared);
+        w.contract.flag_dispute(&shared, &None, &None);
         w
     };
 
@@ -665,7 +665,7 @@ fn resolve_dispute_with_buyer_cooperative_warehouse_distinct_all_must_sign() {
         env.mock_all_auths();
         let w =
             drive_to_locked_world_in(&env, buyer.clone(), cooperative.clone(), warehouse.clone());
-        w.contract.flag_dispute(&buyer);
+        w.contract.flag_dispute(&buyer, &None, &None);
         w
     };
 

@@ -351,14 +351,16 @@ fn remainder_expiry_and_nondelivery_reclaim_are_exclusive() {
 fn dispute_resolution_and_expiry_are_exclusive() {
     let resolved = scene(10, 20, 100, 1_000, false);
     ready_for_delivery(&resolved, false, 0);
-    resolved.contract.flag_dispute(&resolved.buyer);
+    resolved
+        .contract
+        .flag_dispute(&resolved.buyer, &None, &None);
     let deadline = resolved.contract.get_commitment().dispute_deadline;
     resolved.env.ledger().set_timestamp(deadline + 1);
     let resolution_succeeds = resolved.contract.try_resolve_dispute().is_ok();
 
     let expired = scene(10, 20, 100, 1_000, false);
     ready_for_delivery(&expired, false, 0);
-    expired.contract.flag_dispute(&expired.buyer);
+    expired.contract.flag_dispute(&expired.buyer, &None, &None);
     expired.env.ledger().set_timestamp(deadline + 1);
     let expiry_succeeds = expired.contract.try_expire_dispute_window().is_ok();
 
