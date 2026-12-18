@@ -62,21 +62,22 @@ human-readable explanation of *why* each row is legal or not.
 
 | Required action | Who must act | What inaction blocks | Who can unstick, and how | Griefer cost | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| `lock` (fund the deposit) | Buyer | Everything; the deal never starts | Nobody. Nothing is escrowed, so nothing is lost | 0 | Safe — no funds at risk |
+| `lock` (fund the deposit) | Buyer | Everything; the deal never starts | **Anyone** via `expire_draft` after `draft_deadline` if `draft_expiry_secs > 0` (moves `Draft -> Cancelled` and releases pre-lock allocation); otherwise nobody (no funds at risk) | 0 | Safe — no funds at risk; bounded when `draft_expiry_secs > 0` |
 | `set_allocation` | Cooperative | Nothing fund-moving; ledger is optional and record-only in v1 | Cooperative only; `lock` is not gated on it | 0 | Not a griefing surface |
 | `release_advance_1/2` | **Anyone** | The tranche clock never starts | Anyone, immediately | — | Not a griefing surface |
 | `claim_advance_1/2` | Cooperative | It forgoes its own money; after the window lapses the buyer can reclaim | Buyer via `reclaim_advance_*`; no third party needed | Forfeits the tranche (15–20% of `T`) | Buyer-protective; also the cooperative's own loss |
 | `reclaim_advance_1/2` | Buyer | Its own vested refund sits in the contract | Buyer only; if it never acts, the money is swept to the cooperative on default or returned on forfeit/cancel | Forfeits the tranche on a default sweep | Buyer's own loss; see the race in `dispute-frontrunning.md` §3.2 |
 | `mark_checkpoint` | Operator | Tranche 2 never opens; `ReadyForDelivery` unreachable | ***Nobody.*** The buyer's only exit is `reclaim_on_nondelivery` after `delivery_deadline` | 0; no record | **Griefing hole** (§4.3) |
 | `ready_for_delivery` | Cooperative | Remainder is never requested; the deal stalls at `Advance2Released` | Nobody early. Buyer waits out `delivery_deadline`, then `reclaim_on_nondelivery`; or both sign `cancel` | 0; no record | **Griefing hole** (§4.2) |
-| `fund_remainder` | Buyer | Delivery cannot be confirmed or settled | **Anyone** via `expire_remainder_window` after the window; 100% of the balance to the cooperative, buyer permanently barred | Loses the whole remaining escrow + bar | Complete remedy (§3.1) |
-| `confirm_delivery` | Operator | `settle` never runs; the remainder is locked | Buyer after `delivery_deadline` via `reclaim_on_nondelivery`; or both sign `cancel` | 0; no record; can even attest late | **Griefing hole** (§4.3), plus the race in `dispute-frontrunning.md` §3.1 |
-| `fund_fx_shortfall` | Buyer | `settle` never runs; escrow sits in `Delivered` | **Anyone** via `expire_fx_shortfall_window`; cooperative gets the escrow, buyer barred | Keeps the shortfall; loses the bar only | **Remedy is incomplete** (§3.2) |
+| `fund_remainder` | Buyer | Delivery cannot be confirmed or settled | **Anyone** via `expire_remainder_window` (or `expire_remainder_with_bounty`) after the window; balance to the cooperative (minus optional `<= 100` bps caller bounty), buyer permanently barred | Loses the whole remaining escrow + bar | Complete remedy (§3.1) |
+| `confirm_delivery` | Operator | `settle` never runs; the remainder is locked | Buyer after `delivery_deadline` via `reclaim_on_nondelivery`; or both sign `cancel`/`cancel_with_unwind` | 0; no record; can even attest late | **Griefing hole** (§4.3), plus the race in `dispute-frontrunning.md` §3.1 |
+| `fund_floor_topup` | Buyer | `settle` blocked when floor price exceeds available escrow | **Anyone** via `expire_floor_topup_window` after `floor_topup_deadline`; balance to the cooperative (minus optional `<= 100` bps caller bounty), buyer barred | Loses remaining escrow + bar | Same deadline-gated remedy as `fund_fx_shortfall` |
+| `fund_fx_shortfall` | Buyer | `settle` never runs; escrow sits in `Delivered` | **Anyone** via `expire_fx_shortfall_window` (or `expire_fx_shortfall_with_bounty`); cooperative gets the escrow (minus optional `<= 100` bps caller bounty), buyer barred | Keeps the shortfall; loses the bar only | **Remedy is incomplete** (§3.2) |
 | `resolve_dispute` | All three | The freeze continues | **Anyone** via `expire_dispute_window` after the window; status restored exactly | 0; re-flag possible | Bounded per flag, unbounded in aggregate (`dispute-stalling.md`) |
 | `settle` | **Anyone** | Funds stay in `Delivered` | Anyone; normally the cooperative (it gets paid) or the buyer (it gets the refund) | — | Self-interested caller exists |
 | `reclaim_on_nondelivery` | **Buyer only** | The escrow never returns without the buyer's key; `Forfeited` is never recorded | **Anyone** via `expire_delivery_window` after `delivery_deadline + remainder_window_secs` | 0; no record unless the buyer or the fallback acts | Formerly stuck; see §2 |
 | `extend_delivery_deadline` | **Buyer + cooperative** | A mutually agreed harvest delay keeps the deal alive without a cancellation/restart or a cooperative strike | Either party can still reclaim after the extended deadline; permissionless expiry follows its grace window | 0; the deadline only moves later and never backwards | Consent is unavailable once the original deadline has passed or while disputed |
-| `cancel` | Buyer + cooperative | No early unwind; a terminal path may still exist | Nobody unilaterally — by design | 0; no record | Mutual by definition; the rescue path for a dead operator (§4.4) |
+| `cancel` / `cancel_with_unwind` | Buyer + cooperative | No early unwind; a terminal path may still exist | Nobody unilaterally — by design (`cancel_with_unwind` also records the PRD §7 advance unwind schedule with no penalty) | 0; no record | Mutual by definition; the rescue path for a dead operator (§4.4) |
 | `reassign_buyer` | Current buyer + cooperative + incoming buyer | Irrelevant to funds | — | — | Not a griefing surface |
 
 Two rows are narrower than they look, and both were tightened/loosened
@@ -376,11 +377,32 @@ value-for-complexity order:
    three-party-consented `reassign_operator`, or a bounded attestation
    window after which the buyer's forfeiture is exclusive). The contract
    currently has no way to recover from a lost operator key.
-5. **A caller bounty on permissionless terminal calls** (a few bps of
-   the swept balance to the caller), so liveness does not depend on the
-   beneficiary being present and solvent. This needs care: a bounty also
-   creates an incentive to trigger sweeps early, which is exactly the
-   race in §3.2 — it should be paired with fix 3.
+5. ~~**A caller bounty on permissionless terminal calls**~~ **Implemented (#453)**
+   via `CommitmentTerms::caller_bounty_bps` (default `0`, capped at
+   `MAX_CALLER_BOUNTY_BPS = 100` bps = 1% of swept balance) and the
+   permissionless bounty entry points `expire_remainder_with_bounty`,
+   `expire_fx_shortfall_with_bounty`,
+   `expire_delivery_with_bounty`, and `expire_floor_topup_window`.
+   **Why the early-trigger incentive is contained:**
+   - Every buyer cure/reclaim window is **inclusive** (`now <= deadline`),
+     while every permissionless expiry call is **strictly exclusive**
+     (`now > deadline`). At `now == deadline`, every bounty call rejects with
+     `*WindowNotPassed` / `DeliveryGraceWindowNotPassed` while the buyer's
+     funding or reclaim still succeeds — a keeper cannot trigger a sweep a
+     single second early.
+   - `expire_delivery_with_bounty` sits behind the full
+     `delivery_deadline + remainder_window_secs` grace period, so an active
+     buyer can always call `reclaim_on_nondelivery` for zero bounty before
+     any keeper becomes eligible.
+   - Default `caller_bounty_bps = 0` leaves zero-bounty commitments completely
+     unchanged, and the 100 bps cap bounds keeper extraction to at most 1%.
+   - **Residual consideration:** on `expire_remainder_with_bounty`, a
+     lapsed-but-unreclaimed advance tranche is still part of the swept
+     balance, and a positive bounty gives keepers a financial incentive to
+     fire promptly at `remainder_deadline + 1`. Buyers who intend to reclaim
+     a lapsed tranche should do so before `remainder_deadline` closes (see
+     item 3 above and [`dispute-frontrunning.md`](./dispute-frontrunning.md)
+     §3.2).
 6. **Record the non-terminal failure modes off-chain** (operator
    silence, repeated flags, abandoned commitments) if the product wants
    reputation to cover them. That is an API/product change, not a

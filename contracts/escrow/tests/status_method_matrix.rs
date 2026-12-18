@@ -34,7 +34,7 @@
 mod common;
 
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW};
-use harvestlock_escrow::Error;
+use harvestlock_escrow::{Error, RulingOutcome};
 use soroban_sdk::testutils::Address as _;
 
 // ---------------------------------------------------------------------------
@@ -674,6 +674,36 @@ fn assert_all_mutators_blocked(w: &World) {
         w.contract.try_reassign_buyer(&nb),
         Err(Ok(Error::InvalidState))
     );
+    assert_eq!(w.contract.try_expire_draft(), Err(Ok(Error::InvalidState)));
+    assert_eq!(
+        w.contract.try_fund_floor_topup(),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract.try_expire_floor_topup_window(&None),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract
+            .try_cancel_with_unwind(&harvestlock_escrow::UnwindTerms::Forgiven),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract
+            .try_configure_arbiter(&harvestlock_escrow::EscalationConfig {
+                arbiter: nb,
+                negotiation_window_secs: 3_600,
+            }),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract.try_escalate_dispute(),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract.try_arbiter_rule(&RulingOutcome::Resume, &0),
+        Err(Ok(Error::InvalidState))
+    );
 }
 
 #[test]
@@ -828,23 +858,33 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
     let direct_gated = [
         "fn lock(",
         "fn add_tranche(",
+        "fn set_cover(",
+        "fn expire_draft(",
         "fn mark_checkpoint(",
         "fn ready_for_delivery(",
         "fn fund_remainder(",
         "fn expire_remainder_window(",
         "fn reclaim_on_nondelivery(",
         "fn confirm_delivery(",
+        "fn fund_floor_topup(",
+        "fn expire_floor_topup_window(",
         "fn settle(",
         "fn resolve_fx_shortfall(",
         "fn fund_fx_shortfall(",
         "fn expire_fx_shortfall_window(",
         "fn cancel(",
+        "fn cancel_with_unwind(",
         "fn reassign_buyer(",
+        "fn set_buyer_approval(",
+        "fn transfer_buyer(",
         "fn flag_dispute(",
         "fn add_evidence(",
         "fn resolve_dispute(",
         "fn resolve_dispute_split(",
         "fn expire_dispute_window(",
+        "fn configure_arbiter(",
+        "fn escalate_dispute(",
+        "fn arbiter_rule(",
         "fn configure_arbitration(",
         "fn fund_arbiter_fee(",
         "fn accept_arbitration(",
@@ -866,6 +906,26 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
              (authorization-matrix.md §4: every function picks a status shape)"
         );
     }
+
+    // flag_dispute / flag_dispute_with_reason delegate to `flag_dispute_internal`,
+    // which holds the status guard via `can_flag_dispute`.
+    for fn_sig in ["fn flag_dispute(", "fn flag_dispute_with_reason("] {
+        let pos = SRC
+            .find(fn_sig)
+            .unwrap_or_else(|| panic!("{fn_sig} not found"));
+        let window = &SRC[pos..(pos + 300).min(SRC.len())];
+        assert!(
+            window.contains("flag_dispute_internal"),
+            "`{fn_sig}` must delegate to flag_dispute_internal for its status guard"
+        );
+    }
+    let pos = SRC
+        .find("fn flag_dispute_internal(")
+        .expect("flag_dispute_internal not found");
+    assert!(
+        has_status_guard(SRC, &SRC[pos..(pos + 300).min(SRC.len())]),
+        "flag_dispute_internal must have an InvalidState guard"
+    );
 
     // release_advance_1/2 delegate to `open_tranche` which holds the guard —
     // verify the delegation (and that open_tranche has the guard) rather than

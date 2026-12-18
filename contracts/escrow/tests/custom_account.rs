@@ -44,8 +44,10 @@
 //! same call with the second signature.
 
 use ed25519_dalek::{Signer, SigningKey};
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig, Status,
+    AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig,
+    PriceIndexConfig, Status,
 };
 use soroban_sdk::auth::{Context, ContractContext, CustomAccountInterface};
 use soroban_sdk::crypto::Hash;
@@ -378,6 +380,9 @@ impl Scene {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&self.env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         }
     }
 
@@ -391,7 +396,9 @@ impl Scene {
             self.warehouse.account.clone(),
             self.token.address.clone(),
             terms.clone(),
+            test_meta(&self.env),
             Option::<OracleConfig>::None,
+            Option::<PriceIndexConfig>::None,
         )
             .into_val(&self.env);
         let entry = self.entry(&self.buyer, "initialize", args, &[], approvals);
@@ -402,6 +409,8 @@ impl Scene {
             &self.warehouse.account,
             &self.token.address,
             &terms,
+            &test_meta(&self.env),
+            &None,
             &None,
         );
     }

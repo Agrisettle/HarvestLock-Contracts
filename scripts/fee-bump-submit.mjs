@@ -13,7 +13,12 @@ import {
 } from "@stellar/stellar-sdk";
 
 const [contractId, method] = process.argv.slice(2);
-const allowedMethods = new Set(["claim_advance_1", "cancel"]);
+const allowedMethods = new Set([
+  "claim_advance_1",
+  "claim_advance_2",
+  "claim_all_open_tranches",
+  "cancel",
+]);
 
 function requiredEnv(name) {
   const value = process.env[name];
@@ -40,7 +45,7 @@ function authAddress(entry) {
 async function main() {
   if (!contractId || !method || process.argv.length !== 4) {
     throw new Error(
-      "Usage: node scripts/fee-bump-submit.mjs <contract-id> <claim_advance_1|cancel>",
+      "Usage: node scripts/fee-bump-submit.mjs <contract-id> <claim_advance_1|claim_advance_2|claim_all_open_tranches|cancel>",
     );
   }
   if (!allowedMethods.has(method)) {

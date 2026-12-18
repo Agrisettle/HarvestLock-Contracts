@@ -16,6 +16,7 @@
 mod common;
 
 use common::{mock_oracle, world_in_with_terms, Terms, World, REMAINDER_WINDOW};
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     AllocationMember, ArbiterConfig, Error, LossBearer, OracleConfig, PayoutParty,
     PendingWithdrawal, ReceivableAssigned, ReceivableAssignment, Status, WithdrawalPending,
@@ -744,12 +745,14 @@ fn yielding_with_oracle(recipient: YieldRecipient) -> Y {
         &w.warehouse,
         &w.token.address,
         &common::commitment_terms(&env, &Terms::default()),
+        &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
             price_asset: Symbol::new(&env, "NGN"),
             max_age_secs: u64::MAX / 4,
             denominated_amount: 1_000_000,
         }),
+        &None,
     );
     let pool_id = env.register(MockPool, ());
     let pool = MockPoolClient::new(&env, &pool_id);
