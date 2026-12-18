@@ -1821,6 +1821,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                             none(),
                         ),
                         act(&w.env, "refresh_fx_quote_status", AuthParty::Anyone, none()),
+                        act(&w.env, "agree_fallback_rate", AuthParty::AllParties, none()),
                         act(
                             &w.env,
                             "configure_arbiter",

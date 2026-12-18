@@ -868,6 +868,7 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         "fn fund_floor_topup(",
         "fn expire_floor_topup_window(",
         "fn settle(",
+        "fn settle_with_options(",
         "fn resolve_fx_shortfall(",
         "fn fund_fx_shortfall(",
         "fn expire_fx_shortfall_window(",

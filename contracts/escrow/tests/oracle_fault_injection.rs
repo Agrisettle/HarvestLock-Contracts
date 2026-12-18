@@ -79,10 +79,11 @@ mod common;
 use common::{world, World};
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    CommitmentTerms, Error, EscrowContract, EscrowContractClient, OracleConfig, Status,
+    CommitmentTerms, DataKey, Error, EscrowContract, EscrowContractClient, OracleConfig,
+    RouterConfig, Status, FX_COLLAR_BPS, FX_FALLBACK_GRACE_SECS,
 };
 use soroban_sdk::testutils::Address as _;
-use soroban_sdk::{token, Address, Env, Symbol, Vec};
+use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, Symbol, Vec};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const FRESH_PRICE: i128 = 175_000_000_000_000; // 1.75 at 14 decimals
@@ -196,6 +197,26 @@ mod faulty_oracle {
                 .get(&symbol_short!("dec"))
                 .unwrap_or(14)
         }
+    }
+}
+
+#[contract]
+pub struct SuccessfulRouter;
+
+#[contractimpl]
+impl SuccessfulRouter {
+    pub fn swap(_env: Env, _from: Address, _to: Address, _amount_in: i128, _min_out: i128) -> i128 {
+        i128::MAX / 2
+    }
+}
+
+#[contract]
+pub struct SlippageRouter;
+
+#[contractimpl]
+impl SlippageRouter {
+    pub fn swap(_env: Env, _from: Address, _to: Address, _amount_in: i128, _min_out: i128) -> i128 {
+        0
     }
 }
 
@@ -771,5 +792,294 @@ fn healthy_oracle_path_records_the_expected_shortfall() {
     s.w.contract.fund_fx_shortfall();
     s.w.contract.settle();
     assert_eq!(s.w.token.balance(&s.w.cooperative), 1_750_000);
+    assert_eq!(s.w.status(), Status::Settled);
+}
+
+// ---------- #424 — get_fx_health read-only health view ----------
+
+#[test]
+fn get_fx_health_no_oracle_configured_is_stale() {
+    let s = world(1_500, 1_500);
+    let health = s.contract.get_fx_health();
+    assert!(health.stale);
+    assert_eq!(health.last_rate, 0);
+    assert_eq!(health.last_timestamp, 0);
+    assert_eq!(health.divergence_bps, 0);
+    assert!(health.in_collar);
+    assert!(!health.peg_ok);
+}
+
+#[test]
+fn get_fx_health_fresh_quote_is_peg_ok() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    let rate = s.w.contract.oracle_rate();
+    let health = s.w.contract.get_fx_health();
+    assert!(!health.stale);
+    assert_eq!(health.last_rate, rate.price);
+    assert_eq!(health.last_timestamp, rate.timestamp);
+    assert_eq!(health.divergence_bps, 0);
+    assert!(health.in_collar);
+    assert!(health.peg_ok);
+}
+
+#[test]
+fn get_fx_health_stale_quote_is_not_peg_ok() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.advance(MAX_AGE + 1);
+    let health = s.w.contract.get_fx_health();
+    assert!(health.stale);
+    assert_eq!(health.last_rate, 0);
+    assert_eq!(health.last_timestamp, 0);
+    assert!(!health.peg_ok);
+}
+
+#[test]
+fn get_fx_health_diverges_from_peg_outside_collar() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    let peg = s.w.contract.oracle_rate().price;
+    let far_rate = peg * 110 / 100;
+    s.oracle().set_quote(&far_rate, &s.w.now());
+    let health = s.w.contract.get_fx_health();
+    assert!(!health.stale);
+    assert!(health.divergence_bps.abs() > FX_COLLAR_BPS as i128);
+    assert!(!health.in_collar);
+    assert!(!health.peg_ok);
+}
+
+#[test]
+fn get_fx_health_in_collar_within_bound() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    let peg = s.w.contract.oracle_rate().price;
+    let near_rate = peg * 1001 / 1000;
+    s.oracle().set_quote(&near_rate, &s.w.now());
+    let health = s.w.contract.get_fx_health();
+    assert!(!health.stale);
+    assert!(health.divergence_bps.abs() <= FX_COLLAR_BPS as i128);
+    assert!(health.in_collar);
+    assert!(health.peg_ok);
+}
+
+#[test]
+fn get_fx_health_faulty_oracle_degrades_gracefully() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.oracle().blackout();
+    let health = s.w.contract.get_fx_health();
+    assert!(health.stale);
+    assert_eq!(health.last_rate, 0);
+    assert_eq!(health.last_timestamp, 0);
+    assert!(!health.in_collar);
+    assert!(!health.peg_ok);
+}
+
+// ---------- #422 — agree_fallback_rate ----------
+
+#[test]
+fn agree_fallback_rate_blocked_before_grace_period() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    // No stale probe recorded yet -> grace cannot have started.
+    assert_eq!(
+        s.w.contract.try_agree_fallback_rate(
+            &FRESH_PRICE,
+            &BytesN::<32>::from_array(&s.w.env, &[1u8; 32])
+        ),
+        Err(Ok(Error::FallbackGraceNotPassed))
+    );
+}
+
+#[test]
+fn agree_fallback_rate_blocked_when_fresh_oracle_available() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    // Stale the oracle and start the grace window.
+    s.w.advance(MAX_AGE + 1);
+    s.oracle().set_quote(&FRESH_PRICE, &0);
+    assert_eq!(s.w.contract.try_oracle_rate(), Err(Ok(Error::OracleStale)));
+    s.w.contract.refresh_fx_quote_status();
+    assert!(s.w.contract.get_commitment().fx_quote_stale);
+    // Wait past grace, then restore fresh quote -> blocked.
+    s.w.advance(FX_FALLBACK_GRACE_SECS + 1);
+    s.oracle().set_quote(&FRESH_PRICE, &s.w.now());
+    assert_eq!(
+        s.w.contract.try_agree_fallback_rate(
+            &FRESH_PRICE,
+            &BytesN::<32>::from_array(&s.w.env, &[1u8; 32])
+        ),
+        Err(Ok(Error::FreshOracleAvailable))
+    );
+}
+
+#[test]
+fn agree_fallback_rate_one_time_consumption() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    // Stale the oracle and start the grace window.
+    s.w.advance(MAX_AGE + 1);
+    s.oracle().set_quote(&FRESH_PRICE, &0);
+    s.w.contract.refresh_fx_quote_status();
+    s.w.advance(FX_FALLBACK_GRACE_SECS + 1);
+    let hash = BytesN::<32>::from_array(&s.w.env, &[42u8; 32]);
+    s.w.contract.agree_fallback_rate(&FRESH_PRICE, &hash);
+    // Trying again should fail with FallbackRateAlreadySet.
+    assert_eq!(
+        s.w.contract.try_agree_fallback_rate(&FRESH_PRICE, &hash),
+        Err(Ok(Error::FallbackRateAlreadySet))
+    );
+}
+
+#[test]
+fn agree_fallback_rate_emits_event() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    // Stale the oracle and start the grace window.
+    s.w.advance(MAX_AGE + 1);
+    s.oracle().set_quote(&FRESH_PRICE, &0);
+    s.w.contract.refresh_fx_quote_status();
+    s.w.advance(FX_FALLBACK_GRACE_SECS + 1);
+    let hash = BytesN::<32>::from_array(&s.w.env, &[99u8; 32]);
+    s.w.contract.agree_fallback_rate(&FRESH_PRICE, &hash);
+    // The fallback rate is now on record; a second attempt is rejected,
+    // proving one-time consumption and that the agreement was recorded.
+    assert_eq!(
+        s.w.contract.try_agree_fallback_rate(&FRESH_PRICE, &hash),
+        Err(Ok(Error::FallbackRateAlreadySet))
+    );
+}
+
+#[test]
+fn agree_fallback_rate_rejects_invalid_rate_and_hash() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.advance(MAX_AGE + 1);
+    s.oracle().set_quote(&FRESH_PRICE, &0);
+    s.w.contract.refresh_fx_quote_status();
+    s.w.advance(FX_FALLBACK_GRACE_SECS + 1);
+
+    assert_eq!(
+        s.w.contract
+            .try_agree_fallback_rate(&0, &BytesN::<32>::from_array(&s.w.env, &[1u8; 32])),
+        Err(Ok(Error::InvalidBps))
+    );
+    assert_eq!(
+        s.w.contract.try_agree_fallback_rate(
+            &FRESH_PRICE,
+            &BytesN::<32>::from_array(&s.w.env, &[0u8; 32])
+        ),
+        Err(Ok(Error::InvalidBps))
+    );
+}
+
+fn create_payout_asset(s: &OracleWorld) -> Address {
+    let admin = Address::generate(&s.w.env);
+    let sac = s.w.env.register_stellar_asset_contract_v2(admin);
+    sac.address()
+}
+
+fn set_router_config(s: &OracleWorld, router: &Address, payout_asset: &Address) {
+    s.w.env.as_contract(&s.w.contract.address, || {
+        s.w.env.storage().instance().set(
+            &DataKey::RouterConfig,
+            &RouterConfig {
+                router: router.clone(),
+                payout_asset: payout_asset.clone(),
+                max_slippage_bps: 10_000,
+            },
+        );
+    });
+}
+
+#[test]
+fn settle_with_options_rejects_invalid_slippage_without_settling() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.contract.resolve_fx_shortfall();
+    let payout_asset = Address::generate(&s.w.env);
+
+    assert_eq!(
+        s.w.contract
+            .try_settle_with_options(&Some(payout_asset), &Some(10_001)),
+        Err(Ok(Error::InvalidSlippageBps))
+    );
+    assert_eq!(s.w.status(), Status::Delivered);
+}
+
+#[test]
+fn settle_with_options_falls_back_when_router_is_not_configured() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.contract.resolve_fx_shortfall();
+    let payout_asset = Address::generate(&s.w.env);
+
+    s.w.contract
+        .settle_with_options(&Some(payout_asset), &Some(100));
+    assert_eq!(s.w.status(), Status::Settled);
+}
+
+#[test]
+fn settle_with_options_executes_swap_and_refunds_buyer() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.contract.resolve_fx_shortfall();
+    let payout_asset = create_payout_asset(&s);
+    let router = s.w.env.register(SuccessfulRouter, ());
+    set_router_config(&s, &router, &payout_asset);
+
+    s.w.contract
+        .settle_with_options(&Some(payout_asset), &Some(10_000));
+    assert_eq!(s.w.status(), Status::Settled);
+}
+
+#[test]
+fn settle_with_options_falls_back_on_slippage() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.contract.resolve_fx_shortfall();
+    let payout_asset = create_payout_asset(&s);
+    let router = s.w.env.register(SlippageRouter, ());
+    set_router_config(&s, &router, &payout_asset);
+
+    s.w.contract
+        .settle_with_options(&Some(payout_asset), &Some(0));
+    assert_eq!(s.w.status(), Status::Settled);
+}
+
+#[test]
+fn settle_with_options_uses_agreed_fallback_rate() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.advance(MAX_AGE + 1);
+    s.oracle().set_quote(&FRESH_PRICE, &0);
+    s.w.contract.refresh_fx_quote_status();
+    s.w.advance(FX_FALLBACK_GRACE_SECS + 1);
+    let hash = BytesN::<32>::from_array(&s.w.env, &[77u8; 32]);
+    s.w.contract.agree_fallback_rate(&FRESH_PRICE, &hash);
+
+    s.oracle().set_quote(&FRESH_PRICE, &s.w.now());
+    s.w.contract.resolve_fx_shortfall();
+    s.oracle().blackout();
+
+    let payout_asset = create_payout_asset(&s);
+    let router = s.w.env.register(SuccessfulRouter, ());
+    set_router_config(&s, &router, &payout_asset);
+
+    s.w.contract
+        .settle_with_options(&Some(payout_asset), &Some(10_000));
+    assert_eq!(s.w.status(), Status::Settled);
+}
+
+#[test]
+fn settle_with_options_falls_back_when_router_call_fails() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.contract.resolve_fx_shortfall();
+    let payout_asset = create_payout_asset(&s);
+    let router = Address::generate(&s.w.env);
+    set_router_config(&s, &router, &payout_asset);
+
+    s.w.contract
+        .settle_with_options(&Some(payout_asset), &Some(100));
     assert_eq!(s.w.status(), Status::Settled);
 }

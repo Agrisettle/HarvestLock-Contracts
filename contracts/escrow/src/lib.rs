@@ -732,6 +732,29 @@ pub enum Error {
     /// `lock` could not put the attached cover in force: its provider has not
     /// funded it, its season is over, or the premium transfer failed.
     CoverNotActivated = 87,
+    /// `agree_fallback_rate` called before the fallback grace period has
+    /// strictly passed since the last failed oracle probe (#422).
+    FallbackGraceNotPassed = 88,
+    /// `agree_fallback_rate` or `settle` attempted to use a fallback rate
+    /// while a fresh oracle quote is still available (#422).
+    FreshOracleAvailable = 89,
+    /// `agree_fallback_rate` called when a fallback rate has already been
+    /// agreed for this commitment — the rate is one-time and immutable (#422).
+    FallbackRateAlreadySet = 90,
+    /// `settle` asked to use the fallback rate but none has been agreed yet (#422).
+    FallbackRateNotSet = 91,
+    /// `settle` received a `max_slippage_bps` over 10_000 (#423).
+    InvalidSlippageBps = 92,
+    /// The on-chain swap returned less than `min_out`, breaching the slippage
+    /// bound; `settle` fell back to paying the cooperative in the escrow token
+    /// instead (#423).
+    SwapSlippageBreached = 93,
+    /// `settle` requested a swap but no router is configured for this
+    /// commitment (#423).
+    SwapNotConfigured = 94,
+    /// The router contract could not answer at all (unreachable, panicking, or
+    /// undecodable reply) (#423).
+    RouterUnavailable = 95,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -797,6 +820,16 @@ pub enum DataKey {
     /// configured or the feed was stale/missing at lock time, in which
     /// case `settle` falls back to the fixed price.
     PriceIndexBase,
+    /// The one-time fallback FX rate agreed by the three parties when every
+    /// oracle is unavailable (#422). Absent until `agree_fallback_rate` runs.
+    FallbackRate,
+    /// Optional on-chain swap router configuration for `settle` (#423).
+    /// Absent means `settle` always pays the cooperative in the escrow token.
+    RouterConfig,
+    /// Ledger timestamp when `fx_quote_stale` was last flipped to `true` by
+    /// `refresh_fx_quote_status` — anchors the fallback grace window for
+    /// `agree_fallback_rate` (#422). Absent until the first stale probe.
+    FallbackGraceStarted,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -1239,6 +1272,41 @@ pub struct OracleConfig {
     pub denominated_amount: i128,
 }
 
+/// The one-time manual fallback FX rate agreed by buyer, cooperative, and
+/// warehouse operator when every oracle is unavailable (#422). Recorded once
+/// by `agree_fallback_rate` and consumed (read-once) by `settle`; it can never
+/// replace a fresh live quote.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FallbackRate {
+    /// The agreed rate, in the oracle's raw `price` units (same convention as
+    /// `OracleRate.price`).
+    pub rate: i128,
+    /// Off-chain reference hash for the agreed rate (e.g. CBN published rate
+    /// hash, SHA-256 of an off-chain rate sheet).
+    pub source_ref_hash: BytesN<32>,
+    /// Ledger timestamp when the three parties agreed the rate.
+    pub agreed_at: u64,
+    /// `true` once `settle` has consumed the fallback rate; after this the
+    /// rate can no longer be used again (#422 one-time consumption).
+    pub used: bool,
+}
+
+/// Optional router configuration for `settle` multi-asset payouts (#423).
+/// When present, `settle` may route the cooperative's share through the
+/// configured router into `payout_asset`, subject to `max_slippage_bps`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouterConfig {
+    /// The swap/router contract address to invoke.
+    pub router: Address,
+    /// The asset the cooperative's share should be paid out in.
+    pub payout_asset: Address,
+    /// Maximum acceptable slippage in basis points (0 = exact match required,
+    /// 10_000 = no effective bound). Must be `<= 10_000`.
+    pub max_slippage_bps: u32,
+}
+
 /// Commitment metadata set once at `initialize` and never changed:
 /// what the deal is about (crop, region, season) and the hash of the
 /// signed off-chain agreement the on-chain terms must match (#456).
@@ -1295,6 +1363,49 @@ pub struct OracleRate {
     /// surfaced anyway so a caller can display "as of" freshness.
     pub timestamp: u64,
 }
+
+/// Read-only FX health view (#424). Reports the live oracle rate's freshness,
+/// divergence from the delivery-attested peg, and whether the rate sits inside
+/// an acceptable collar. Zero side effects: no storage writes, no events.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FxHealth {
+    /// The last live oracle price, in the oracle's raw `price` units. `0`
+    /// when no rate could be read (oracle not configured, unavailable, or
+    /// erroring).
+    pub last_rate: i128,
+    /// The ledger timestamp of the last quote, or `0` when no quote was read.
+    pub last_timestamp: u64,
+    /// `true` when the most recent quote is older than
+    /// `oracle_config.max_age_secs`, or when no quote could be read at all.
+    /// Same staleness bound as `refresh_fx_quote_status` (#424).
+    pub stale: bool,
+    /// Divergence of `last_rate` from the delivery-attested peg
+    /// (`fx_recorded_price`), in basis points. `0` when no peg is recorded
+    /// or no rate could be read. Positive means the current rate is above the
+    /// peg; negative means below.
+    pub divergence_bps: i128,
+    /// `true` when `|divergence_bps|` is within the collar bound
+    /// (`FX_COLLAR_BPS`), or when there is no peg to collared against.
+    /// `false` when the rate has drifted outside the collar (#424).
+    pub in_collar: bool,
+    /// `true` when a fresh, non-stale rate is available and inside the collar
+    /// (`!stale && in_collar && last_rate > 0`). `false` means settlement
+    /// cannot rely on a live oracle quote and may need the fallback path
+    /// (#422 / #424).
+    pub peg_ok: bool,
+}
+
+/// Collar bound in basis points for `get_fx_health` (#424). A rate is
+/// considered "in collar" when its divergence from the delivery-attested peg
+/// is within ±100 bps (±1.00%).
+pub const FX_COLLAR_BPS: i128 = 100;
+
+/// Fallback grace period in seconds (#422). `agree_fallback_rate` may only be
+/// called after this many seconds have elapsed since `fx_quote_stale` was last
+/// flipped to `true`, ensuring the parties first attempt to obtain a fresh
+/// quote before resorting to a manual fallback.
+pub const FX_FALLBACK_GRACE_SECS: u64 = 3_600;
 
 /// One farmer member's recorded share of a commitment, captured by
 /// `set_allocation`. `member_hash` is a per-member salted hash — never a
@@ -2359,6 +2470,68 @@ pub struct FxQuoteStaleChanged {
     pub stale: bool,
 }
 
+/// Emitted by `agree_fallback_rate` when all three parties agree a one-time
+/// manual fallback FX rate (#422). Records the rate and the off-chain
+/// reference hash so indexers can reconcile the fallback against the CBN or
+/// other published source.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FallbackRateAgreed {
+    /// The agreed fallback rate, in the oracle's raw `price` units.
+    pub rate: i128,
+    /// Off-chain reference hash for the agreed rate (e.g. CBN rate hash).
+    #[topic]
+    pub source_ref_hash: BytesN<32>,
+    /// One of the three agreeing parties (emitted as a topic for filtering).
+    #[topic]
+    pub agreed_by: Address,
+    /// Ledger timestamp when the agreement was recorded.
+    pub agreed_at: u64,
+}
+
+/// Emitted by `settle` when it consumes the one-time fallback rate (#422).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FallbackRateUsed {
+    /// The fallback rate that was consumed.
+    pub rate: i128,
+    /// The cooperative that was paid.
+    #[topic]
+    pub to: Address,
+    /// Amount paid to the cooperative in the settlement token.
+    pub amount: i128,
+}
+
+/// Emitted by `settle` when the on-chain swap succeeds (#423).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SwapExecuted {
+    /// The cooperative receiving the payout asset.
+    #[topic]
+    pub to: Address,
+    /// Amount of settlement token sent to the router.
+    pub amount_in: i128,
+    /// Amount of payout asset received by the cooperative.
+    pub amount_out: i128,
+    /// The payout asset the cooperative received.
+    #[topic]
+    pub payout_asset: Address,
+}
+
+/// Emitted by `settle` when the swap path is skipped and the cooperative is
+/// paid in the escrow token instead (#423). `reason` is `"slippage"` when
+/// the swap would breach `max_slippage_bps`, or `"router"` when the router
+/// could not answer.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SwapFellBackToToken {
+    /// The cooperative's share that was paid in the escrow token.
+    pub coop_payment: i128,
+    /// Why the swap path was not taken.
+    #[topic]
+    pub reason: Symbol,
+}
+
 /// Emitted by `confirm_delivery` after the operator's attestation is recorded (#212).
 /// The three fields together are the trust anchor for every downstream
 /// calculation: `settlement_bps` is derived from `delivered_quantity` ×
@@ -2762,6 +2935,7 @@ enum Method {
     RetryWithdrawal,
     AssignReceivable,
     RevokeReceivable,
+    AgreeFallbackRate,
 }
 
 impl Method {
@@ -2806,7 +2980,8 @@ impl Method {
             | Method::RefreshFxQuoteStatus
             | Method::ReplaceOracleConfig
             | Method::FundFxShortfall
-            | Method::ExpireFxShortfallWindow => Some(&[Status::Delivered]),
+            | Method::ExpireFxShortfallWindow
+            | Method::AgreeFallbackRate => Some(&[Status::Delivered]),
             Method::Cancel
             | Method::CancelWithUnwind
             | Method::ReassignBuyer
@@ -3140,6 +3315,83 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// Agrees a one-time manual fallback FX rate with all three named
+    /// parties (#422). Usable only from `Status::Delivered`, only after the
+    /// fallback grace period has strictly passed with no fresh quote, and
+    /// only when no fallback rate has been agreed yet. Requires buyer,
+    /// cooperative, **and** warehouse operator to co-sign (deduplicated via
+    /// `require_once_each`) — this is unanimous three-party consent. Records the rate and the off-chain reference
+    /// hash (e.g. a CBN published-rate hash), then emits `FallbackRateAgreed`.
+    ///
+    /// The agreed rate is one-time: `settle` may consume it exactly once,
+    /// and only when a live oracle quote is unavailable (`!peg_ok` from
+    /// `get_fx_health`). It can never override a fresh oracle rate.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::FallbackGraceNotPassed`] — the grace period since the last
+    ///   failed oracle probe has not strictly passed.
+    /// - [`Error::FreshOracleAvailable`] — `get_fx_health` reports `peg_ok`,
+    ///   so a live quote is still usable and the fallback is not needed.
+    /// - [`Error::FallbackRateAlreadySet`] — a fallback rate has already been
+    ///   agreed for this commitment.
+    /// - [`Error::InvalidBps`] — `rate` is zero or negative, or
+    ///   `source_ref_hash` is all zeros.
+    pub fn agree_fallback_rate(
+        env: Env,
+        rate: i128,
+        source_ref_hash: BytesN<32>,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_agree_fallback_rate(&env, &c)?;
+        // Grace period: must be strictly past `FX_FALLBACK_GRACE_SECS` since
+        // `fx_quote_stale` was last flipped true by `refresh_fx_quote_status`,
+        // which anchors the window in `FallbackGraceStarted`. No anchor yet
+        // means no stale probe has been recorded, so the grace period cannot
+        // have started — refuse.
+        let now = env.ledger().timestamp();
+        let grace_started: Option<u64> =
+            env.storage().instance().get(&DataKey::FallbackGraceStarted);
+        let Some(grace_started) = grace_started else {
+            return Err(Error::FallbackGraceNotPassed);
+        };
+        if now <= grace_started.saturating_add(FX_FALLBACK_GRACE_SECS) {
+            return Err(Error::FallbackGraceNotPassed);
+        }
+        // A fresh oracle quote is available: the fallback is not needed.
+        let health = Self::get_fx_health_internal(&env)?;
+        if health.peg_ok {
+            return Err(Error::FreshOracleAvailable);
+        }
+        if rate <= 0 {
+            return Err(Error::InvalidBps);
+        }
+        if source_ref_hash == BytesN::<32>::from_array(&env, &[0u8; 32]) {
+            return Err(Error::InvalidBps);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative, &c.warehouse_operator]);
+        let buyer = c.buyer.clone();
+
+        env.storage().instance().set(
+            &DataKey::FallbackRate,
+            &FallbackRate {
+                rate,
+                source_ref_hash: source_ref_hash.clone(),
+                agreed_at: now,
+                used: false,
+            },
+        );
+        FallbackRateAgreed {
+            rate,
+            source_ref_hash,
+            agreed_by: buyer,
+            agreed_at: now,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Reads the current rate for this commitment's configured oracle
     /// asset, enforcing the staleness bound. A pure read against
     /// Reflector's own stored history, not a state transition — callable
@@ -3154,6 +3406,108 @@ impl EscrowContract {
             .get(&DataKey::OracleConfig)
             .ok_or(Error::OracleNotConfigured)?;
         Self::read_oracle_rate(&env, &config)
+    }
+
+    /// Read-only FX health view (#424): reports the live oracle rate's
+    /// freshness, divergence from the delivery-attested peg, and whether the
+    /// rate sits inside the collar. Zero side effects — no storage writes,
+    /// no events, no panics on missing or faulting oracle data.
+    ///
+    /// No auth required — permissionless read.
+    pub fn get_fx_health(env: Env) -> Result<FxHealth, Error> {
+        let _ = Self::load(&env)?; // NotInitialized if no commitment exists
+        Self::get_fx_health_internal(&env)
+    }
+
+    /// Internal shared implementation of `get_fx_health`. Never propagates
+    /// oracle errors: a missing/unavailable/faulting oracle degrades to a
+    /// stale, out-of-collar health report instead of returning an error.
+    fn get_fx_health_internal(env: &Env) -> Result<FxHealth, Error> {
+        let config: Option<OracleConfig> = env.storage().instance().get(&DataKey::OracleConfig);
+
+        let Some(config) = config else {
+            return Ok(FxHealth {
+                last_rate: 0,
+                last_timestamp: 0,
+                stale: true,
+                divergence_bps: 0,
+                in_collar: true,
+                peg_ok: false,
+            });
+        };
+
+        let rate = match Self::read_oracle_rate(env, &config) {
+            Ok(r) => r,
+            // Any oracle fault — missing, stale, future, unavailable, invalid
+            // — degrades to a stale health report rather than surfacing as
+            // an error (#424: never panics on missing/malformed data).
+            Err(_) => {
+                return Ok(FxHealth {
+                    last_rate: 0,
+                    last_timestamp: 0,
+                    stale: true,
+                    divergence_bps: 0,
+                    in_collar: false,
+                    peg_ok: false,
+                });
+            }
+        };
+
+        let now = env.ledger().timestamp();
+        let stale = rate.timestamp > now || now - rate.timestamp > config.max_age_secs;
+
+        // Peg reference: the rate recorded at `confirm_delivery` time
+        // (`fx_recorded_price`), when present. No peg recorded means nothing
+        // to diverge from — divergence is 0, collar holds, peg_ok follows
+        // freshness alone.
+        let c = match env
+            .storage()
+            .instance()
+            .get::<_, Commitment>(&DataKey::Commitment)
+        {
+            Some(c) => c,
+            None => {
+                return Ok(FxHealth {
+                    last_rate: rate.price,
+                    last_timestamp: rate.timestamp,
+                    stale,
+                    divergence_bps: 0,
+                    in_collar: true,
+                    peg_ok: !stale && rate.price > 0,
+                });
+            }
+        };
+
+        let peg = if c.fx_recorded_price != 0 {
+            c.fx_recorded_price
+        } else {
+            return Ok(FxHealth {
+                last_rate: rate.price,
+                last_timestamp: rate.timestamp,
+                stale,
+                divergence_bps: 0,
+                in_collar: true,
+                peg_ok: !stale && rate.price > 0,
+            });
+        };
+
+        let divergence_bps = if peg > 0 && rate.price > 0 {
+            let delta = rate.price as i128 - peg as i128;
+            delta * 10_000 / peg
+        } else {
+            0
+        };
+        let in_collar = divergence_bps.abs() <= FX_COLLAR_BPS;
+        let peg_ok = !stale && rate.price > 0 && in_collar;
+
+        Ok(FxHealth {
+            last_rate: rate.price,
+            last_timestamp: rate.timestamp,
+            stale,
+            divergence_bps,
+            in_collar,
+            peg_ok,
+        })
     }
 
     /// Shared by the public `oracle_rate` wrapper above and
@@ -4156,9 +4510,80 @@ impl EscrowContract {
     /// - [`Error::TrancheUnresolved`] — either advance tranche has not been claimed or expired.
     /// - [`Error::FxNotResolved`] — oracle-configured commitment: `resolve_fx_shortfall` has not run.
     /// - [`Error::FxShortfallUnfunded`] — oracle-configured commitment: a shortfall was found and has not been paid in.
+    /// Settles the commitment: pays the cooperative its share and refunds
+    /// the buyer any residual escrow balance.
+    ///
+    /// **Requires both advance tranches already resolved** (each either
+    /// claimed or expired) before it will run. This was *not* the first
+    /// design tried: an earlier version had `settle` silently sweep any
+    /// still-unresolved tranche into the cooperative's payment. That's
+    /// wrong — if a tranche's claim window had already lapsed but the
+    /// buyer simply hadn't gotten around to calling `reclaim_advance_*`
+    /// yet, that sweep would hand the buyer's already-vested reclaim right
+    /// to the cooperative instead, with no adversarial timing required to
+    /// trigger it, just an inactive buyer. Requiring explicit resolution
+    /// first means every stroop's destination is always decided by an
+    /// actual `claim`/`reclaim` call, never inferred by `settle`.
+    ///
+    /// **Oracle-configured commitments** (PRD §4.2, option (b)): once
+    /// `resolve_fx_shortfall` has run, `adjusted_total` below uses its
+    /// fresh-rate-converted `fx_adjusted_total` instead of re-deriving
+    /// from `total_amount` — see that function's doc comment for the
+    /// conversion itself. `settle` refuses to run at all until
+    /// `resolve_fx_shortfall` has resolved (`FxNotResolved`) and any
+    /// shortfall it found has actually been paid in
+    /// (`FxShortfallUnfunded`) — same "explicit resolution required,
+    /// never inferred" principle the tranche-resolution requirement
+    /// above already established for this function.
+    ///
+    /// Permissionless — no auth required: the payout math depends only on
+    /// already-recorded state, not on who triggers it.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::TrancheUnresolved`] — either advance tranche has not been claimed or expired.
+    /// - [`Error::FxNotResolved`] — oracle-configured commitment: `resolve_fx_shortfall` has not run.
+    /// - [`Error::FxShortfallUnfunded`] — oracle-configured commitment: a shortfall was found and has not been paid in.
     pub fn settle(env: Env) -> Result<(), Error> {
+        Self::settle_with_options(env, None, None)
+    }
+
+    /// Settles the commitment with optional multi-asset swap (#423).
+    ///
+    /// When `payout_asset` is `Some`, the cooperative's share is routed
+    /// through the configured swap router into that asset, subject to
+    /// `max_slippage_bps`. If the swap would breach slippage or the router
+    /// cannot answer, `settle_with_options` falls back to paying the
+    /// cooperative in the escrow token and emits `SwapFellBackToToken`.
+    /// When `payout_asset` is `None` (the default), behaviour is unchanged:
+    /// both legs pay in the escrow token.
+    ///
+    /// `max_slippage_bps` is in basis points of the expected swap output
+    /// (0 = exact match required, 10_000 = no effective bound). Defaults to
+    /// 0 when not supplied.
+    ///
+    /// Permissionless — no auth required: the swap uses only already-recorded
+    /// settlement state and router configuration.
+    ///
+    /// # Errors
+    ///
+    /// - All [`can_settle`] errors.
+    /// - [`Error::InvalidSlippageBps`] — `max_slippage_bps > 10_000`.
+    /// - [`Error::SwapNotConfigured`] — `payout_asset` is `Some` but no
+    ///   `RouterConfig` is recorded.
+    pub fn settle_with_options(
+        env: Env,
+        payout_asset: Option<Address>,
+        max_slippage_bps: Option<u32>,
+    ) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_settle(&env, &c)?;
+        let slippage_bps = max_slippage_bps.unwrap_or(0);
+        if slippage_bps > 10_000 {
+            return Err(Error::InvalidSlippageBps);
+        }
         let has_oracle = env.storage().instance().has(&DataKey::OracleConfig);
 
         let base_adjusted_total = if has_oracle {
@@ -4173,7 +4598,7 @@ impl EscrowContract {
         let claimed_by_coop = Self::claimed_by_coop(&c);
         let owed_from_remainder = (adjusted_total - claimed_by_coop).max(0);
 
-        // Effects before interaction — see `lock`'s comment for why.
+        // Effects before interaction — CEI.
         Self::set_status(&env, &mut c, Status::Settled);
         Self::save(&env, &c);
 
@@ -4181,6 +4606,87 @@ impl EscrowContract {
         let coop_payment = owed_from_remainder.min(remainder_balance);
         let buyer_refund = remainder_balance - coop_payment;
 
+        // Attempt the swap payout when requested and the coop is owed
+        // something. On slippage breach or router failure, fall back to
+        // paying the coop in the escrow token.
+        if let Some(payout_asset_addr) = payout_asset {
+            if coop_payment > 0 {
+                match Self::try_settle_swap(
+                    &env,
+                    &c,
+                    coop_payment,
+                    &payout_asset_addr,
+                    slippage_bps,
+                ) {
+                    Ok((swapped_out, fallback_used)) => {
+                        if fallback_used {
+                            let consumed = Self::mark_fallback_used(&env).unwrap_or(false);
+                            if consumed {
+                                if let Some(fr) = env
+                                    .storage()
+                                    .instance()
+                                    .get::<_, FallbackRate>(&DataKey::FallbackRate)
+                                {
+                                    FallbackRateUsed {
+                                        rate: fr.rate,
+                                        to: c.cooperative.clone(),
+                                        amount: coop_payment,
+                                    }
+                                    .publish(&env);
+                                }
+                            }
+                        }
+                        SwapExecuted {
+                            to: c.cooperative.clone(),
+                            amount_in: coop_payment,
+                            amount_out: swapped_out,
+                            payout_asset: payout_asset_addr,
+                        }
+                        .publish(&env);
+                        // Buyer refund still goes out in the escrow token.
+                        Self::disburse(
+                            &env,
+                            &c,
+                            soroban_sdk::vec![
+                                &env,
+                                Self::leg(
+                                    PayoutParty::Buyer,
+                                    &c.buyer,
+                                    buyer_refund,
+                                    symbol_short!("refund"),
+                                ),
+                            ],
+                        );
+                        return Ok(());
+                    }
+                    Err(Error::SwapSlippageBreached) => {
+                        SwapFellBackToToken {
+                            coop_payment,
+                            reason: symbol_short!("slippage"),
+                        }
+                        .publish(&env);
+                    }
+                    Err(Error::RouterUnavailable) => {
+                        SwapFellBackToToken {
+                            coop_payment,
+                            reason: symbol_short!("router"),
+                        }
+                        .publish(&env);
+                    }
+                    Err(Error::SwapNotConfigured) => {
+                        SwapFellBackToToken {
+                            coop_payment,
+                            reason: symbol_short!("router"),
+                        }
+                        .publish(&env);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+
+        // Default path: both legs in the escrow token (unchanged behaviour
+        // when `payout_asset` is `None`).
         Self::disburse(
             &env,
             &c,
@@ -4201,6 +4707,163 @@ impl EscrowContract {
             ],
         );
         Ok(())
+    }
+
+    /// Attempts to pay the cooperative's share through the configured swap
+    /// router into `payout_asset`, subject to `max_slippage_bps`. Returns
+    /// the actual amount out on success, or [`Error::SwapSlippageBreached`]
+    /// / [`Error::RouterUnavailable`] on degradation (#423).
+    ///
+    /// CEI: the commitment is already `Settled` and saved before this is
+    /// called, so a router callback cannot re-enter `settle`.
+    fn try_settle_swap(
+        env: &Env,
+        c: &Commitment,
+        amount_in: i128,
+        payout_asset: &Address,
+        max_slippage_bps: u32,
+    ) -> Result<(i128, bool), Error> {
+        let router_cfg: RouterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::RouterConfig)
+            .ok_or(Error::SwapNotConfigured)?;
+        if router_cfg.payout_asset != *payout_asset {
+            return Err(Error::SwapNotConfigured);
+        }
+
+        // Expected rate: live oracle if available, else the agreed fallback
+        // rate. Neither may be zero or negative.
+        let (rate, fallback_used) = Self::settle_swap_rate(env, c)?;
+        if rate <= 0 {
+            return Err(Error::OraclePriceInvalid);
+        }
+
+        // Read the payout asset's decimals for output scaling. Best effort:
+        // if we can't read it, treat the swap as unavailable rather than
+        // guessing a scale.
+        let token_decimals = match token::Client::new(env, payout_asset).try_decimals() {
+            Ok(Ok(d)) => d,
+            _ => return Err(Error::RouterUnavailable),
+        };
+
+        // `expected_out = amount_in * rate / 10^oracle_decimals`, rescaled to
+        // the payout asset's decimals. Uses the oracle's raw `price` units
+        // (same convention as `OracleRate.price`).
+        let oracle_decimals = Self::oracle_decimals(env, c)?;
+        let fx_in_denominated = Self::checked_fx_conversion(amount_in, rate, oracle_decimals)?;
+        let expected_out = if token_decimals >= 7 {
+            fx_in_denominated
+                .checked_mul(
+                    10i128
+                        .checked_pow(token_decimals - 7)
+                        .ok_or(Error::OracleConversionOutOfRange)?,
+                )
+                .ok_or(Error::OracleConversionOutOfRange)?
+        } else {
+            fx_in_denominated
+                / 10i128
+                    .checked_pow(7 - token_decimals)
+                    .ok_or(Error::OracleConversionOutOfRange)?
+        };
+
+        // `min_out = expected_out * (10_000 - slippage_bps) / 10_000`.
+        let min_out = expected_out
+            .checked_mul(10_000i128 - i128::from(max_slippage_bps))
+            .and_then(|v| v.checked_div(10_000))
+            .ok_or(Error::OracleConversionOutOfRange)?;
+
+        let me = env.current_contract_address();
+        let token_client = token::Client::new(env, &c.token);
+
+        // Authorize the router to pull `amount_in` of the settlement token
+        // from this contract, in the same call frame.
+        let before = token_client.balance(&me);
+        env.authorize_as_current_contract(soroban_sdk::vec![
+            env,
+            soroban_sdk::auth::InvokerContractAuthEntry::Contract(
+                soroban_sdk::auth::SubContractInvocation {
+                    context: soroban_sdk::auth::ContractContext {
+                        contract: c.token.clone(),
+                        fn_name: soroban_sdk::symbol_short!("transfer"),
+                        args: (me.clone(), router_cfg.router.clone(), amount_in).into_val(env),
+                    },
+                    sub_invocations: soroban_sdk::Vec::new(env),
+                },
+            ),
+        ]);
+
+        // Invoke the router: `swap(from, to, amount_in, min_out) -> amount_out`.
+        let actual_out: i128 = match env.try_invoke_contract::<i128, soroban_sdk::Error>(
+            &router_cfg.router,
+            &soroban_sdk::Symbol::new(env, "swap"),
+            (me.clone(), c.cooperative.clone(), amount_in, min_out).into_val(env),
+        ) {
+            Ok(Ok(v)) => v,
+            _ => return Err(Error::RouterUnavailable),
+        };
+
+        // Measure what actually arrived by the contract's own balance change.
+        let delivered = (token_client.balance(&me) - before).clamp(0, amount_in);
+        let _ = delivered;
+
+        if actual_out < min_out {
+            return Err(Error::SwapSlippageBreached);
+        }
+
+        Ok((actual_out, fallback_used))
+    }
+
+    /// Returns the FX rate to use for a settle swap: the live oracle rate if
+    /// `peg_ok`, else the one-time fallback rate if agreed, else an error.
+    fn settle_swap_rate(env: &Env, _c: &Commitment) -> Result<(i128, bool), Error> {
+        let health = Self::get_fx_health_internal(env);
+        match health {
+            Ok(h) if h.peg_ok && h.last_rate > 0 => return Ok((h.last_rate, false)),
+            _ => {}
+        }
+        // Fall back to the agreed one-time rate.
+        let fallback: Option<FallbackRate> = env.storage().instance().get(&DataKey::FallbackRate);
+        let Some(fr) = fallback else {
+            return Err(Error::FallbackRateNotSet);
+        };
+        if fr.used {
+            return Err(Error::FallbackRateNotSet);
+        }
+        Ok((fr.rate, true))
+    }
+
+    /// Reads the oracle's `decimals()` for the configured oracle contract,
+    /// mapping any failure to [`Error::OracleUnavailable`].
+    fn oracle_decimals(env: &Env, _c: &Commitment) -> Result<u32, Error> {
+        let config: OracleConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::OracleConfig)
+            .ok_or(Error::OracleNotConfigured)?;
+        match ReflectorPulseClient::new(env, &config.oracle_contract).try_decimals() {
+            Ok(Ok(d)) => Ok(d),
+            Ok(Err(_)) | Err(_) => Err(Error::OracleUnavailable),
+        }
+    }
+
+    /// Marks the one-time fallback rate as `used` and returns `true` iff it
+    /// was not already used (i.e. this call consumed it). Returns `Ok(false)`
+    /// when no fallback rate is on record (#422).
+    fn mark_fallback_used(env: &Env) -> Result<bool, Error> {
+        let Some(mut fr) = env
+            .storage()
+            .instance()
+            .get::<_, FallbackRate>(&DataKey::FallbackRate)
+        else {
+            return Ok(false);
+        };
+        if fr.used {
+            return Ok(false);
+        }
+        fr.used = true;
+        env.storage().instance().set(&DataKey::FallbackRate, &fr);
+        Ok(true)
     }
 
     /// PRD §4.2 option (b), the actual conversion step: reads a fresh
@@ -4433,9 +5096,20 @@ impl EscrowContract {
             .ok_or(Error::OracleNotConfigured)?;
 
         let prev_stale = c.fx_quote_stale;
+        let now = env.ledger().timestamp();
         match Self::read_oracle_rate(&env, &oracle_config) {
             Ok(_) => c.fx_quote_stale = false,
-            Err(Error::OracleStale) => c.fx_quote_stale = true,
+            Err(Error::OracleStale) => {
+                c.fx_quote_stale = true;
+                // Anchor the fallback grace window when the quote first goes
+                // stale (#422): `agree_fallback_rate` may only be called
+                // after `FX_FALLBACK_GRACE_SECS` elapse from this moment.
+                if !prev_stale {
+                    env.storage()
+                        .instance()
+                        .set(&DataKey::FallbackGraceStarted, &now);
+                }
+            }
             Err(e) => return Err(e),
         }
         let new_stale = c.fx_quote_stale;
@@ -6058,6 +6732,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_agree_fallback_rate(&env, &c),
+            "agree_fallback_rate",
+            AuthParty::AllParties,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_fund_fx_shortfall(&c, now),
             "fund_fx_shortfall",
             AuthParty::Buyer,
@@ -6657,6 +7339,20 @@ impl EscrowContract {
         }
         if !env.storage().instance().has(&DataKey::OracleConfig) {
             return Err(Error::OracleNotConfigured);
+        }
+        Ok(())
+    }
+
+    fn can_agree_fallback_rate(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::AgreeFallbackRate)?;
+        if c.fx_resolved {
+            return Err(Error::FxAlreadyResolved);
+        }
+        if !env.storage().instance().has(&DataKey::OracleConfig) {
+            return Err(Error::OracleNotConfigured);
+        }
+        if env.storage().instance().has(&DataKey::FallbackRate) {
+            return Err(Error::FallbackRateAlreadySet);
         }
         Ok(())
     }

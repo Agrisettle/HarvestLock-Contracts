@@ -1253,11 +1253,11 @@ values it reads without renaming a single field.
 
 ---
 
-### 47. `get_receivable_view`
+### 74. `get_receivable_view`
 
 ```json
 {
-  "name": "get_receivable",
+  "name": "get_receivable_view",
   "args": [],
   "returns": "Result<Receivable, Error>",
   "errors": ["NotInitialized"],
@@ -1280,7 +1280,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 48. `set_buyer_approval`
+### 75. `set_buyer_approval`
 
 ```json
 {
@@ -1300,7 +1300,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 49. `is_buyer_approved`
+### 76. `is_buyer_approved`
 
 ```json
 {
@@ -1319,7 +1319,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 50. `transfer_buyer`
+### 77. `transfer_buyer`
 
 ```json
 {
@@ -1338,7 +1338,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 51. `set_cover`
+### 78. `set_cover`
 
 ```json
 {
@@ -1357,7 +1357,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 52. `get_cover`
+### 79. `get_cover`
 
 ```json
 {
@@ -1374,14 +1374,71 @@ values it reads without renaming a single field.
 
 ---
 
+### 80. `agree_fallback_rate`
+
+```json
+{
+  "name": "agree_fallback_rate",
+  "args": [
+    { "name": "rate", "type": "i128" },
+    { "name": "source_ref_hash", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "OracleNotConfigured", "FallbackGraceNotPassed", "FreshOracleAvailable", "FallbackRateAlreadySet", "InvalidBps"],
+  "state_transition": null,
+  "auth_requirement": "buyer_cooperative_and_warehouse_operator"
+}
+```
+
+*Delivered-only, three-party manual fallback agreement. The parties may set a positive, nonzero-reference fallback rate only after the stale-oracle grace window strictly passes and only while no fresh oracle quote is available. The result is one-time and immutable.*
+
+---
+
+### 81. `get_fx_health`
+
+```json
+{
+  "name": "get_fx_health",
+  "args": [],
+  "returns": "Result<FxHealth, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — reports live oracle freshness, divergence from the delivery-attested peg, collar membership, and overall peg health. Missing or faulting oracle data degrades to a stale, out-of-collar report without storage writes or events.*
+
+---
+
+### 82. `settle_with_options`
+
+```json
+{
+  "name": "settle_with_options",
+  "args": [
+    { "name": "payout_asset", "type": "Option<Address>" },
+    { "name": "max_slippage_bps", "type": "Option<u32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "InvalidSlippageBps", "SwapNotConfigured"],
+  "state_transition": { "from": "Delivered", "to": "Settled" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless settlement with optional multi-asset payout. The cooperative share is swapped through the configured router into `payout_asset` within `max_slippage_bps`; slippage breaches or router failures fall back to the escrow token.*
+
+---
+
 ## Summary
 
-| Total Methods | 73 public methods |
+| Total Methods | 82 public methods |
 |---|---|
-| Auth-gated | 36 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 37 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
-| Error variants | 84 distinct `Error` variants across all methods |
+| Auth-gated | 40 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 42 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 29 methods declare a `state_transition`, 21 are read-only views |
+| Error variants | 90 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
