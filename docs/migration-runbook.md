@@ -1,13 +1,13 @@
 # Migration runbook — what happens to in-flight commitments when a new WASM is released
 
-This describes the design **as it exists today**. It does not argue for or
-against an upgrade path; whether one should exist is a separate open question
-(#47) and nothing here pre-empts its answer.
+This describes the design **as it exists today**.
 
 The premise, from [threat-model.md](./threat-model.md) entry 26: there is no
 admin key, no proxy, and no upgrade function. A deployed instance runs the WASM
 it was deployed with **forever**. Uploading a new build creates a new hash; it
-does not change any instance that already exists.
+does not change any instance that already exists. A live commitment reaches new
+code only by **consented migration** (§7): it moves to a new instance, and every
+party signs for it.
 
 ## 1. What a new WASM does and does not affect
 
@@ -25,9 +25,10 @@ contract version" is a per-deal property, not a global one: two live deals can
 legitimately be on different hashes at the same time. The hash a deal was
 created with is the hash it will always have.
 
-There is no function that migrates state, and no off-chain job that can
-re-create a commitment without the parties re-signing. The only way a *live*
-commitment gets onto new code is to end it and start a new one.
+No off-chain job can move a commitment without the parties re-signing. A
+*live* commitment gets onto new code in one of two ways: end it and start a new
+one (§4), or move it with `migrate_to` (§7), which keeps its funds, state and
+deadlines and needs the signature of every party.
 
 ## 2. Operator checklist at a release
 
@@ -148,7 +149,78 @@ Only one setting matters for this decision:
 ## 6. Relationship to the versioning scheme
 
 [versioning.md](./versioning.md) §1 says it plainly: there is no in-place
-upgrade, and "compatibility" means *callers and ABI*, not live-state migration.
-This runbook is the operational corollary — a version bump is a new hash for new
-deals, and an old deal moves only by being ended and replaced. Neither document
-answers whether an upgrade path *should* exist; that is #47.
+upgrade, and "compatibility" means *callers and ABI*. This runbook is the
+operational corollary — a version bump is a new hash for new deals, and an old
+deal moves only by being replaced (§4) or by consented migration (§7). The
+design reasoning is in [spike-contract-upgradability.md](./spike-contract-upgradability.md).
+
+## 7. Migrating a live commitment, with everyone's consent
+
+`migrate_to(new_escrow, wasm_hash)` moves a commitment — funds, state, deadlines,
+allocation, dispute evidence and arbitration — to a freshly deployed instance,
+and marks the old one `Migrated`. It replaces the end-and-restart route of §4
+where the parties want to keep the deal's clocks and history. Nothing in the
+contract can do it alone: no key, no operator, no upgrade function.
+
+**Who signs.** The buyer, the cooperative **and** the warehouse operator, each
+over exactly `(new_escrow, wasm_hash)`. While an arbitration is accepted the
+contract holds the arbiter's bond, so the arbiter signs too. The successor's
+`import_snapshot` requires the same signatures again, so no instance can be
+created that names a party who did not agree.
+
+**Which WASM.** There is no allow-list held by any account, because whoever
+held it would hold the upgrade key this design exists to avoid. The parties'
+signatures are the allow-list: each signs the hash, `migrate_to` reads the
+successor's real hash from the ledger and refuses a mismatch, and a party who
+does not trust the build does not sign. Check a candidate with
+`scripts/verify-deployment.sh` ([deployments.md](./deployments.md)).
+
+**Steps.**
+
+1. Upload the audited WASM (`stellar contract upload`) and note its hash.
+2. Deploy an instance of it with **no** constructor arguments and do not
+   initialize it. Anyone could initialize it first; if that happens the
+   migration is refused and nothing moves, so deploy a fresh one.
+3. Read the old commitment's `export_snapshot` and confirm it is what the
+   parties expect.
+4. Assemble one transaction calling `migrate_to` on the old instance; each party
+   signs its auth entry, which includes the `import_snapshot` call beneath it.
+5. Confirm: the old instance's `get_status` is `Migrated` and its token balance
+   is `0`; the new instance's `export_snapshot` equals the one from step 3;
+   `get_migration` names each other.
+
+**Statuses.** Allowed from `Draft` through `Delivered` and from `Disputed`
+(the dispute continues on the successor). Refused from `Settled`, `Cancelled`,
+`Defaulted`, `Forfeited` and `SettledBySplit`: nothing is left to move.
+
+**What the old instance does afterwards.** Nothing. Every state-changing call is
+refused, `available_actions` is empty and its balance is zero. Index it by
+`get_migration().to`.
+
+**Failure is atomic.** An unfunded or already-initialized successor, a
+mismatched hash, a missing signature or an invalid snapshot reverts the whole
+transaction. A token sent to the successor beforehand cannot block it: the
+import requires *at least* the balance in the snapshot.
+
+## 8. Deprecating a vulnerable WASM
+
+When a bug is found in a build, stop new commitments using it at once, and move
+live ones by consent.
+
+1. **Stop new deployments.** The factory's guardian calls
+   `deprecate_wasm(wasm_hash)`. From that ledger on `deploy_and_initialize`
+   refuses the hash with `FactoryError::WasmDeprecated`. The entry cannot be
+   removed. The guardian holds no authority over any deployed escrow.
+2. **Check the API.** Repoint `ESCROW_WASM_HASH` to the fixed build (§2), since
+   the factory only guards the path that goes through it; a direct deployment
+   of the uploaded WASM is not blocked.
+3. **Tell the parties of live commitments.** A deprecated build keeps running
+   its instances. Each deal can move to the fixed build with §7, or finish where
+   it is.
+4. **If the guardian key is lost or stolen.** It can only deprecate, so the
+   worst case is that this factory stops deploying; deploy a new factory with a
+   new guardian. It cannot reach funds, change a hash's status back, or alter a
+   live commitment.
+
+Why a list, not a factory per release or a time-lock: see the factory crate's
+module docs.

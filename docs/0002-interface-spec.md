@@ -785,16 +785,130 @@ values it reads without renaming a single field.
 
 *Every entry is produced by the same private guard predicate (`can_lock`, `can_claim_tranche`, `can_settle`, …) the real method calls, so the view cannot drift from the checks that actually authorize the call. `initialize` is deliberately excluded (there is no commitment to derive actions from before it runs — an empty list is returned), and the read-only getters/`oracle_rate` are excluded (they do not change state and are always callable). Oracle-backed actions are advertised purely from local state (a configured oracle and an unresolved FX step); quote freshness is an external read, so an advertised `resolve_fx_shortfall` can still return `Error::OracleStale` until the oracle publishes a fresh quote — the `fx_quote_stale` flag on `get_commitment` is the companion "waiting on a fresh quote" signal.*
 
+### 47. `migrate_to`
+
+```json
+{
+  "name": "migrate_to",
+  "args": [
+    {
+      "name": "new_escrow",
+      "type": "Address"
+    },
+    {
+      "name": "wasm_hash",
+      "type": "BytesN<32>"
+    }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": [
+    "NotInitialized",
+    "InvalidState",
+    "InvalidMigrationTarget",
+    "AlreadyInitialized",
+    "UnsupportedSnapshotVersion",
+    "InvalidSnapshotStatus",
+    "InvalidSnapshotDeadline",
+    "InvalidSnapshotFlags",
+    "MigrationBalanceMismatch"
+  ],
+  "state_transition": "any non-terminal status -> Migrated",
+  "auth_requirement": "buyer_cooperative_and_warehouse_operator (plus the arbiter while an arbiter bond is held)"
+}
+```
+
+*Consented migration (#467). Moves the commitment and its whole token balance to a freshly deployed, uninitialized instance of the WASM the parties name, and marks this instance `Migrated`. There is no upgrade function: this instance's code never changes. Requires the buyer's, the cooperative's and the warehouse operator's auth, each over exactly `(new_escrow, wasm_hash)`, and the arbiter's while an accepted arbitration holds the arbiter's bond. `new_escrow` must run `wasm_hash` (read from the ledger) and must not be this instance.*
+
+*Allowed from every non-terminal status including `Disputed`, which stays disputed on the successor; deadlines carry over unchanged. The successor validates the snapshot and the balance in the same transaction, so a failure leaves this instance untouched. Emits `StatusChanged` and `MigratedOut`.*
+
+### 48. `import_snapshot`
+
+```json
+{
+  "name": "import_snapshot",
+  "args": [
+    {
+      "name": "source",
+      "type": "Address"
+    },
+    {
+      "name": "snapshot",
+      "type": "CommitmentSnapshot"
+    }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": [
+    "AlreadyInitialized",
+    "UnsupportedSnapshotVersion",
+    "InvalidSnapshotStatus",
+    "InvalidSnapshotDeadline",
+    "InvalidSnapshotFlags",
+    "ZeroAmount",
+    "AmountTooLarge",
+    "InvalidBps",
+    "InvalidWindow",
+    "InvalidQuantity",
+    "InvalidGradeSchedule",
+    "GradeScheduleTooLong",
+    "InvalidOracleConfig",
+    "InvalidAllocation",
+    "AllocationTooLarge",
+    "EvidenceCapReached",
+    "InvalidArbiterConfig",
+    "MigrationBalanceMismatch"
+  ],
+  "state_transition": "uninitialized -> status of the snapshot",
+  "auth_requirement": "source_and_all_named_parties"
+}
+```
+
+*Adopts a predecessor's commitment (#467, #468); called by `migrate_to`. Requires the auth of `source` and of the buyer, cooperative and warehouse operator the snapshot names (and the arbiter while it records a held bond), so no instance can be given state that names a party who did not consent. Refuses a snapshot whose version is not `SNAPSHOT_VERSION` or whose state the contract could not be in, each with its own error, and one the importing instance does not hold the balance for. Emits `MigratedIn`.*
+
+### 49. `export_snapshot`
+
+```json
+{
+  "name": "export_snapshot",
+  "args": [],
+  "returns": "Result<CommitmentSnapshot, Error>",
+  "errors": [
+    "NotInitialized",
+    "InvalidState"
+  ],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view, callable by anyone. The commitment as a versioned `CommitmentSnapshot` (#468): the frozen version 1 state, the oracle configuration, the allocation ledger, dispute evidence, arbitration terms and accounting, and the token balance held. Refused once the commitment has `Migrated`.*
+
+### 50. `get_migration`
+
+```json
+{
+  "name": "get_migration",
+  "args": [],
+  "returns": "Result<Migration, Error>",
+  "errors": [
+    "NotInitialized"
+  ],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view, callable by anyone. The predecessor this instance imported its state from and the successor it moved to, either of which may be absent.*
+
 ---
 
 ## Summary
 
-| Total Methods | 46 public methods |
+| Total Methods | 50 public methods |
 |---|---|
-| Auth-gated | 26 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter) |
-| Permissionless | 20 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 19 methods declare a `state_transition`, 10 are read-only views |
-| Error variants | 57 distinct `Error` variants across all methods |
+| Auth-gated | 28 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter) |
+| Permissionless | 22 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 21 methods declare a `state_transition`, 12 are read-only views |
+| Error variants | 64 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
