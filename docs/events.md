@@ -531,3 +531,12 @@ Two notes for indexers:
 
 - Topics: `[symbol("receivable_revoked"), cooperative: Address @topic, lender: Address @topic]`
 - Data: `{ paid: i128 }`
+
+### `break_exercised`
+
+- Topics: `[symbol("break_exercised"), breaker: Address @topic]`
+- Data: `{ breaker_is_buyer: bool, cutoff_status: Status, penalty: i128, returned_escrow: i128 }`
+- Emitted by `exercise_break` (#497). The commitment ends in `Status::Cancelled`;
+  indexers/reputation should treat this event as a mutual/agreed break rather
+  than a default.
+

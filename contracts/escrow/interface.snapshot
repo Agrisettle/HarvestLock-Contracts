@@ -28,6 +28,7 @@ error Error::ArbiterNotConfigured = 51
 error Error::ArbitrationActive = 59
 error Error::ArbitrationAlreadyAccepted = 55
 error Error::ArbitrationNotAccepted = 56
+error Error::BreakCutoffPassed = 89
 error Error::BuyerNotApproved = 86
 error Error::ClaimWindowNotPassed = 11
 error Error::ClaimWindowPassed = 10
@@ -60,6 +61,7 @@ error Error::InvalidAllocation = 22
 error Error::InvalidArbiterConfig = 52
 error Error::InvalidBountyRecipient = 82
 error Error::InvalidBps = 4
+error Error::InvalidBreakClause = 90
 error Error::InvalidCallerBounty = 81
 error Error::InvalidFloorPrice = 74
 error Error::InvalidGradeIndex = 20
@@ -74,6 +76,7 @@ error Error::InvalidWindow = 6
 error Error::InvalidYieldConfig = 62
 error Error::LockAfterDeliveryDeadline = 47
 error Error::NegotiationWindowNotPassed = 68
+error Error::NoBreakClause = 88
 error Error::NoFloorTopup = 76
 error Error::NoFxShortfall = 31
 error Error::NoPendingWithdrawal = 63
@@ -106,6 +109,7 @@ event ArbiterAccepted(topics: [arbiter_accepted]; arbiter: Address @topic, bond_
 event ArbiterBondForfeited(topics: [arbiter_bond_forfeited]; arbiter: Address @topic, buyer_bond: i128 @data, cooperative_bond: i128 @data, buyer_fee_refund: i128 @data, cooperative_fee_refund: i128 @data; data: map)
 event ArbiterConfigured(topics: [arbiter_configured]; arbiter: Address @topic, fee_amount: i128 @data, buyer_fee_bps: u32 @data, bond_amount: i128 @data, ruling_window_secs: u64 @data; data: map)
 event ArbiterFeeFunded(topics: [arbiter_fee_funded]; payer: Address @topic, amount: i128 @data, fully_funded: bool @data; data: map)
+event BreakExercised(topics: [break_exercised]; breaker: Address @topic, breaker_is_buyer: bool @data, cutoff_status: Status @data, penalty: i128 @data, returned_escrow: i128 @data; data: map)
 event BuyerApprovalSet(topics: [buyer_approval_set]; candidate: Address @topic, approved: bool @data; data: map)
 event BuyerReassigned(topics: [buyer_reassigned]; previous: Address @topic, new_buyer: Address @topic; data: map)
 event CallerBountyPaid(topics: [caller_bounty_paid]; reason: Symbol @topic, caller: Address @data, amount: i128 @data; data: map)
@@ -154,6 +158,7 @@ fn configure_arbitration(config: ArbiterConfig) -> Result<(), Error>
 fn configure_yield(config: YieldConfig) -> Result<(), Error>
 fn confirm_delivery(delivered_quantity: u32, grade_index: u32) -> Result<(), Error>
 fn escalate_dispute() -> Result<(), Error>
+fn exercise_break(breaker: Address) -> Result<(), Error>
 fn expire_delivery_window() -> Result<(), Error>
 fn expire_delivery_with_bounty(caller: Address) -> Result<(), Error>
 fn expire_dispute_window() -> Result<(), Error>
@@ -234,6 +239,10 @@ struct ArbitrationState.cooperative_fee_funded: bool
 struct ArbitrationState.cooperative_fee_paid: i128
 struct ArbitrationState.phase: ArbitrationPhase
 struct ArbitrationState.ruling_deadline: u64
+struct BreakClause.cutoff_status: Status
+struct BreakClause.enabled: bool
+struct BreakClause.penalty_bps_buyer: u32
+struct BreakClause.penalty_bps_cooperative: u32
 struct Commitment.advance1_bps: u32
 struct Commitment.advance1_claimed: bool
 struct Commitment.advance1_deadline: u64
@@ -242,6 +251,7 @@ struct Commitment.advance2_bps: u32
 struct Commitment.advance2_claimed: bool
 struct Commitment.advance2_deadline: u64
 struct Commitment.advance2_expired: bool
+struct Commitment.break_clause: BreakClause
 struct Commitment.buyer: Address
 struct Commitment.caller_bounty_bps: u32
 struct Commitment.claim_window_secs: u64
@@ -305,6 +315,7 @@ struct CommitmentParties.token: Address
 struct CommitmentParties.warehouse_operator: Address
 struct CommitmentTerms.advance1_bps: u32
 struct CommitmentTerms.advance2_bps: u32
+struct CommitmentTerms.break_clause: BreakClause
 struct CommitmentTerms.caller_bounty_bps: u32
 struct CommitmentTerms.claim_window_secs: u64
 struct CommitmentTerms.contracted_quantity: u32

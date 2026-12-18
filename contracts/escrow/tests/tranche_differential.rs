@@ -196,6 +196,7 @@ fn scene(advance1_bps: u32, advance2_bps: u32, claim_window_secs: u64) -> Scene 
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,

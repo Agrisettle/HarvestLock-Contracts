@@ -103,3 +103,6 @@ DraftNotExpired = 84
 DraftExpired = 85
 BuyerNotApproved = 86
 CoverNotActivated = 87
+NoBreakClause = 88
+BreakCutoffPassed = 89
+InvalidBreakClause = 90

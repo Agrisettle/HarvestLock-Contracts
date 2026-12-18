@@ -342,6 +342,7 @@ Triggers:
   - `UnwindTerms::RepaidByDate(u64)` — claimed advances are scheduled for off-chain repayment by a future Unix timestamp (`date > now`).
   - **Reputation consequence: no penalty** to either the buyer or the cooperative (identical to `cancel`; `Cancelled` is excluded from `TERMINAL_STATUSES_WITH_CONSEQUENCES`).
 - `expire_draft()` (#454), permissionless, from `Draft` strictly after `draft_deadline` when `draft_expiry_secs > 0`. No funds were ever escrowed; any pre-lock allocation entry is removed from persistent storage; transitions `Draft -> Cancelled` with **no reputation penalty**.
+- `exercise_break(breaker)` (#497), requiring the buyer's or cooperative's auth, from `Draft` through the agreed `break_clause.cutoff_status` (inclusive). The breaker pays the agreed `penalty_bps_*` of `total_amount` to the counterparty: the buyer's penalty comes out of remaining escrow (capped at escrow), while the cooperative's penalty is transferred in from its own balance. The rest of the escrow returns to the buyer. `BreakExercised` records a break, not a default, so reputation reports it as a break.
 
 ### 6.1 At `ReadyForDelivery`, both advances claimed, remainder funded
 

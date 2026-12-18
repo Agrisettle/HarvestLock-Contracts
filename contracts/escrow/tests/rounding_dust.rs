@@ -73,6 +73,7 @@ fn world() -> World {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -235,6 +236,7 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &Some(OracleConfig {

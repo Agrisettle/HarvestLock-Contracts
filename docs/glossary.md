@@ -87,6 +87,9 @@ file explains what the code means, not what it does.
 | 54 | `DisallowedDisputeOutcome` | `arbiter_rule` requested a `RulingOutcome` that is not in the allowed outcome set for the active dispute's `DisputeReason`. |
 | 55 | `PredecessorNotSettled` | `initialize_rollover` (or factory `rollover`) was given a `previous_escrow` that is self-referential, uninitialized, unreachable, or not in terminal `Status::Settled`. |
 | 56 | `RolloverPartyMismatch` | `initialize_rollover` (or factory `rollover`) was called with a `buyer` or `cooperative` address that does not match the settled predecessor commitment. |
+| 88 | `NoBreakClause` | `exercise_break` was called on a commitment initialized with `break_clause.enabled = false`. |
+| 89 | `BreakCutoffPassed` | `exercise_break` was called after the commitment moved past the break clause's `cutoff_status`. |
+| 90 | `InvalidBreakClause` | `initialize` was given a break clause with an out-of-range cutoff or penalty bps. |
 
 ---
 

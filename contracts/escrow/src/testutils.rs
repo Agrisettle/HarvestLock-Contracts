@@ -191,6 +191,7 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         floor_price_per_unit: terms.floor_price_per_unit,
         caller_bounty_bps: terms.caller_bounty_bps,
         draft_expiry_secs: terms.draft_expiry_secs,
+        break_clause: Default::default(),
     }
 }
 

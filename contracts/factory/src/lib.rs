@@ -44,8 +44,8 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractclient, contracterror, contractevent, contractimpl, contracttype, Address,
-    BytesN, ContractExecutable, Env, Symbol, Vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype, xdr::ToXdr,
+    Address, BytesN, ContractExecutable, Env, IntoVal, Symbol, Val, Vec,
 };
 
 /// Same variants and order as `harvestlock_escrow::Status`.
@@ -77,6 +77,27 @@ pub struct CommitmentParties {
     pub token: Address,
 }
 
+/// Same fields, order and types as `harvestlock_escrow::BreakClause`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BreakClause {
+    pub enabled: bool,
+    pub cutoff_status: Status,
+    pub penalty_bps_buyer: u32,
+    pub penalty_bps_cooperative: u32,
+}
+
+impl Default for BreakClause {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            cutoff_status: Status::Draft,
+            penalty_bps_buyer: 0,
+            penalty_bps_cooperative: 0,
+        }
+    }
+}
+
 /// Same fields, order and types as `harvestlock_escrow::CommitmentTerms`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +113,7 @@ pub struct CommitmentTerms {
     pub floor_price_per_unit: i128,
     pub caller_bounty_bps: u32,
     pub draft_expiry_secs: u64,
+    pub break_clause: BreakClause,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::TrancheView`.
@@ -211,6 +233,27 @@ pub enum FactoryError {
     /// `buyer` or `cooperative` does not match the settled predecessor's
     /// recorded parties.
     PartyMismatch = 2,
+    /// The derived salt already produced a deployed escrow from this factory
+    /// — a retried deploy of the same terms and nonce (#496).
+    AlreadyDeployed = 3,
+}
+
+/// Storage keys used only by the factory.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FactoryDataKey {
+    /// Marks a derived salt as already used, so retried deploys fail with
+    /// `AlreadyDeployed`.
+    Deployed(BytesN<32>),
+}
+
+/// Canonical tuple hashed into the deploy salt (#496).
+#[contracttype]
+struct DeploySaltPreimage {
+    buyer: Address,
+    cooperative: Address,
+    terms_hash: BytesN<32>,
+    nonce: BytesN<32>,
 }
 
 /// Emitted by `FactoryContract::rollover` / `rollover_into` when a new
@@ -273,9 +316,13 @@ impl FactoryContract {
     /// `wasm_hash` — the hash of the escrow contract WASM registered with
     /// the network ahead of time (via `Operation.uploadContractWasm`).
     ///
-    /// `salt` — a 32-byte caller-chosen nonce. The escrow's address is
-    /// derived deterministically from `hash(factory_address || salt)`, so
-    /// different salts produce different addresses from the same factory.
+    /// `nonce` — a 32-byte retry nonce chosen by the caller. The deploy salt
+    /// is **derived by the factory** as
+    /// `sha256(buyer || cooperative || sha256(terms) || nonce)` (#496), so the
+    /// same parties, terms and nonce always map to the same escrow address.
+    /// A retried deploy therefore fails with [`FactoryError::AlreadyDeployed`]
+    /// instead of creating a second identical commitment. Use
+    /// [`Self::predict_address`] to compute the address before deploying.
     ///
     /// All remaining parameters are forwarded verbatim to `initialize`; see
     /// that function's documentation for their semantics. Auth: none of its
@@ -284,7 +331,7 @@ impl FactoryContract {
     pub fn deploy_and_initialize(
         env: Env,
         wasm_hash: BytesN<32>,
-        salt: BytesN<32>,
+        nonce: BytesN<32>,
         buyer: Address,
         cooperative: Address,
         warehouse_operator: Address,
@@ -293,10 +340,19 @@ impl FactoryContract {
         meta: CommitmentMeta,
         oracle_config: Option<OracleConfig>,
         price_index_config: Option<PriceIndexConfig>,
-    ) -> Address {
+    ) -> Result<Address, FactoryError> {
+        let salt = Self::derive_salt(&env, &buyer, &cooperative, &terms, &nonce);
+        if env
+            .storage()
+            .persistent()
+            .has(&FactoryDataKey::Deployed(salt.clone()))
+        {
+            return Err(FactoryError::AlreadyDeployed);
+        }
+
         let contract_address = env
             .deployer()
-            .with_current_contract(salt)
+            .with_current_contract(salt.clone())
             .deploy_contract(ContractExecutable::Wasm(wasm_hash), ());
 
         EscrowClient::new(&env, &contract_address).initialize(
@@ -310,7 +366,51 @@ impl FactoryContract {
             &price_index_config,
         );
 
-        contract_address
+        env.storage()
+            .persistent()
+            .set(&FactoryDataKey::Deployed(salt), &true);
+        Ok(contract_address)
+    }
+
+    /// Predicts the escrow address `deploy_and_initialize` would create for
+    /// these parties, terms and `nonce` (#496), without changing any state.
+    /// Matches the deployed address byte-for-byte because both use the same
+    /// derived salt and the host's deterministic deployer address derivation.
+    pub fn predict_address(
+        env: Env,
+        buyer: Address,
+        cooperative: Address,
+        terms: CommitmentTerms,
+        nonce: BytesN<32>,
+    ) -> Address {
+        let salt = Self::derive_salt(&env, &buyer, &cooperative, &terms, &nonce);
+        env.deployer()
+            .with_current_contract(salt)
+            .deployed_address()
+    }
+
+    /// Derives the deploy salt from `(buyer, cooperative, terms_hash, nonce)`.
+    fn derive_salt(
+        env: &Env,
+        buyer: &Address,
+        cooperative: &Address,
+        terms: &CommitmentTerms,
+        nonce: &BytesN<32>,
+    ) -> BytesN<32> {
+        let terms_hash = Self::hash_val(env, terms.clone());
+        let preimage = DeploySaltPreimage {
+            buyer: buyer.clone(),
+            cooperative: cooperative.clone(),
+            terms_hash,
+            nonce: nonce.clone(),
+        };
+        Self::hash_val(env, preimage)
+    }
+
+    /// Canonical SHA-256 of a Soroban value's XDR bytes.
+    fn hash_val<T: IntoVal<Env, Val>>(env: &Env, value: T) -> BytesN<32> {
+        let bytes = value.to_xdr(env);
+        env.crypto().sha256(&bytes).into()
     }
 
     /// Multi-season rollover (#450): deploy a new escrow commitment linked to a
@@ -326,7 +426,7 @@ impl FactoryContract {
     pub fn rollover(
         env: Env,
         wasm_hash: BytesN<32>,
-        salt: BytesN<32>,
+        nonce: BytesN<32>,
         previous_escrow: Address,
         buyer: Address,
         cooperative: Address,
@@ -338,12 +438,20 @@ impl FactoryContract {
         Self::validate_rollover(&env, &previous_escrow, &buyer, &cooperative)?;
         Self::require_once_each(&[&buyer, &cooperative]);
 
+        let salt = Self::derive_salt(&env, &buyer, &cooperative, &terms, &nonce);
+        if env
+            .storage()
+            .persistent()
+            .has(&FactoryDataKey::Deployed(salt.clone()))
+        {
+            return Err(FactoryError::AlreadyDeployed);
+        }
         let new_escrow = env
             .deployer()
-            .with_current_contract(salt)
+            .with_current_contract(salt.clone())
             .deploy_contract(ContractExecutable::Wasm(wasm_hash), ());
 
-        Self::finish_rollover(
+        let result = Self::finish_rollover(
             &env,
             new_escrow,
             previous_escrow,
@@ -353,7 +461,13 @@ impl FactoryContract {
             token,
             terms,
             oracle_config,
-        )
+        );
+        if result.is_ok() {
+            env.storage()
+                .persistent()
+                .set(&FactoryDataKey::Deployed(salt), &true);
+        }
+        result
     }
 
     /// Multi-season rollover into an already-deployed uninitialized escrow
@@ -476,6 +590,7 @@ mod test {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: BreakClause::default(),
         }
     }
 
@@ -498,6 +613,24 @@ mod test {
         }
     }
 
+    fn escrow_status(s: Status) -> harvestlock_escrow::Status {
+        match s {
+            Status::Draft => harvestlock_escrow::Status::Draft,
+            Status::Locked => harvestlock_escrow::Status::Locked,
+            Status::Advance1Released => harvestlock_escrow::Status::Advance1Released,
+            Status::CheckpointPassed => harvestlock_escrow::Status::CheckpointPassed,
+            Status::Advance2Released => harvestlock_escrow::Status::Advance2Released,
+            Status::ReadyForDelivery => harvestlock_escrow::Status::ReadyForDelivery,
+            Status::Delivered => harvestlock_escrow::Status::Delivered,
+            Status::Settled => harvestlock_escrow::Status::Settled,
+            Status::Cancelled => harvestlock_escrow::Status::Cancelled,
+            Status::Defaulted => harvestlock_escrow::Status::Defaulted,
+            Status::Forfeited => harvestlock_escrow::Status::Forfeited,
+            Status::Disputed => harvestlock_escrow::Status::Disputed,
+            Status::SettledBySplit => harvestlock_escrow::Status::SettledBySplit,
+        }
+    }
+
     fn escrow_terms(env: &Env) -> harvestlock_escrow::CommitmentTerms {
         let t = terms(env);
         harvestlock_escrow::CommitmentTerms {
@@ -512,15 +645,19 @@ mod test {
             floor_price_per_unit: t.floor_price_per_unit,
             caller_bounty_bps: t.caller_bounty_bps,
             draft_expiry_secs: t.draft_expiry_secs,
+            break_clause: harvestlock_escrow::BreakClause {
+                enabled: t.break_clause.enabled,
+                cutoff_status: escrow_status(t.break_clause.cutoff_status),
+                penalty_bps_buyer: t.break_clause.penalty_bps_buyer,
+                penalty_bps_cooperative: t.break_clause.penalty_bps_cooperative,
+            },
         }
     }
 
     fn xdr<T: IntoVal<Env, Val>>(env: &Env, v: &T) -> std::vec::Vec<u8> {
         let val: Val = v.into_val(env);
-        ScVal::try_from_val(env, &val)
-            .unwrap()
-            .to_xdr(Limits::none())
-            .unwrap()
+        let scval = ScVal::try_from_val(env, &val).unwrap();
+        WriteXdr::to_xdr(&scval, Limits::none()).unwrap()
     }
 
     #[test]
@@ -617,6 +754,89 @@ mod test {
         assert!(
             result.is_err(),
             "expected runtime error for unregistered wasm_hash"
+        );
+    }
+
+    /// #496: `predict_address` matches the deterministic deploy address for
+    /// the derived salt, and is sensitive to parties, terms and nonce.
+    #[test]
+    fn predict_address_matches_derived_deploy_address_and_depends_on_inputs() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let nonce = BytesN::from_array(&env, &[9u8; 32]);
+        let t = terms(&env);
+
+        let predicted = factory.predict_address(&buyer, &cooperative, &t, &nonce);
+        let salt = env.as_contract(&factory_id, || {
+            FactoryContract::derive_salt(&env, &buyer, &cooperative, &t, &nonce)
+        });
+        let expected = env.as_contract(&factory_id, || {
+            env.deployer()
+                .with_current_contract(salt)
+                .deployed_address()
+        });
+        assert_eq!(predicted, expected);
+
+        // Different nonce, party or terms all move the predicted address.
+        let other_nonce = BytesN::from_array(&env, &[10u8; 32]);
+        assert_ne!(
+            predicted,
+            factory.predict_address(&buyer, &cooperative, &t, &other_nonce)
+        );
+        let other_buyer = Address::generate(&env);
+        assert_ne!(
+            predicted,
+            factory.predict_address(&other_buyer, &cooperative, &t, &nonce)
+        );
+        let mut other_terms = terms(&env);
+        other_terms.total_amount += 1;
+        assert_ne!(
+            predicted,
+            factory.predict_address(&buyer, &cooperative, &other_terms, &nonce)
+        );
+    }
+
+    /// #496: a retried deploy with the same parties, terms and nonce fails
+    /// with `FactoryError::AlreadyDeployed` before any deployment is tried.
+    #[test]
+    fn retried_deploy_fails_with_already_deployed() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let warehouse = Address::generate(&env);
+        let token = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+        let nonce = BytesN::from_array(&env, &[7u8; 32]);
+        let t = terms(&env);
+        let salt = env.as_contract(&factory_id, || {
+            FactoryContract::derive_salt(&env, &buyer, &cooperative, &t, &nonce)
+        });
+        env.as_contract(&factory_id, || {
+            env.storage()
+                .persistent()
+                .set(&FactoryDataKey::Deployed(salt), &true);
+        });
+
+        assert_eq!(
+            factory.try_deploy_and_initialize(
+                &BytesN::from_array(&env, &[0u8; 32]),
+                &nonce,
+                &buyer,
+                &cooperative,
+                &warehouse,
+                &token,
+                &t,
+                &meta(&env),
+                &None,
+                &None,
+            ),
+            Err(Ok(FactoryError::AlreadyDeployed))
         );
     }
 

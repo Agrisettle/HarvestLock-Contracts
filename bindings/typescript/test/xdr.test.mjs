@@ -5,6 +5,7 @@ import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { Client } from "../dist/index.js";
+import { xdr } from "@stellar/stellar-sdk";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE_DIR = resolve(__dirname, "../../../contracts/escrow/tests/fixtures/xdr");
@@ -43,6 +44,21 @@ test("initialize args (with oracle_config) round-trip byte equality", () => {
       delivery_window_secs: 10368000n,
       contracted_quantity: 1000,
       grade_price_bps: [10000, 9000, 7500],
+      floor_price_per_unit: 0n,
+      caller_bounty_bps: 0,
+      draft_expiry_secs: 0n,
+      break_clause: {
+        enabled: true,
+        cutoff_status: { tag: "ReadyForDelivery" },
+        penalty_bps_buyer: 250,
+        penalty_bps_cooperative: 500,
+      },
+    },
+    meta: {
+      crop: "MAIZE",
+      region: "KADUNA",
+      season: 2026,
+      agreement_hash: Buffer.alloc(32, 0x07),
     },
     oracle_config: {
       oracle_contract: ORACLE_CONTRACT,
@@ -50,6 +66,7 @@ test("initialize args (with oracle_config) round-trip byte equality", () => {
       max_age_secs: 300n,
       denominated_amount: 500000n,
     },
+    price_index_config: null,
   };
   const tsScVals = spec.funcArgsToScVals("initialize", args);
   const tsB64 = tsScVals.map((v) => v.toXDR("base64"));
@@ -81,8 +98,24 @@ test("initialize args (without oracle_config) round-trip byte equality", () => {
       delivery_window_secs: 10368000n,
       contracted_quantity: 1000,
       grade_price_bps: [10000, 9000, 7500],
+      floor_price_per_unit: 0n,
+      caller_bounty_bps: 0,
+      draft_expiry_secs: 0n,
+      break_clause: {
+        enabled: true,
+        cutoff_status: { tag: "ReadyForDelivery" },
+        penalty_bps_buyer: 250,
+        penalty_bps_cooperative: 500,
+      },
+    },
+    meta: {
+      crop: "MAIZE",
+      region: "KADUNA",
+      season: 2026,
+      agreement_hash: Buffer.alloc(32, 0x07),
     },
     oracle_config: null,
+    price_index_config: null,
   };
   const tsScVals = spec.funcArgsToScVals("initialize", args);
   const tsB64 = tsScVals.map((v) => v.toXDR("base64"));
@@ -152,6 +185,25 @@ test("Commitment mid-lifecycle round-trip byte equality", () => {
     dispute_pre_status: { tag: "Draft" },
     dispute_deadline: 0n,
     dispute_count: 0,
+    meta: {
+      crop: "MAIZE",
+      region: "KADUNA",
+      season: 2026,
+      agreement_hash: Buffer.alloc(32, 0x07),
+    },
+    previous_escrow: null,
+    floor_price_per_unit: 0n,
+    floor_topup_amount: 0n,
+    floor_topup_funded: false,
+    floor_topup_deadline: 0n,
+    caller_bounty_bps: 0,
+    draft_deadline: 0n,
+    break_clause: {
+      enabled: true,
+      cutoff_status: { tag: "ReadyForDelivery" },
+      penalty_bps_buyer: 250,
+      penalty_bps_cooperative: 500,
+    },
   };
 
   // Encode through spec using get_commitment output type.
@@ -165,5 +217,22 @@ test("Commitment mid-lifecycle round-trip byte equality", () => {
   // Decode Rust-produced XDR and re-encode.
   const native = spec.scValStrToNative(rust.xdr, ty);
   const reencoded = spec.nativeToScVal(native, ty).toXDR("base64");
+  assert.equal(reencoded, rust.xdr);
+});
+
+test("BreakClause round-trip byte equality", () => {
+  const rust = load("break_clause.json");
+  const udt = spec.findEntry("BreakClause").udtStructV0();
+  const value = {
+    enabled: true,
+    cutoff_status: { tag: "ReadyForDelivery" },
+    penalty_bps_buyer: 250,
+    penalty_bps_cooperative: 500,
+  };
+  const tsB64 = spec.nativeToStruct(value, udt).toXDR("base64");
+  assert.equal(tsB64, rust.xdr);
+
+  const native = spec.structToNative(xdr.ScVal.fromXDR(rust.xdr, "base64"), udt);
+  const reencoded = spec.nativeToStruct(native, udt).toXDR("base64");
   assert.equal(reencoded, rust.xdr);
 });

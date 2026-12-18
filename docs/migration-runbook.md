@@ -132,6 +132,16 @@ are the cooperative's money at that point), gas already spent, and the old
 instance's allocation ledger as a *live* record — it remains on-chain for audit
 but no function on the new instance reads it.
 
+### Stored-encoding break in #495
+
+The #495 packed-flags change alters how live `Commitment` values are stored
+(one `flags: u32` bitfield instead of nine boolean map keys). Because the
+contract has no upgrade path, this does not migrate live deals: an old
+instance keeps its old WASM and old storage encoding, while a newly created
+instance uses the new encoding. Point a new deal at a new instance as
+described in §4; do not expect a #495 build to read an old instance's stored
+entry directly.
+
 ## 5. What changes in the API
 
 Only one setting matters for this decision:

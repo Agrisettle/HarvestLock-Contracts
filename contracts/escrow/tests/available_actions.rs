@@ -140,6 +140,7 @@ fn oracle_world(denominated_amount: i128) -> World {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &Some(OracleConfig {

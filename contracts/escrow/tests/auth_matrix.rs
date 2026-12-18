@@ -290,6 +290,7 @@ fn initialize_requires_exactly_buyer() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -624,6 +625,7 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &Some(oracle_config),
@@ -844,6 +846,7 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &None,
     );

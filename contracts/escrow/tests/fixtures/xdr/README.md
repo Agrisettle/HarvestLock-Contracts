@@ -30,7 +30,8 @@ on either side.
 
 ## Files
 
-- `initialize_with_oracle.json` — all 13 `initialize` arguments, `oracle_config = Some`
-- `initialize_without_oracle.json` — all 13 `initialize` arguments, `oracle_config = None`
+- `initialize_with_oracle.json` — all 8 `initialize` arguments, `oracle_config = Some`, with an enabled `BreakClause` in `terms`
+- `initialize_without_oracle.json` — all 8 `initialize` arguments, `oracle_config = None`, with an enabled `BreakClause` in `terms`
 - `allocation_members.json` — a `Vec<AllocationMember>` (two members)
-- `commitment_mid_lifecycle.json` — a `Commitment` read back mid-lifecycle (`Delivered`)
+- `commitment_mid_lifecycle.json` — a `Commitment` read back mid-lifecycle (`Delivered`), including an enabled `BreakClause`
+- `break_clause.json` — a standalone `BreakClause` value (#497)

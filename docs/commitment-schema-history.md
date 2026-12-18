@@ -567,6 +567,36 @@ once by `initialize`.
 `get_price_index_base`, `claim_all_open_tranches`. `initialize` gains `meta`
 and `price_index_config` arguments.
 
+
+## 16. Next unreleased — packed commitment flags (#495) and break clause (#497)
+
+**Commitment storage encoding changed (not purely additive).** The public
+`Commitment` struct and `get_commitment` ABI are unchanged, but stored
+commitments are now written as a private `CommitmentRecord` whose nine boolean
+fields live in one `flags: u32` bitfield. The encrypted/persisted `ScMap` key
+set changes: the keys `advance1_claimed`, `advance1_expired`,
+`advance2_claimed`, `advance2_expired`, `remainder_funded`, `fx_resolved`,
+`fx_shortfall_funded`, `fx_quote_stale`, and `floor_topup_funded` are replaced
+by a single `flags` key. A WASM built before #495 cannot decode an entry
+written by this build, and this build cannot decode an old entry directly.
+There is still no upgrade path: old instances keep running their original WASM
+and new instances use the new encoding.
+
+**Terms and view:** `CommitmentTerms` gains `break_clause: BreakClause`
+(`enabled: bool`, `cutoff_status: Status`, `penalty_bps_buyer: u32`,
+`penalty_bps_cooperative: u32`); `CommitmentView` schema version is now `4`
+(#497).
+
+**Error — 3 added:** `NoBreakClause=88`, `BreakCutoffPassed=89`,
+`InvalidBreakClause=90`.
+
+**Function added:** `exercise_break(breaker)` — either party may exit at or
+before `break_clause.cutoff_status`, paying the agreed penalty to the
+counterparty and ending in `Status::Cancelled`.
+
+**Event added:** `BreakExercised { breaker, breaker_is_buyer, cutoff_status,
+penalty, returned_escrow }`.
+
 ## 15. Maintaining this file
 
 A new deployment that changes any of these five shapes needs a section here in

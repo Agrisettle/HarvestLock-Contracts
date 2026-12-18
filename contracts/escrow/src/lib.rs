@@ -732,6 +732,15 @@ pub enum Error {
     /// `lock` could not put the attached cover in force: its provider has not
     /// funded it, its season is over, or the premium transfer failed.
     CoverNotActivated = 87,
+    /// `exercise_break` called on a commitment initialized without a break
+    /// clause (#497).
+    NoBreakClause = 88,
+    /// `exercise_break` called after the commitment's status has moved past
+    /// the clause's `cutoff_status` (#497).
+    BreakCutoffPassed = 89,
+    /// `initialize` was given a break clause with a penalty over 10_000 bps or
+    /// a cutoff status that is not a pre-delivery lifecycle status (#497).
+    InvalidBreakClause = 90,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1629,6 +1638,255 @@ pub struct Commitment {
     /// which an unlocked `Draft` may be closed permissionlessly via
     /// `expire_draft` (#454). `0` means no draft expiry was configured.
     pub draft_deadline: u64,
+    /// Agreed break clause (#497); disabled by default.
+    pub break_clause: BreakClause,
+}
+
+/// Bit positions for [`CommitmentRecord::flags`]. Each predicate that used to
+/// be its own XDR `bool` field in instance storage is one bit here.
+const FLAG_ADVANCE1_CLAIMED: u32 = 1 << 0;
+const FLAG_ADVANCE1_EXPIRED: u32 = 1 << 1;
+const FLAG_ADVANCE2_CLAIMED: u32 = 1 << 2;
+const FLAG_ADVANCE2_EXPIRED: u32 = 1 << 3;
+const FLAG_REMAINDER_FUNDED: u32 = 1 << 4;
+const FLAG_FX_RESOLVED: u32 = 1 << 5;
+const FLAG_FX_SHORTFALL_FUNDED: u32 = 1 << 6;
+const FLAG_FX_QUOTE_STALE: u32 = 1 << 7;
+const FLAG_FLOOR_TOPUP_FUNDED: u32 = 1 << 8;
+
+/// Internal instance-storage shape for a commitment (#495).
+///
+/// This is the struct actually written under `DataKey::Commitment`. It has the
+/// same fields as [`Commitment`], except the nine lifecycle booleans are packed
+/// into one `u32` bitfield (`flags`). Every bit has a typed getter and setter
+/// below. [`Commitment`] remains the public ABI (returned by
+/// `get_commitment`), and [`CommitmentView`] is unchanged; [`Self::from_commitment`]
+/// and [`Self::into_commitment`] are the only translation points.
+///
+/// Migration note: a contract instance deployed from an older WASM stores the
+/// old map with nine boolean keys and no `flags` key. A newer WASM cannot
+/// decode that map into this struct (missing `flags` fails conversion). There
+/// is no admin/upgrade path, so instances keep the WASM they were deployed
+/// with; see `docs/commitment-schema-history.md` and
+/// `docs/migration-runbook.md`.
+#[contracttype]
+#[derive(Clone)]
+struct CommitmentRecord {
+    buyer: Address,
+    cooperative: Address,
+    warehouse_operator: Address,
+    token: Address,
+    total_amount: i128,
+    advance1_bps: u32,
+    advance2_bps: u32,
+    claim_window_secs: u64,
+    remainder_window_secs: u64,
+    status: Status,
+    created_at: u64,
+    delivery_deadline: u64,
+    advance1_deadline: u64,
+    advance2_deadline: u64,
+    remainder_deadline: u64,
+    contracted_quantity: u32,
+    grade_price_bps: Vec<u32>,
+    delivered_quantity: u32,
+    grade_index: u32,
+    settlement_bps: u32,
+    fx_adjusted_total: i128,
+    fx_recorded_price: i128,
+    fx_recorded_timestamp: u64,
+    fx_shortfall_amount: i128,
+    fx_shortfall_deadline: u64,
+    dispute_pre_status: Status,
+    dispute_deadline: u64,
+    dispute_count: u32,
+    meta: CommitmentMeta,
+    previous_escrow: Option<Address>,
+    floor_price_per_unit: i128,
+    floor_topup_amount: i128,
+    floor_topup_deadline: u64,
+    caller_bounty_bps: u32,
+    draft_deadline: u64,
+    break_clause: BreakClause,
+    /// Packed lifecycle booleans; see the `FLAG_*` constants above.
+    flags: u32,
+}
+
+impl CommitmentRecord {
+    fn advance1_claimed(&self) -> bool {
+        self.flags & FLAG_ADVANCE1_CLAIMED != 0
+    }
+    fn set_advance1_claimed(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_ADVANCE1_CLAIMED, value);
+    }
+    fn advance1_expired(&self) -> bool {
+        self.flags & FLAG_ADVANCE1_EXPIRED != 0
+    }
+    fn set_advance1_expired(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_ADVANCE1_EXPIRED, value);
+    }
+    fn advance2_claimed(&self) -> bool {
+        self.flags & FLAG_ADVANCE2_CLAIMED != 0
+    }
+    fn set_advance2_claimed(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_ADVANCE2_CLAIMED, value);
+    }
+    fn advance2_expired(&self) -> bool {
+        self.flags & FLAG_ADVANCE2_EXPIRED != 0
+    }
+    fn set_advance2_expired(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_ADVANCE2_EXPIRED, value);
+    }
+    fn remainder_funded(&self) -> bool {
+        self.flags & FLAG_REMAINDER_FUNDED != 0
+    }
+    fn set_remainder_funded(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_REMAINDER_FUNDED, value);
+    }
+    fn fx_resolved(&self) -> bool {
+        self.flags & FLAG_FX_RESOLVED != 0
+    }
+    fn set_fx_resolved(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_FX_RESOLVED, value);
+    }
+    fn fx_shortfall_funded(&self) -> bool {
+        self.flags & FLAG_FX_SHORTFALL_FUNDED != 0
+    }
+    fn set_fx_shortfall_funded(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_FX_SHORTFALL_FUNDED, value);
+    }
+    fn fx_quote_stale(&self) -> bool {
+        self.flags & FLAG_FX_QUOTE_STALE != 0
+    }
+    fn set_fx_quote_stale(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_FX_QUOTE_STALE, value);
+    }
+    fn floor_topup_funded(&self) -> bool {
+        self.flags & FLAG_FLOOR_TOPUP_FUNDED != 0
+    }
+    fn set_floor_topup_funded(&mut self, value: bool) {
+        self.flags = set_flag(self.flags, FLAG_FLOOR_TOPUP_FUNDED, value);
+    }
+
+    fn from_commitment(c: &Commitment) -> Self {
+        let mut record = Self {
+            buyer: c.buyer.clone(),
+            cooperative: c.cooperative.clone(),
+            warehouse_operator: c.warehouse_operator.clone(),
+            token: c.token.clone(),
+            total_amount: c.total_amount,
+            advance1_bps: c.advance1_bps,
+            advance2_bps: c.advance2_bps,
+            claim_window_secs: c.claim_window_secs,
+            remainder_window_secs: c.remainder_window_secs,
+            status: c.status,
+            created_at: c.created_at,
+            delivery_deadline: c.delivery_deadline,
+            advance1_deadline: c.advance1_deadline,
+            advance2_deadline: c.advance2_deadline,
+            remainder_deadline: c.remainder_deadline,
+            contracted_quantity: c.contracted_quantity,
+            grade_price_bps: c.grade_price_bps.clone(),
+            delivered_quantity: c.delivered_quantity,
+            grade_index: c.grade_index,
+            settlement_bps: c.settlement_bps,
+            fx_adjusted_total: c.fx_adjusted_total,
+            fx_recorded_price: c.fx_recorded_price,
+            fx_recorded_timestamp: c.fx_recorded_timestamp,
+            fx_shortfall_amount: c.fx_shortfall_amount,
+            fx_shortfall_deadline: c.fx_shortfall_deadline,
+            dispute_pre_status: c.dispute_pre_status,
+            dispute_deadline: c.dispute_deadline,
+            dispute_count: c.dispute_count,
+            meta: c.meta.clone(),
+            previous_escrow: c.previous_escrow.clone(),
+            floor_price_per_unit: c.floor_price_per_unit,
+            floor_topup_amount: c.floor_topup_amount,
+            floor_topup_deadline: c.floor_topup_deadline,
+            caller_bounty_bps: c.caller_bounty_bps,
+            draft_deadline: c.draft_deadline,
+            break_clause: c.break_clause.clone(),
+            flags: 0,
+        };
+        record.set_advance1_claimed(c.advance1_claimed);
+        record.set_advance1_expired(c.advance1_expired);
+        record.set_advance2_claimed(c.advance2_claimed);
+        record.set_advance2_expired(c.advance2_expired);
+        record.set_remainder_funded(c.remainder_funded);
+        record.set_fx_resolved(c.fx_resolved);
+        record.set_fx_shortfall_funded(c.fx_shortfall_funded);
+        record.set_fx_quote_stale(c.fx_quote_stale);
+        record.set_floor_topup_funded(c.floor_topup_funded);
+        record
+    }
+
+    fn into_commitment(self) -> Commitment {
+        let flags = self.flags;
+        let advance1_claimed = flags & FLAG_ADVANCE1_CLAIMED != 0;
+        let advance1_expired = flags & FLAG_ADVANCE1_EXPIRED != 0;
+        let advance2_claimed = flags & FLAG_ADVANCE2_CLAIMED != 0;
+        let advance2_expired = flags & FLAG_ADVANCE2_EXPIRED != 0;
+        let remainder_funded = flags & FLAG_REMAINDER_FUNDED != 0;
+        let fx_resolved = flags & FLAG_FX_RESOLVED != 0;
+        let fx_shortfall_funded = flags & FLAG_FX_SHORTFALL_FUNDED != 0;
+        let fx_quote_stale = flags & FLAG_FX_QUOTE_STALE != 0;
+        let floor_topup_funded = flags & FLAG_FLOOR_TOPUP_FUNDED != 0;
+        Commitment {
+            buyer: self.buyer,
+            cooperative: self.cooperative,
+            warehouse_operator: self.warehouse_operator,
+            token: self.token,
+            total_amount: self.total_amount,
+            advance1_bps: self.advance1_bps,
+            advance2_bps: self.advance2_bps,
+            claim_window_secs: self.claim_window_secs,
+            remainder_window_secs: self.remainder_window_secs,
+            status: self.status,
+            created_at: self.created_at,
+            delivery_deadline: self.delivery_deadline,
+            advance1_deadline: self.advance1_deadline,
+            advance1_claimed,
+            advance1_expired,
+            advance2_deadline: self.advance2_deadline,
+            advance2_claimed,
+            advance2_expired,
+            remainder_deadline: self.remainder_deadline,
+            remainder_funded,
+            contracted_quantity: self.contracted_quantity,
+            grade_price_bps: self.grade_price_bps,
+            delivered_quantity: self.delivered_quantity,
+            grade_index: self.grade_index,
+            settlement_bps: self.settlement_bps,
+            fx_resolved,
+            fx_adjusted_total: self.fx_adjusted_total,
+            fx_recorded_price: self.fx_recorded_price,
+            fx_recorded_timestamp: self.fx_recorded_timestamp,
+            fx_shortfall_amount: self.fx_shortfall_amount,
+            fx_shortfall_funded,
+            fx_shortfall_deadline: self.fx_shortfall_deadline,
+            fx_quote_stale,
+            dispute_pre_status: self.dispute_pre_status,
+            dispute_deadline: self.dispute_deadline,
+            dispute_count: self.dispute_count,
+            meta: self.meta,
+            previous_escrow: self.previous_escrow,
+            floor_price_per_unit: self.floor_price_per_unit,
+            floor_topup_amount: self.floor_topup_amount,
+            floor_topup_funded,
+            floor_topup_deadline: self.floor_topup_deadline,
+            caller_bounty_bps: self.caller_bounty_bps,
+            draft_deadline: self.draft_deadline,
+            break_clause: self.break_clause,
+        }
+    }
+}
+
+const fn set_flag(flags: u32, bit: u32, value: bool) -> u32 {
+    if value {
+        flags | bit
+    } else {
+        flags & !bit
+    }
 }
 
 /// The invariants the state machine is allowed to rely on (#225), every one
@@ -1756,6 +2014,9 @@ impl Commitment {
 /// see `docs/versioning.md` §2. Storage-only changes to [`Commitment`] do
 /// **not** bump it; that is the whole point of the view.
 ///
+/// **Version 4 (#497)**: adds `break_clause` to `CommitmentTerms`. Every
+/// existing field keeps its name and meaning.
+///
 /// **Version 2 (#270)**: `terms.delivery_deadline` became
 /// `terms.delivery_window_secs`, so the agreed-terms struct is literally
 /// the same type `initialize` accepts (named fields in both directions)
@@ -1770,7 +2031,7 @@ impl Commitment {
 /// `CommitmentTerms` (defaulting to `0`), and adds `floor_topup_amount`,
 /// `floor_topup_funded`, and `floor_topup_deadline` to `CommitmentFunding`.
 /// Every existing field keeps its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 3;
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 4;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -1839,6 +2100,55 @@ pub struct CommitmentTerms {
     /// Optional lifetime (in seconds) for an unlocked `Draft` commitment
     /// (#454). `0` disables draft expiry.
     pub draft_expiry_secs: u64,
+    /// Agreed break clause (#497). Disabled (no unilateral break) when
+    /// `break_clause.enabled == false`; see [`BreakClause`].
+    pub break_clause: BreakClause,
+}
+
+/// Pre-agreed unilateral break clause (#497).
+///
+/// Either party may call `exercise_break` while the commitment is still at or
+/// before `cutoff_status` (inclusive). The breaking party pays the
+/// counterparty a penalty in basis points of `total_amount`: the buyer's
+/// penalty comes out of the remaining escrow balance (capped at that
+/// balance), and the cooperative's penalty is transferred in from the
+/// cooperative's own token balance. The rest of the escrow returns to the
+/// buyer, and the commitment ends in `Status::Cancelled` with a
+/// [`BreakExercised`] event so reputation treats it as a break, not a
+/// default.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BreakClause {
+    /// `false` means no break clause was agreed. A disabled clause ignores the
+    /// other fields and makes `exercise_break` return `NoBreakClause`.
+    pub enabled: bool,
+    /// Latest lifecycle status at which a break is still allowed (inclusive).
+    /// Must be one of `Draft` through `ReadyForDelivery` when enabled.
+    pub cutoff_status: Status,
+    /// Penalty, in basis points of `total_amount`, paid by the buyer to the
+    /// cooperative when the buyer exercises the break. `0..=10_000`.
+    pub penalty_bps_buyer: u32,
+    /// Penalty, in basis points of `total_amount`, paid by the cooperative to
+    /// the buyer when the cooperative exercises the break. `0..=10_000`.
+    pub penalty_bps_cooperative: u32,
+}
+
+impl BreakClause {
+    /// A disabled break clause (no unilateral early-exit right).
+    pub const fn none() -> Self {
+        Self {
+            enabled: false,
+            cutoff_status: Status::Draft,
+            penalty_bps_buyer: 0,
+            penalty_bps_cooperative: 0,
+        }
+    }
+}
+
+impl Default for BreakClause {
+    fn default() -> Self {
+        Self::none()
+    }
 }
 
 /// One advance tranche's claim state. `deadline == 0` means not opened yet.
@@ -1982,6 +2292,7 @@ impl CommitmentView {
                 } else {
                     c.draft_deadline - c.created_at
                 },
+                break_clause: c.break_clause.clone(),
             },
             tranches: CommitmentTranches {
                 advance1: TrancheView {
@@ -2580,6 +2891,25 @@ pub struct CancelledWithUnwind {
     pub returned_escrow: i128,
 }
 
+/// Emitted by `exercise_break` when one party exits early under the agreed
+/// break clause (#497). The commitment ends in `Status::Cancelled`, and this
+/// event is the on-chain record that distinguishes a break from a default.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BreakExercised {
+    /// Party that exercised the break.
+    #[topic]
+    pub breaker: Address,
+    /// `true` when the breaker is the buyer, `false` when the cooperative.
+    pub breaker_is_buyer: bool,
+    /// The clause's cutoff status at exercise time.
+    pub cutoff_status: Status,
+    /// Penalty paid to the counterparty, in the settlement token's smallest unit.
+    pub penalty: i128,
+    /// Escrow balance returned to the buyer after the penalty.
+    pub returned_escrow: i128,
+}
+
 /// Emitted when a permissionless terminal expiry call pays a caller bounty
 /// out of the swept balance (#453). Not emitted when `caller_bounty_bps == 0`
 /// or when the computed bounty rounds to zero.
@@ -2762,6 +3092,7 @@ enum Method {
     RetryWithdrawal,
     AssignReceivable,
     RevokeReceivable,
+    ExerciseBreak,
 }
 
 impl Method {
@@ -2809,6 +3140,7 @@ impl Method {
             | Method::ExpireFxShortfallWindow => Some(&[Status::Delivered]),
             Method::Cancel
             | Method::CancelWithUnwind
+            | Method::ExerciseBreak
             | Method::ReassignBuyer
             | Method::TransferBuyer
             | Method::ReassignOperator => Some(PRE_DELIVERY),
@@ -4634,6 +4966,100 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// Unilateral early exit under the agreed break clause (#497).
+    ///
+    /// Callable by the buyer or the cooperative while the commitment's status
+    /// is at or before the clause's `cutoff_status` (inclusive) and before
+    /// delivery. The breaker authenticates by passing their own address.
+    ///
+    /// - **Buyer breaks**: `penalty_bps_buyer` of `total_amount` is paid from
+    ///   the remaining escrow balance to the cooperative (capped at that
+    ///   balance), and the rest returns to the buyer.
+    /// - **Cooperative breaks**: `penalty_bps_cooperative` of `total_amount` is
+    ///   transferred from the cooperative's own token balance into escrow and
+    ///   paid to the buyer, along with the entire remaining escrow balance.
+    ///
+    /// Effects before interactions: the status is set to `Cancelled` and saved
+    /// before any token transfer, then `BreakExercised` is published. Funds
+    /// are fully conserved: every unit in escrow leaves the contract on this
+    /// call.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is terminal or `Disputed`.
+    /// - [`Error::NoBreakClause`] — no break clause was agreed at `initialize`.
+    /// - [`Error::BreakCutoffPassed`] — status has moved past `cutoff_status`.
+    /// - [`Error::NotAParty`] — `breaker` is neither the buyer nor the cooperative.
+    pub fn exercise_break(env: Env, breaker: Address) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_exercise_break(&c, &breaker)?;
+        breaker.require_auth();
+
+        let bc = c.break_clause.clone();
+        let breaker_is_buyer = breaker == c.buyer;
+        let balance = Self::escrow_principal(&env, &c);
+        let (penalty, buyer_amount, coop_amount, returned_escrow) = if breaker_is_buyer {
+            let raw = Self::bps_amount(c.total_amount, bc.penalty_bps_buyer);
+            let penalty = raw.min(balance);
+            (penalty, balance - penalty, penalty, balance - penalty)
+        } else {
+            let penalty = Self::bps_amount(c.total_amount, bc.penalty_bps_cooperative);
+            (penalty, balance, penalty, balance)
+        };
+
+        // Effects before interaction — see `lock`'s comment for why.
+        Self::set_status(&env, &mut c, Status::Cancelled);
+        Self::save(&env, &c);
+
+        // The cooperative's penalty is new money the cooperative brings in;
+        // the buyer's penalty comes out of existing escrow. Either way the
+        // contract pays out everything it holds by the end of the call.
+        if !breaker_is_buyer && penalty > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &c.cooperative,
+                &env.current_contract_address(),
+                &penalty,
+            );
+        }
+        let mut legs = Vec::new(&env);
+        if breaker_is_buyer {
+            if buyer_amount > 0 {
+                legs.push_back(Self::leg(
+                    PayoutParty::Buyer,
+                    &c.buyer,
+                    buyer_amount,
+                    symbol_short!("brk_buy"),
+                ));
+            }
+            if coop_amount > 0 {
+                legs.push_back(Self::leg(
+                    PayoutParty::Cooperative,
+                    &c.cooperative,
+                    coop_amount,
+                    symbol_short!("brk_coop"),
+                ));
+            }
+        } else if balance + penalty > 0 {
+            legs.push_back(Self::leg(
+                PayoutParty::Buyer,
+                &c.buyer,
+                balance + penalty,
+                symbol_short!("brk_coop"),
+            ));
+        }
+        Self::disburse(&env, &c, legs);
+        BreakExercised {
+            breaker,
+            breaker_is_buyer,
+            cutoff_status: bc.cutoff_status,
+            penalty,
+            returned_escrow,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Returns the unwind schedule recorded by `cancel_with_unwind`, if any
     /// (#452).
     ///
@@ -6275,6 +6701,26 @@ impl EscrowContract {
             AuthParty::Anyone,
             ActionDeadline::None,
         );
+        if c.break_clause.enabled {
+            // Both parties may exercise the break, each authenticating as the
+            // breaker address they pass; reuse the existing Either-party hint.
+            let can_break = Self::require_status(&c, Method::ExerciseBreak).and_then(|_| {
+                let bc = &c.break_clause;
+                if Self::status_rank(c.status) > Self::status_rank(bc.cutoff_status) {
+                    Err(Error::BreakCutoffPassed)
+                } else {
+                    Ok(())
+                }
+            });
+            Self::push_action(
+                &env,
+                &mut actions,
+                can_break,
+                "exercise_break",
+                AuthParty::BuyerOrCooperative,
+                ActionDeadline::None,
+            );
+        }
         actions
     }
 
@@ -6389,7 +6835,8 @@ impl EscrowContract {
         Self::bump_instance_ttl(env);
         env.storage()
             .instance()
-            .get(&DataKey::Commitment)
+            .get::<_, CommitmentRecord>(&DataKey::Commitment)
+            .map(CommitmentRecord::into_commitment)
             .ok_or(Error::NotInitialized)
     }
 
@@ -6406,7 +6853,8 @@ impl EscrowContract {
     fn save(env: &Env, c: &Commitment) {
         #[cfg(any(test, feature = "testutils"))]
         c.check_invariants();
-        env.storage().instance().set(&DataKey::Commitment, c);
+        let record = CommitmentRecord::from_commitment(c);
+        env.storage().instance().set(&DataKey::Commitment, &record);
     }
 
     // -- shared guard predicates --
@@ -6701,6 +7149,43 @@ impl EscrowContract {
 
     fn can_cancel_with_unwind(c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::CancelWithUnwind)
+    }
+
+    /// Lifecycle ordering used only by the break-clause cutoff comparison.
+    /// `Disputed` and terminal statuses are sorted past every cutoff so they
+    /// can never accidentally satisfy `rank <= cutoff`.
+    fn status_rank(status: Status) -> u8 {
+        match status {
+            Status::Draft => 0,
+            Status::Locked => 1,
+            Status::Advance1Released => 2,
+            Status::CheckpointPassed => 3,
+            Status::Advance2Released => 4,
+            Status::ReadyForDelivery => 5,
+            Status::Delivered => 6,
+            Status::Disputed
+            | Status::Settled
+            | Status::Cancelled
+            | Status::Defaulted
+            | Status::Forfeited
+            | Status::SettledBySplit => u8::MAX,
+        }
+    }
+
+    fn can_exercise_break(c: &Commitment, breaker: &Address) -> Result<(), Error> {
+        Self::require_status(c, Method::ExerciseBreak)?;
+        let breaker = breaker.clone();
+        if breaker != c.buyer && breaker != c.cooperative {
+            return Err(Error::NotAParty);
+        }
+        let bc = &c.break_clause;
+        if !bc.enabled {
+            return Err(Error::NoBreakClause);
+        }
+        if Self::status_rank(c.status) > Self::status_rank(bc.cutoff_status) {
+            return Err(Error::BreakCutoffPassed);
+        }
+        Ok(())
     }
 
     fn can_reassign_buyer(c: &Commitment) -> Result<(), Error> {
@@ -7071,6 +7556,17 @@ impl EscrowContract {
         {
             return Err(Error::InvalidWindow);
         }
+        let bc = &terms.break_clause;
+        if bc.enabled {
+            if bc.penalty_bps_buyer > 10_000
+                || bc.penalty_bps_cooperative > 10_000
+                || !PRE_DELIVERY.contains(&bc.cutoff_status)
+            {
+                return Err(Error::InvalidBreakClause);
+            }
+        } else if bc.penalty_bps_buyer != 0 || bc.penalty_bps_cooperative != 0 {
+            return Err(Error::InvalidBreakClause);
+        }
         if let Some(oc) = oracle_config {
             if oc.max_age_secs == 0 {
                 return Err(Error::InvalidOracleConfig);
@@ -7112,6 +7608,7 @@ impl EscrowContract {
             floor_price_per_unit,
             caller_bounty_bps,
             draft_expiry_secs,
+            break_clause,
         } = terms;
         let created_at = env.ledger().timestamp();
         let draft_deadline = if draft_expiry_secs == 0 {
@@ -7164,6 +7661,7 @@ impl EscrowContract {
             floor_topup_deadline: 0,
             caller_bounty_bps,
             draft_deadline,
+            break_clause,
         };
         Self::save(env, &commitment);
         if let Some(oc) = oracle_config {

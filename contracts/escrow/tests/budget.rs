@@ -472,6 +472,7 @@ fn scene(with_oracle: bool) -> Scene {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        break_clause: Default::default(),
     };
     contract.initialize(
         &buyer,
@@ -574,6 +575,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -647,6 +649,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 100,
+            break_clause: Default::default(),
         };
         contract.initialize(
             &buyer,
@@ -798,6 +801,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 900,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         };
         contract.initialize(
             &buyer,
@@ -856,6 +860,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 900,
             caller_bounty_bps: 50,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         };
         contract.initialize(
             &buyer,
@@ -1054,6 +1059,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(

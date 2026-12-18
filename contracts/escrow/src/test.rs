@@ -114,6 +114,7 @@ fn cannot_initialize_twice() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&s.env),
         &None,
@@ -167,6 +168,7 @@ fn initialize_allows_buyer_cooperative_and_warehouse_to_be_one_address() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -223,6 +225,7 @@ fn zero_total_amount_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -261,6 +264,7 @@ fn zero_claim_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -299,6 +303,7 @@ fn zero_remainder_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -337,6 +342,7 @@ fn zero_delivery_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -375,6 +381,7 @@ fn advance_bps_over_10000_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -415,6 +422,7 @@ fn max_total_amount_is_accepted_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -461,6 +469,7 @@ fn total_amount_over_max_is_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -613,17 +622,19 @@ fn set_oracle_config_for_size_measurement(s: &Setup, config: &OracleConfig) {
 
 fn set_grade_schedule_for_size_measurement(s: &Setup, schedule: Vec<u32>) {
     s.env.as_contract(&s.contract.address, || {
-        let mut commitment: Commitment = s
+        let record: CommitmentRecord = s
             .env
             .storage()
             .instance()
             .get(&DataKey::Commitment)
             .expect("the initialized commitment must exist");
+        let mut commitment = record.into_commitment();
         commitment.grade_price_bps = schedule;
+        let record = CommitmentRecord::from_commitment(&commitment);
         s.env
             .storage()
             .instance()
-            .set(&DataKey::Commitment, &commitment);
+            .set(&DataKey::Commitment, &record);
     });
 }
 
@@ -1056,6 +1067,7 @@ fn setup_with_oracle_denomination(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1147,6 +1159,7 @@ fn oracle_rate_fails_when_the_oracle_has_never_quoted_this_asset() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1222,6 +1235,7 @@ fn initialize_rejects_a_zero_max_age_secs_oracle_config() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1273,6 +1287,7 @@ fn try_initialize_with_denominated_amount(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1456,6 +1471,7 @@ fn resolve_fx_with_token_decimals(token_decimals: u32, total_amount: i128) -> Se
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -3125,6 +3141,7 @@ fn initialize_rejects_zero_contracted_quantity() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -3163,6 +3180,7 @@ fn initialize_rejects_empty_grade_schedule() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -3201,6 +3219,7 @@ fn initialize_rejects_a_grade_priced_over_10000_bps() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -3244,6 +3263,7 @@ fn initialize_rejects_a_grade_schedule_over_max_entries() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -3287,6 +3307,7 @@ fn initialize_accepts_a_grade_schedule_at_max_entries() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -5976,6 +5997,7 @@ fn advance_bps_summing_to_exactly_10000_is_accepted_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -7207,6 +7229,7 @@ mod oracle_identity_rate_differential {
                 floor_price_per_unit: 0,
                 caller_bounty_bps: 0,
                 draft_expiry_secs: 0,
+                break_clause: Default::default(),
             },
             &test_meta(&env),
             &oracle_config,
@@ -7422,7 +7445,7 @@ fn metadata_is_set_at_initialize_exposed_in_view_and_event() {
     assert_eq!(s.contract.get_commitment().meta, expected);
     let view = s.contract.get_commitment_view();
     assert_eq!(view.meta, expected);
-    assert_eq!(view.schema_version, 3);
+    assert_eq!(view.schema_version, 4);
 }
 
 #[test]
@@ -7483,6 +7506,7 @@ fn setup_with_price_index(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,
@@ -7565,6 +7589,7 @@ fn initialize_rejects_invalid_price_index_config() {
                 floor_price_per_unit: 0,
                 caller_bounty_bps: 0,
                 draft_expiry_secs: 0,
+                break_clause: Default::default(),
             },
             &test_meta(&env),
             &None,
@@ -7700,6 +7725,7 @@ fn missing_index_quote_at_settlement_falls_back_to_fixed_price() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            break_clause: Default::default(),
         },
         &test_meta(&env),
         &None,

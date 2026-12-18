@@ -1,5 +1,6 @@
 use harvestlock_escrow::{
-    AllocationMember, CommitmentMeta, CommitmentTerms, OracleConfig, PriceIndexConfig, Status,
+    AllocationMember, BreakClause, CommitmentMeta, CommitmentTerms, OracleConfig, PriceIndexConfig,
+    Status,
 };
 use soroban_sdk::xdr::{Limits, ScVal, WriteXdr};
 use soroban_sdk::{
@@ -76,6 +77,25 @@ fn test_generate_xdr_fixtures() {
 
     let grade_prices = SdkVec::from_array(&env, [10000u32, 9000u32, 7500u32]);
 
+    let break_clause = BreakClause {
+        enabled: true,
+        cutoff_status: Status::ReadyForDelivery,
+        penalty_bps_buyer: 250,
+        penalty_bps_cooperative: 500,
+    };
+    let scval_break = ScVal::try_from_val(
+        &env,
+        &<BreakClause as IntoVal<Env, Val>>::into_val(&break_clause, &env),
+    )
+    .unwrap();
+    write_fixture(
+        "break_clause.json",
+        &format!(
+            "{{\"type\":\"BreakClause\",\"xdr\":\"{}\"}}",
+            to_b64(&scval_break)
+        ),
+    );
+
     // ------------------------------------------------------------------
     // 1. Full initialize argument vector, WITH oracle_config.
     // ------------------------------------------------------------------
@@ -91,6 +111,7 @@ fn test_generate_xdr_fixtures() {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        break_clause: break_clause.clone(),
     };
 
     let args_with_oracle: [Val; 8] = [
@@ -234,6 +255,7 @@ fn test_generate_xdr_fixtures() {
         floor_topup_deadline: 0,
         caller_bounty_bps: 0,
         draft_deadline: 0,
+        break_clause: break_clause.clone(),
     };
     let scval_commitment = ScVal::try_from_val(
         &env,

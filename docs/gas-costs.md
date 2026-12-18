@@ -1165,3 +1165,25 @@ wire this command into `.github/workflows/test.yml`.
 ## Supply-Chain Health
 
 `cargo deny check advisories bans` runs in CI to catch yanked or unmaintained dependencies. See `deny.toml` for configuration. As of this writing, the dependency tree is minimal (`soroban-sdk = "29.0.1"` only) and passes all checks cleanly.
+
+## Issue #495 — packed `Commitment` flags (test-host measurement)
+
+The #495 change packs the nine `Commitment` boolean fields into a private
+`flags: u32` bitfield while keeping the public `Commitment` ABI and
+`get_commitment_view` shape unchanged. These are **test-host** measurements
+from `contracts/escrow/tests/resource_limits.rs` (initialize with 16 grades),
+not a Testnet fee session:
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Ledger entry bytes | 2,160 | 2,076 | -84 |
+| Write bytes | 2,232 | 2,148 | -84 |
+| CPU instructions | 243,365 | 236,770 | -6,595 |
+| Memory bytes | 134,720 | 131,498 | -3,222 |
+
+Using the network fee inputs cited above (875 stroops/KB write and 7 Stroops
+per 10,000 CPU instructions), the 84-byte write reduction and ~6.6k CPU
+reduction estimate roughly **78 stroops** less resource fee per initialize
+write on the test host. This is an estimate, not a measured Testnet fee; no
+Testnet deployment was run for #495.
+
