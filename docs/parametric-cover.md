@@ -69,7 +69,7 @@ appeal. No production oracle exists yet; the tests use a mock.
 - **Basis risk.** The index can trigger when a farm did fine, or not trigger
   when it failed. The payout follows the index in both cases.
 - **Who funds cover.** `provider` is an address, so a reinsurer, a donor-funded
-  pool or a mutual can fill the role, and `premium` can be 0. Which of them the
-  pilot should use is
-  [#436](https://github.com/Agrisettle/HarvestLock-Contracts/issues/436), and
-  that decision comes before this is used with real money.
+  pool or a mutual can fill the role, and `premium` can be 0. The contract does
+  not choose. [`drought-cover-funding.md`](./drought-cover-funding.md) (#436)
+  recommends a capped donor-funded pool with a buyer-paid premium for the pilot,
+  and lists what is open before this is used with real money.
