@@ -570,6 +570,9 @@ fn a_second_dispute_starts_a_fresh_vote() {
 
 #[test]
 fn panel_configuration_is_validated() {
+    // Literals, so a changed limit cannot pass by being compared with itself.
+    assert_eq!(MAX_PANEL_ARBITERS, 7);
+    assert_eq!(MAX_PANEL_WINDOW_SECS, 2_592_000); // 30 days
     let w = world(1_500, 2_000);
     let a = Address::generate(&w.env);
     let b = Address::generate(&w.env);

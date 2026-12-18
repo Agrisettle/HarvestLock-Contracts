@@ -858,6 +858,12 @@ fn disputed_state_blocks_all_mutators_except_dispute_resolution() {
 // §16 — Source guard: every status-gated function has an InvalidState return
 // ---------------------------------------------------------------------------
 
+/// Up to `len` bytes of `src` from `pos`, shortened if the cut would split a
+/// multi-byte character. Where the cut lands depends on line endings too.
+fn source_window(src: &str, pos: usize, len: usize) -> &str {
+    &src[pos..src.floor_char_boundary(pos + len)]
+}
+
 /// A status guard is either a literal `Error::InvalidState`, a call into the
 /// status table (`require_status`, which returns `InvalidState`), or a call
 /// to a `Self::can_*` precondition helper that itself holds one of those.
@@ -871,7 +877,7 @@ fn has_status_guard(src: &str, window: &str) -> bool {
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
             .collect();
         src.find(&format!("fn {name}(")).is_some_and(|pos| {
-            let body = &src[pos..(pos + 1500).min(src.len())];
+            let body = source_window(src, pos, 1500);
             body.contains("Error::InvalidState") || body.contains("require_status(")
         })
     })
@@ -931,7 +937,7 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
             .find(fn_sig)
             .unwrap_or_else(|| panic!("function `{fn_sig}` not found in src/lib.rs"));
         // Scan 1500 chars — large enough for even the longest function body.
-        let window = &SRC[pos..(pos + 1500).min(SRC.len())];
+        let window = source_window(SRC, pos, 1500);
         assert!(
             has_status_guard(SRC, window),
             "`{fn_sig}` must have an InvalidState guard in its body \
@@ -945,7 +951,7 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         let pos = SRC
             .find(fn_sig)
             .unwrap_or_else(|| panic!("{fn_sig} not found"));
-        let window = &SRC[pos..(pos + 300).min(SRC.len())];
+        let window = source_window(SRC, pos, 300);
         assert!(
             window.contains("flag_dispute_internal"),
             "`{fn_sig}` must delegate to flag_dispute_internal for its status guard"
@@ -955,7 +961,7 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         .find("fn flag_dispute_internal(")
         .expect("flag_dispute_internal not found");
     assert!(
-        has_status_guard(SRC, &SRC[pos..(pos + 300).min(SRC.len())]),
+        has_status_guard(SRC, source_window(SRC, pos, 300)),
         "flag_dispute_internal must have an InvalidState guard"
     );
 
@@ -966,7 +972,7 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         let pos = SRC
             .find(fn_sig)
             .unwrap_or_else(|| panic!("{fn_sig} not found"));
-        let window = &SRC[pos..(pos + 200).min(SRC.len())];
+        let window = source_window(SRC, pos, 200);
         assert!(
             window.contains("open_tranche"),
             "`{fn_sig}` must delegate to open_tranche for its status guard"
@@ -976,7 +982,7 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         .find("fn open_tranche(")
         .expect("open_tranche not found");
     assert!(
-        has_status_guard(SRC, &SRC[pos..(pos + 300).min(SRC.len())]),
+        has_status_guard(SRC, source_window(SRC, pos, 300)),
         "open_tranche must have an InvalidState guard (used by release_advance_1/2)"
     );
 }
