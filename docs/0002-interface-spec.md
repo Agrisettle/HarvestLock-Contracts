@@ -1268,11 +1268,11 @@ settlement units. Selecting the feed does not convert between bases.
 
 ---
 
-### 47. `get_receivable_view`
+### 74. `get_receivable_view`
 
 ```json
 {
-  "name": "get_receivable",
+  "name": "get_receivable_view",
   "args": [],
   "returns": "Result<Receivable, Error>",
   "errors": ["NotInitialized"],
@@ -1295,7 +1295,7 @@ settlement units. Selecting the feed does not convert between bases.
 
 ---
 
-### 48. `set_buyer_approval`
+### 75. `set_buyer_approval`
 
 ```json
 {
@@ -1315,7 +1315,7 @@ settlement units. Selecting the feed does not convert between bases.
 
 ---
 
-### 49. `is_buyer_approved`
+### 76. `is_buyer_approved`
 
 ```json
 {
@@ -1334,7 +1334,7 @@ settlement units. Selecting the feed does not convert between bases.
 
 ---
 
-### 50. `transfer_buyer`
+### 77. `transfer_buyer`
 
 ```json
 {
@@ -1353,7 +1353,7 @@ settlement units. Selecting the feed does not convert between bases.
 
 ---
 
-### 51. `set_cover`
+### 78. `set_cover`
 
 ```json
 {
@@ -1372,7 +1372,7 @@ settlement units. Selecting the feed does not convert between bases.
 
 ---
 
-### 52. `get_cover`
+### 79. `get_cover`
 
 ```json
 {
@@ -1391,12 +1391,12 @@ settlement units. Selecting the feed does not convert between bases.
 
 ## Summary
 
-| Total Methods | 73 public methods |
+| Total Methods | 79 public methods |
 |---|---|
-| Auth-gated | 36 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 37 methods are permissionless reads or state transitions that don't require auth |
+| Auth-gated | 39 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 40 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
-| Error variants | 84 distinct `Error` variants across all methods |
+| Error variants | 85 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
