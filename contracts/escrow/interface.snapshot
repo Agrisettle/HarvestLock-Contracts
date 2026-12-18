@@ -43,6 +43,7 @@ error Error::InvalidGradeSchedule = 19
 error Error::InvalidOracleConfig = 24
 error Error::InvalidQuantity = 18
 error Error::InvalidState = 3
+error Error::InvalidTranche = 50
 error Error::InvalidWindow = 6
 error Error::LockAfterDeliveryDeadline = 47
 error Error::NoFxShortfall = 31
@@ -60,6 +61,7 @@ error Error::RemainderAlreadyFunded = 13
 error Error::RemainderNotFunded = 16
 error Error::RemainderWindowNotPassed = 15
 error Error::RemainderWindowPassed = 14
+error Error::TrancheCapReached = 49
 error Error::TrancheUnresolved = 12
 error Error::ZeroAmount = 5
 event AllocationRecorded(topics: [allocation_recorded]; member_count: u32 @data, total_share_bps: u32 @data; data: map)
@@ -74,10 +76,13 @@ event OracleConfigReplaced(topics: [oracle_config_replaced]; new_oracle_contract
 event Payout(topics: [payout]; reason: Symbol @topic, to: Address @data, amount: i128 @data; data: map)
 event RemainderFunded(topics: [remainder_funded]; from: Address @data, amount: i128 @data; data: map)
 event StatusChanged(topics: [status_changed]; from: Status @topic, to: Status @topic; data: map)
+event TrancheAdded(topics: [tranche_added]; tranche: u32 @topic, bps: u32 @data, amount: i128 @data, deadline: u64 @data; data: map)
 event TrancheClaimed(topics: [tranche_claimed]; tranche: u32 @topic, to: Address @data, amount: i128 @data; data: map)
 event TrancheReclaimed(topics: [tranche_reclaimed]; tranche: u32 @topic, to: Address @data, amount: i128 @data; data: map)
+fn add_tranche(bps: u32, claim_window_secs: u64) -> Result<u32, Error>
 fn available_actions() -> Vec<Action>
 fn cancel() -> Result<(), Error>
+fn claim_advance(tranche: u32) -> Result<(), Error>
 fn claim_advance_1() -> Result<(), Error>
 fn claim_advance_2() -> Result<(), Error>
 fn confirm_delivery(delivered_quantity: u32, grade_index: u32) -> Result<(), Error>
@@ -100,6 +105,7 @@ fn mark_checkpoint() -> Result<(), Error>
 fn oracle_rate() -> Result<OracleRate, Error>
 fn ready_for_delivery() -> Result<(), Error>
 fn reassign_buyer(new_buyer: Address) -> Result<(), Error>
+fn reclaim_advance(tranche: u32) -> Result<(), Error>
 fn reclaim_advance_1() -> Result<(), Error>
 fn reclaim_advance_2() -> Result<(), Error>
 fn reclaim_on_nondelivery() -> Result<(), Error>
@@ -178,6 +184,7 @@ struct CommitmentTerms.remainder_window_secs: u64
 struct CommitmentTerms.total_amount: i128
 struct CommitmentTranches.advance1: TrancheView
 struct CommitmentTranches.advance2: TrancheView
+struct CommitmentTranches.extra: Vec<ExtraTrancheView>
 struct CommitmentView.created_at: u64
 struct CommitmentView.delivery: CommitmentDelivery
 struct CommitmentView.dispute: CommitmentDispute
@@ -188,6 +195,14 @@ struct CommitmentView.schema_version: u32
 struct CommitmentView.status: Status
 struct CommitmentView.terms: CommitmentTerms
 struct CommitmentView.tranches: CommitmentTranches
+struct ExtraTranche.bps: u32
+struct ExtraTranche.claimed: bool
+struct ExtraTranche.deadline: u64
+struct ExtraTranche.expired: bool
+struct ExtraTrancheView.bps: u32
+struct ExtraTrancheView.claimed: bool
+struct ExtraTrancheView.deadline: u64
+struct ExtraTrancheView.expired: bool
 struct OracleConfig.denominated_amount: i128
 struct OracleConfig.max_age_secs: u64
 struct OracleConfig.oracle_contract: Address

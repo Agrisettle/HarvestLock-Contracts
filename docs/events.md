@@ -68,6 +68,7 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `payout` | `AAAADwAAAAZwYXlvdXQAAA==` |
 | `tranche_claimed` | `AAAADwAAAA90cmFuY2hlX2NsYWltZWQA` |
 | `tranche_reclaimed` | `AAAADwAAABF0cmFuY2hlX3JlY2xhaW1lZAAAAA==` |
+| `tranche_added` | `AAAADwAAAA10cmFuY2hlX2FkZGVkAAAA` |
 | `remainder_funded` | `AAAADwAAABByZW1haW5kZXJfZnVuZGVk` |
 | `fx_shortfall_funded` | `AAAADwAAABNmeF9zaG9ydGZhbGxfZnVuZGVkAA==` |
 | `buyer_reassigned` | `AAAADwAAABBidXllcl9yZWFzc2lnbmVk` |
@@ -117,8 +118,9 @@ indexed topic you want to narrow.
 | --- | --- | --- |
 | `status_changed` | every status transition via `set_status` | `lock`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `flag_dispute`, `resolve_dispute`, `expire_dispute_window` |
 | `payout` | `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window` | after each non-zero transfer to a party |
-| `tranche_claimed` | `claim_advance_1`, `claim_advance_2` | after the tranche transfer |
-| `tranche_reclaimed` | `reclaim_advance_1`, `reclaim_advance_2` | after the refund transfer |
+| `tranche_added` | `add_tranche` | after the consented tranche deposit enters escrow and its window opens |
+| `tranche_claimed` | `claim_advance_1`, `claim_advance_2`, `claim_advance` | after the tranche transfer |
+| `tranche_reclaimed` | `reclaim_advance_1`, `reclaim_advance_2`, `reclaim_advance` | after the refund transfer |
 | `remainder_funded` | `fund_remainder` | after the second deposit |
 | `fx_shortfall_funded` | `fund_fx_shortfall` | after the FX top-up |
 | `buyer_reassigned` | `reassign_buyer` | after the buyer address changes |
@@ -174,16 +176,23 @@ shortfall refund).
 
 - RPC filter (all): `topics: [["AAAADwAAAAZwYXlvdXQAAA=="]]`
 
+### `tranche_added`
+
+- Topics: `[symbol("tranche_added"), tranche: u32 @topic]` (`3`, `4`, ...)
+- Data: `{ bps: u32, amount: i128, deadline: u64 }`
+- Emitted by `add_tranche` after the buyer's funding transfer and window open.
+- RPC filter (all): `topics: [["AAAADwAAAA10cmFuY2hlX2FkZGVkAAAA"]]`
+
 ### `tranche_claimed`
 
-- Topics: `[symbol("tranche_claimed"), tranche: u32 @topic]` (`1` or `2`)
+- Topics: `[symbol("tranche_claimed"), tranche: u32 @topic]` (`1`, `2`, or an added tranche index)
 - Data: `{ to: Address, amount: i128 }`
 - Emitted by `claim_advance_1` / `claim_advance_2` after the transfer.
 - RPC filter (all): `topics: [["AAAADwAAAA90cmFuY2hlX2NsYWltZWQA"]]`
 
 ### `tranche_reclaimed`
 
-- Topics: `[symbol("tranche_reclaimed"), tranche: u32 @topic]` (`1` or `2`)
+- Topics: `[symbol("tranche_reclaimed"), tranche: u32 @topic]` (`1`, `2`, or an added tranche index)
 - Data: `{ to: Address, amount: i128 }`
 - Emitted by `reclaim_advance_1` / `reclaim_advance_2` after the refund.
 - RPC filter (all): `topics: [["AAAADwAAABF0cmFuY2hlX3JlY2xhaW1lZAAAAA=="]]`

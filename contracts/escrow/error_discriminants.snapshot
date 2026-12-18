@@ -64,3 +64,5 @@ OracleTimestampInFuture = 45
 OracleUnavailable = 46
 LockAfterDeliveryDeadline = 47
 DeliveryDeadlineNotExtended = 48
+TrancheCapReached = 49
+InvalidTranche = 50

@@ -247,6 +247,14 @@ pub const MAX_TOTAL_AMOUNT: i128 = i128::MAX / 10_000;
 /// See `Error::DisputeCapReached`.
 pub const MAX_DISPUTE_FLAGS: u32 = 3;
 
+/// Maximum total number of advance tranches a commitment may hold, including
+/// the two fixed tranches agreed at `initialize` and any consented tranches
+/// added mid-season via `add_tranche` (#440). Four leaves room for two
+/// mid-season top-ups while keeping every per-tranche loop in `settle`,
+/// `resolve_fx_shortfall`, `available_actions` and `get_commitment_view`
+/// bounded and cheap. See `Error::TrancheCapReached`.
+pub const MAX_TRANCHES: u32 = 4;
+
 /// The lifecycle state of a commitment. Advances monotonically through the
 /// main sequence; `Disputed` is a re-entrant pause; `Settled`, `Cancelled`,
 /// `Defaulted`, and `Forfeited` are terminal states from which no further
@@ -534,6 +542,13 @@ pub enum Error {
     /// `extend_delivery_deadline` was asked to move the deadline backwards
     /// or leave it unchanged.
     DeliveryDeadlineNotExtended = 48,
+    /// `add_tranche` would push the commitment past [`MAX_TRANCHES`] total
+    /// advance tranches.
+    TrancheCapReached = 49,
+    /// `claim_advance` or `reclaim_advance` named a tranche index that does
+    /// not exist on this commitment. Tranches are 1-based: 1 and 2 are the
+    /// fixed tranches from `initialize`, and 3+ are added by `add_tranche`.
+    InvalidTranche = 50,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -552,6 +567,11 @@ pub enum DataKey {
     /// Present only when `initialize`'s `oracle_config` was `Some` —
     /// absence means this commitment needs no currency conversion.
     OracleConfig,
+    /// Present only once `add_tranche` has appended at least one mid-season
+    /// tranche (#440). Stores a `Vec<ExtraTranche>` in the same instance
+    /// entry as `Commitment`, so it shares the instance TTL. Absence means
+    /// the commitment has only its two fixed tranches.
+    ExtraTranches,
 }
 
 /// Which Reflector oracle instance and asset symbol `oracle_rate` and
@@ -1021,7 +1041,12 @@ impl Commitment {
 /// must recompute the absolute deadline as `created_at +
 /// terms.delivery_window_secs`; that is the only field whose meaning
 /// moved, and every other field kept its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 2;
+///
+/// **Version 3 (#440)**: `tranches.extra` was added to carry consented
+/// mid-season tranches added by `add_tranche`. It is empty for a commitment
+/// that never called `add_tranche`, so existing version-2 fields keep their
+/// exact meanings.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 3;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -1088,11 +1113,45 @@ pub struct TrancheView {
     pub expired: bool,
 }
 
+/// A consented mid-season advance tranche added by `add_tranche` (#440).
+/// Its claim window opens immediately when the tranche is added and its
+/// principal is transferred from the buyer into escrow in the same call.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraTranche {
+    /// Basis points of `total_amount` this tranche pays on claim. Together
+    /// with the two fixed tranches and every other extra tranche this stays
+    /// at or below 10_000.
+    pub bps: u32,
+    /// Last ledger timestamp on which the cooperative can claim. Same
+    /// inclusive-claim / strict-reclaim boundary convention as the fixed
+    /// tranches.
+    pub deadline: u64,
+    /// `true` once the cooperative has claimed this tranche.
+    pub claimed: bool,
+    /// `true` once the buyer has reclaimed this lapsed tranche.
+    pub expired: bool,
+}
+
+/// Read-model shape for one extra tranche: its bps plus the same claim state
+/// the fixed tranches expose.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraTrancheView {
+    pub bps: u32,
+    pub deadline: u64,
+    pub claimed: bool,
+    pub expired: bool,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitmentTranches {
     pub advance1: TrancheView,
     pub advance2: TrancheView,
+    /// Additional consented tranches, in the order they were added by
+    /// `add_tranche` (tranche numbers 3, 4, ...).
+    pub extra: Vec<ExtraTrancheView>,
 }
 
 /// Two-phase funding state: the deposit is escrowed by `lock`, the remainder
@@ -1178,7 +1237,12 @@ impl CommitmentView {
     /// a second source of truth. Kept private: the only supported construction
     /// path is the contract's own `get_commitment_view`, so no client can
     /// build a view that disagrees with stored state.
-    fn from_commitment(c: &Commitment, oracle_configured: bool) -> Self {
+    fn from_commitment(
+        env: &Env,
+        c: &Commitment,
+        oracle_configured: bool,
+        extra_tranches: &Vec<ExtraTranche>,
+    ) -> Self {
         Self {
             schema_version: COMMITMENT_VIEW_SCHEMA_VERSION,
             status: c.status,
@@ -1214,6 +1278,18 @@ impl CommitmentView {
                     deadline: c.advance2_deadline,
                     claimed: c.advance2_claimed,
                     expired: c.advance2_expired,
+                },
+                extra: {
+                    let mut out = Vec::new(env);
+                    for t in extra_tranches.iter() {
+                        out.push_back(ExtraTrancheView {
+                            bps: t.bps,
+                            deadline: t.deadline,
+                            claimed: t.claimed,
+                            expired: t.expired,
+                        });
+                    }
+                    out
                 },
             },
             funding: CommitmentFunding {
@@ -1319,6 +1395,19 @@ pub struct TrancheReclaimed {
     pub tranche: u32,
     pub to: Address,
     pub amount: i128,
+}
+
+/// Emitted by `add_tranche` after a consented mid-season tranche is funded
+/// into escrow and its claim window opens (#440). `tranche` is its 1-based
+/// index (3, 4, ...).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TrancheAdded {
+    #[topic]
+    pub tranche: u32,
+    pub bps: u32,
+    pub amount: i128,
+    pub deadline: u64,
 }
 
 /// Emitted by `fund_remainder` after the buyer's second deposit lands (#202).
@@ -1510,6 +1599,9 @@ enum Method {
     ReleaseAdvance2,
     ClaimAdvance2,
     ReclaimAdvance2,
+    AddTranche,
+    ClaimExtraTranche,
+    ReclaimExtraTranche,
     ReadyForDelivery,
     FundRemainder,
     ExpireRemainderWindow,
@@ -1549,7 +1641,10 @@ impl Method {
             Method::ClaimAdvance1
             | Method::ReclaimAdvance1
             | Method::ClaimAdvance2
-            | Method::ReclaimAdvance2 => None,
+            | Method::ReclaimAdvance2
+            | Method::ClaimExtraTranche
+            | Method::ReclaimExtraTranche => None,
+            Method::AddTranche => Some(LOCKED_THROUGH_READY),
             Method::FundRemainder | Method::ExpireRemainderWindow | Method::ConfirmDelivery => {
                 Some(&[Status::ReadyForDelivery])
             }
@@ -2101,7 +2196,7 @@ impl EscrowContract {
     /// - `AlreadyExpired` — tranche 1 has already been reclaimed by the buyer.
     /// - `ClaimWindowPassed` — `now > advance1_deadline`; the window has closed.
     pub fn claim_advance_1(env: Env) -> Result<(), Error> {
-        Self::claim_tranche(&env, Tranche::One)
+        Self::claim_tranche_by_index(&env, 1)
     }
 
     /// Buyer reclaims tranche 1, if the window has passed unclaimed.
@@ -2126,7 +2221,7 @@ impl EscrowContract {
     /// - `ClaimWindowNotPassed` — `now <= advance1_deadline`; the cooperative's
     ///   claim window is still open.
     pub fn reclaim_advance_1(env: Env) -> Result<(), Error> {
-        Self::reclaim_tranche(&env, Tranche::One)
+        Self::reclaim_tranche_by_index(&env, 1)
     }
 
     /// Advance1Released -> CheckpointPassed. Requires the warehouse
@@ -2190,7 +2285,7 @@ impl EscrowContract {
     /// - `AlreadyExpired` — tranche 2 has already been reclaimed by the buyer.
     /// - `ClaimWindowPassed` — `now > advance2_deadline`; the window has closed.
     pub fn claim_advance_2(env: Env) -> Result<(), Error> {
-        Self::claim_tranche(&env, Tranche::Two)
+        Self::claim_tranche_by_index(&env, 2)
     }
 
     /// Buyer reclaims tranche 2, if the window has passed unclaimed.
@@ -2210,7 +2305,106 @@ impl EscrowContract {
     /// - `ClaimWindowNotPassed` — `now <= advance2_deadline`; the cooperative's
     ///   claim window is still open.
     pub fn reclaim_advance_2(env: Env) -> Result<(), Error> {
-        Self::reclaim_tranche(&env, Tranche::Two)
+        Self::reclaim_tranche_by_index(&env, 2)
+    }
+
+    /// Adds a consented mid-season advance tranche and funds it in the same
+    /// call (#440). The buyer and the cooperative must both authorize the
+    /// addition; the buyer's tokens move into escrow immediately and the new
+    /// tranche's claim window opens for `claim_window_secs` starting now.
+    ///
+    /// **Auth**: `require_once_each` of buyer + cooperative — both parties
+    /// must consent to the extra advance and the buyer pays for it.
+    /// **Precondition**: commitment is active with funds at stake and not yet
+    /// delivered (`Locked` through `ReadyForDelivery`), and fewer than
+    /// [`MAX_TRANCHES`] tranches exist.
+    /// **State changes**: appends a tranche at index `3, 4, ...`, records
+    /// its deadline as `now + claim_window_secs`, transfers
+    /// `bps * total_amount / 10_000` from the buyer to the contract, and
+    /// leaves `status` unchanged. Returns the new 1-based tranche index.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — status is not `Locked` through `ReadyForDelivery`.
+    /// - [`Error::TrancheCapReached`] — the commitment already has [`MAX_TRANCHES`] tranches.
+    /// - [`Error::InvalidBps`] — `bps` is zero or the total advance bps would exceed 10_000.
+    /// - [`Error::InvalidWindow`] — `claim_window_secs` is zero.
+    pub fn add_tranche(env: Env, bps: u32, claim_window_secs: u64) -> Result<u32, Error> {
+        let mut c = Self::load(&env)?;
+        let mut extra = Self::load_extra_tranches(&env);
+        Self::require_status(&c, Method::AddTranche)?;
+        if Self::total_tranche_count(&extra) >= MAX_TRANCHES {
+            return Err(Error::TrancheCapReached);
+        }
+        if bps == 0 || u64::from(Self::total_advance_bps(&c, &extra)) + u64::from(bps) > 10_000 {
+            return Err(Error::InvalidBps);
+        }
+        if claim_window_secs == 0 {
+            return Err(Error::InvalidWindow);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        let deadline = env.ledger().timestamp() + claim_window_secs;
+        let amount = Self::bps_amount(c.total_amount, bps);
+        let tranche_no = Self::total_tranche_count(&extra) + 1;
+
+        // Effects before interaction — see `lock`'s comment for why.
+        extra.push_back(ExtraTranche {
+            bps,
+            deadline,
+            claimed: false,
+            expired: false,
+        });
+        Self::save_extra_tranches(&env, &extra);
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &c.buyer,
+                env.current_contract_address(),
+                &amount,
+            );
+        }
+        TrancheAdded {
+            tranche: tranche_no,
+            bps,
+            amount,
+            deadline,
+        }
+        .publish(&env);
+        Ok(tranche_no)
+    }
+
+    /// Cooperative claims any advance tranche by its 1-based index: 1 and 2
+    /// are the fixed tranches, 3+ are consented tranches added by
+    /// `add_tranche`. Requires cooperative auth. The deadline boundary is
+    /// inclusive for every tranche.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidTranche`] — no tranche exists at `tranche`.
+    /// - [`Error::NotYetOpened`] — a fixed tranche has not been released yet.
+    /// - [`Error::AlreadyClaimed`] — this tranche was already claimed.
+    /// - [`Error::AlreadyExpired`] — this tranche was already reclaimed.
+    /// - [`Error::ClaimWindowPassed`] — `now > deadline`.
+    pub fn claim_advance(env: Env, tranche: u32) -> Result<(), Error> {
+        Self::claim_tranche_by_index(&env, tranche)
+    }
+
+    /// Buyer reclaims any advance tranche by its 1-based index after its
+    /// claim window has passed unclaimed. Requires buyer auth. The boundary
+    /// is exclusive: reclaim starts strictly after the deadline.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidTranche`] — no tranche exists at `tranche`.
+    /// - [`Error::NotYetOpened`] — a fixed tranche has not been released yet.
+    /// - [`Error::AlreadyClaimed`] — this tranche was already claimed.
+    /// - [`Error::AlreadyExpired`] — this tranche was already reclaimed.
+    /// - [`Error::ClaimWindowNotPassed`] — `now <= deadline`.
+    pub fn reclaim_advance(env: Env, tranche: u32) -> Result<(), Error> {
+        Self::reclaim_tranche_by_index(&env, tranche)
     }
 
     /// Advance2Released -> ReadyForDelivery. The cooperative signaling
@@ -2236,11 +2430,12 @@ impl EscrowContract {
     /// funded — the state is observable in `get_commitment`.
     pub fn ready_for_delivery(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
+        let extra = Self::load_extra_tranches(&env);
         Self::can_ready_for_delivery(&c)?;
         c.cooperative.require_auth();
         c.remainder_deadline = env.ledger().timestamp() + c.remainder_window_secs;
         // #275: nothing left to escrow, so nothing to default on.
-        if Self::remainder_amount(&c) == 0 {
+        if Self::remainder_amount_with(&c, &extra) == 0 {
             c.remainder_funded = true;
         }
         Self::set_status(&env, &mut c, Status::ReadyForDelivery);
@@ -2270,10 +2465,11 @@ impl EscrowContract {
     /// required, and none can be held against the buyer.
     pub fn fund_remainder(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
+        let extra = Self::load_extra_tranches(&env);
         Self::can_fund_remainder(&c, env.ledger().timestamp())?;
         c.buyer.require_auth();
 
-        let remainder = Self::remainder_amount(&c);
+        let remainder = Self::remainder_amount_with(&c, &extra);
 
         // Effects before interaction — see `lock`'s comment for why.
         c.remainder_funded = true;
@@ -2570,7 +2766,8 @@ impl EscrowContract {
         } else {
             Self::bps_amount(c.total_amount, c.settlement_bps)
         };
-        let claimed_by_coop = Self::claimed_by_coop(&c);
+        let extra = Self::load_extra_tranches(&env);
+        let claimed_by_coop = Self::claimed_by_coop(&c, &extra);
         let owed_from_remainder = (adjusted_total - claimed_by_coop).max(0);
 
         // Effects before interaction — see `lock`'s comment for why.
@@ -2714,11 +2911,12 @@ impl EscrowContract {
             fx_in_denominated_decimals / 10i128.pow(7 - token_decimals)
         };
 
-        let claimed_by_coop = Self::claimed_by_coop(&c);
+        let extra = Self::load_extra_tranches(&env);
+        let claimed_by_coop = Self::claimed_by_coop(&c, &extra);
         // Reclaimed tranches were returned to the buyer and are no longer in
         // escrow, so the coop has no claim on them; subtract them so we do not
         // charge the buyer a shortfall for funds they already recovered.
-        let reclaimed_by_buyer = Self::reclaimed_by_buyer(&c);
+        let reclaimed_by_buyer = Self::reclaimed_by_buyer(&c, &extra);
         let owed_from_remainder = (fx_adjusted_total - claimed_by_coop - reclaimed_by_buyer).max(0);
         let available_balance =
             token::Client::new(&env, &c.token).balance(&env.current_contract_address());
@@ -3214,6 +3412,7 @@ impl EscrowContract {
             return Vec::new(&env);
         };
         let now = env.ledger().timestamp();
+        let extra = Self::load_extra_tranches(&env);
         let mut actions = Vec::new(&env);
 
         Self::push_action(
@@ -3399,6 +3598,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_add_tranche(&c, &extra),
+            "add_tranche",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_cancel(&c),
             "cancel",
             AuthParty::BuyerAndCooperative,
@@ -3460,8 +3667,14 @@ impl EscrowContract {
     /// from "oracle resolved with zeros" without a second call.
     pub fn get_commitment_view(env: Env) -> Result<CommitmentView, Error> {
         let c = Self::load(&env)?;
+        let extra = Self::load_extra_tranches(&env);
         let oracle_configured = env.storage().instance().has(&DataKey::OracleConfig);
-        Ok(CommitmentView::from_commitment(&c, oracle_configured))
+        Ok(CommitmentView::from_commitment(
+            &env,
+            &c,
+            oracle_configured,
+            &extra,
+        ))
     }
 
     // -- internal --
@@ -3676,19 +3889,24 @@ impl EscrowContract {
         Ok(())
     }
 
-    fn tranches_resolved(c: &Commitment) -> Result<(), Error> {
+    fn tranches_resolved(env: &Env, c: &Commitment) -> Result<(), Error> {
         if !c.advance1_claimed && !c.advance1_expired {
             return Err(Error::TrancheUnresolved);
         }
         if !c.advance2_claimed && !c.advance2_expired {
             return Err(Error::TrancheUnresolved);
         }
+        for t in Self::load_extra_tranches(env).iter() {
+            if !t.claimed && !t.expired {
+                return Err(Error::TrancheUnresolved);
+            }
+        }
         Ok(())
     }
 
     fn can_settle(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::Settle)?;
-        Self::tranches_resolved(c)?;
+        Self::tranches_resolved(env, c)?;
         if env.storage().instance().has(&DataKey::OracleConfig) {
             if !c.fx_resolved {
                 return Err(Error::FxNotResolved);
@@ -3713,7 +3931,7 @@ impl EscrowContract {
 
     fn can_resolve_fx_shortfall(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ResolveFxShortfall)?;
-        Self::tranches_resolved(c)?;
+        Self::tranches_resolved(env, c)?;
         if c.fx_resolved {
             return Err(Error::FxAlreadyResolved);
         }
@@ -3885,9 +4103,51 @@ impl EscrowContract {
         c.total_amount - Self::deposit_amount(c)
     }
 
+    fn load_extra_tranches(env: &Env) -> Vec<ExtraTranche> {
+        env.storage()
+            .instance()
+            .get(&DataKey::ExtraTranches)
+            .unwrap_or_else(|| Vec::new(env))
+    }
+
+    fn save_extra_tranches(env: &Env, extra: &Vec<ExtraTranche>) {
+        env.storage().instance().set(&DataKey::ExtraTranches, extra);
+    }
+
+    fn total_tranche_count(extra: &Vec<ExtraTranche>) -> u32 {
+        2u32.saturating_add(extra.len())
+    }
+
+    fn total_advance_bps(c: &Commitment, extra: &Vec<ExtraTranche>) -> u32 {
+        let mut sum = u64::from(c.advance1_bps) + u64::from(c.advance2_bps);
+        for t in extra.iter() {
+            sum = sum.saturating_add(u64::from(t.bps));
+        }
+        if sum > u64::from(u32::MAX) {
+            u32::MAX
+        } else {
+            sum as u32
+        }
+    }
+
+    fn extra_funded_amount(c: &Commitment, extra: &Vec<ExtraTranche>) -> i128 {
+        let mut sum = 0i128;
+        for t in extra.iter() {
+            sum += Self::bps_amount(c.total_amount, t.bps);
+        }
+        sum
+    }
+
+    /// What `fund_remainder` still owes after both the initial deposit and
+    /// any consented mid-season tranches (each funded in full by its own
+    /// `add_tranche` call) have been accounted for.
+    fn remainder_amount_with(c: &Commitment, extra: &Vec<ExtraTranche>) -> i128 {
+        c.total_amount - Self::deposit_amount(c) - Self::extra_funded_amount(c, extra)
+    }
+
     /// Sum of advance tranches already claimed by the cooperative (#285).
-    fn claimed_by_coop(c: &Commitment) -> i128 {
-        (if c.advance1_claimed {
+    fn claimed_by_coop(c: &Commitment, extra: &Vec<ExtraTranche>) -> i128 {
+        let mut sum = (if c.advance1_claimed {
             Self::bps_amount(c.total_amount, c.advance1_bps)
         } else {
             0
@@ -3895,12 +4155,18 @@ impl EscrowContract {
             Self::bps_amount(c.total_amount, c.advance2_bps)
         } else {
             0
-        })
+        });
+        for t in extra.iter() {
+            if t.claimed {
+                sum += Self::bps_amount(c.total_amount, t.bps);
+            }
+        }
+        sum
     }
 
     /// Sum of advance tranches already reclaimed by the buyer after expiry (#285).
-    fn reclaimed_by_buyer(c: &Commitment) -> i128 {
-        (if c.advance1_expired {
+    fn reclaimed_by_buyer(c: &Commitment, extra: &Vec<ExtraTranche>) -> i128 {
+        let mut sum = (if c.advance1_expired {
             Self::bps_amount(c.total_amount, c.advance1_bps)
         } else {
             0
@@ -3908,7 +4174,21 @@ impl EscrowContract {
             Self::bps_amount(c.total_amount, c.advance2_bps)
         } else {
             0
-        })
+        });
+        for t in extra.iter() {
+            if t.expired {
+                sum += Self::bps_amount(c.total_amount, t.bps);
+            }
+        }
+        sum
+    }
+
+    fn can_add_tranche(c: &Commitment, extra: &Vec<ExtraTranche>) -> Result<(), Error> {
+        Self::require_status(c, Method::AddTranche)?;
+        if Self::total_tranche_count(extra) >= MAX_TRANCHES {
+            return Err(Error::TrancheCapReached);
+        }
+        Ok(())
     }
 
     /// Field accessors for a given tranche, so `claim_tranche`/
@@ -4027,7 +4307,71 @@ impl EscrowContract {
         Ok(())
     }
 
-    fn claim_tranche(env: &Env, t: Tranche) -> Result<(), Error> {
+    fn tranche_snapshot(
+        c: &Commitment,
+        extra: &Vec<ExtraTranche>,
+        num: u32,
+    ) -> Result<(u32, u64, bool, bool), Error> {
+        match num {
+            1 => Ok((
+                c.advance1_bps,
+                c.advance1_deadline,
+                c.advance1_claimed,
+                c.advance1_expired,
+            )),
+            2 => Ok((
+                c.advance2_bps,
+                c.advance2_deadline,
+                c.advance2_claimed,
+                c.advance2_expired,
+            )),
+            _ if num >= 3 => {
+                let t = extra.get(num - 3).ok_or(Error::InvalidTranche)?;
+                Ok((t.bps, t.deadline, t.claimed, t.expired))
+            }
+            _ => Err(Error::InvalidTranche),
+        }
+    }
+
+    fn set_tranche_claimed(
+        c: &mut Commitment,
+        extra: &mut Vec<ExtraTranche>,
+        num: u32,
+    ) -> Result<(), Error> {
+        match num {
+            1 => c.advance1_claimed = true,
+            2 => c.advance2_claimed = true,
+            _ if num >= 3 => {
+                let idx = num - 3;
+                let mut t = extra.get(idx).ok_or(Error::InvalidTranche)?;
+                t.claimed = true;
+                extra.set(idx, t);
+            }
+            _ => return Err(Error::InvalidTranche),
+        }
+        Ok(())
+    }
+
+    fn set_tranche_expired(
+        c: &mut Commitment,
+        extra: &mut Vec<ExtraTranche>,
+        num: u32,
+    ) -> Result<(), Error> {
+        match num {
+            1 => c.advance1_expired = true,
+            2 => c.advance2_expired = true,
+            _ if num >= 3 => {
+                let idx = num - 3;
+                let mut t = extra.get(idx).ok_or(Error::InvalidTranche)?;
+                t.expired = true;
+                extra.set(idx, t);
+            }
+            _ => return Err(Error::InvalidTranche),
+        }
+        Ok(())
+    }
+
+    fn claim_tranche_by_index(env: &Env, num: u32) -> Result<(), Error> {
         let mut c = Self::load(env)?;
         // After terminal statuses the balance has already been swept;
         // a claim/reclaim would reach token.transfer and trap on insufficient
@@ -4040,16 +4384,35 @@ impl EscrowContract {
             _ => {}
         }
         c.cooperative.require_auth();
-        Self::can_claim_tranche(&mut c, t, env.ledger().timestamp())?;
-
-        let tranche_num = match t {
-            Tranche::One => 1u32,
-            Tranche::Two => 2u32,
+        let mut extra = Self::load_extra_tranches(env);
+        let method = match num {
+            1 => Method::ClaimAdvance1,
+            2 => Method::ClaimAdvance2,
+            _ if num >= 3 && (num - 3) < extra.len() => Method::ClaimExtraTranche,
+            _ => return Err(Error::InvalidTranche),
         };
-        let amount = Self::bps_amount(c.total_amount, *Self::tranche_bps(&c, t));
+        Self::require_status(&c, method)?;
+        let (bps, deadline, claimed, expired) = Self::tranche_snapshot(&c, &extra, num)?;
+        if deadline == 0 {
+            return Err(Error::NotYetOpened);
+        }
+        if claimed {
+            return Err(Error::AlreadyClaimed);
+        }
+        if expired {
+            return Err(Error::AlreadyExpired);
+        }
+        if env.ledger().timestamp() > deadline {
+            return Err(Error::ClaimWindowPassed);
+        }
+
+        let amount = Self::bps_amount(c.total_amount, bps);
         // Effects before interaction — see `lock`'s comment for why.
-        *Self::tranche_mut(&mut c, t).claimed = true;
+        Self::set_tranche_claimed(&mut c, &mut extra, num)?;
         Self::save(env, &c);
+        if num >= 3 {
+            Self::save_extra_tranches(env, &extra);
+        }
         if amount > 0 {
             token::Client::new(env, &c.token).transfer(
                 &env.current_contract_address(),
@@ -4058,7 +4421,7 @@ impl EscrowContract {
             );
         }
         TrancheClaimed {
-            tranche: tranche_num,
+            tranche: num,
             to: c.cooperative.clone(),
             amount,
         }
@@ -4066,7 +4429,7 @@ impl EscrowContract {
         Ok(())
     }
 
-    fn reclaim_tranche(env: &Env, t: Tranche) -> Result<(), Error> {
+    fn reclaim_tranche_by_index(env: &Env, num: u32) -> Result<(), Error> {
         let mut c = Self::load(env)?;
         // After terminal statuses the balance has already been swept;
         // a claim/reclaim would reach token.transfer and trap on insufficient
@@ -4079,16 +4442,35 @@ impl EscrowContract {
             _ => {}
         }
         c.buyer.require_auth();
-        Self::can_reclaim_tranche(&mut c, t, env.ledger().timestamp())?;
-
-        let tranche_num = match t {
-            Tranche::One => 1u32,
-            Tranche::Two => 2u32,
+        let mut extra = Self::load_extra_tranches(env);
+        let method = match num {
+            1 => Method::ReclaimAdvance1,
+            2 => Method::ReclaimAdvance2,
+            _ if num >= 3 && (num - 3) < extra.len() => Method::ReclaimExtraTranche,
+            _ => return Err(Error::InvalidTranche),
         };
-        let amount = Self::bps_amount(c.total_amount, *Self::tranche_bps(&c, t));
+        Self::require_status(&c, method)?;
+        let (bps, deadline, claimed, expired) = Self::tranche_snapshot(&c, &extra, num)?;
+        if deadline == 0 {
+            return Err(Error::NotYetOpened);
+        }
+        if claimed {
+            return Err(Error::AlreadyClaimed);
+        }
+        if expired {
+            return Err(Error::AlreadyExpired);
+        }
+        if env.ledger().timestamp() <= deadline {
+            return Err(Error::ClaimWindowNotPassed);
+        }
+
+        let amount = Self::bps_amount(c.total_amount, bps);
         // Effects before interaction — see `lock`'s comment for why.
-        *Self::tranche_mut(&mut c, t).expired = true;
+        Self::set_tranche_expired(&mut c, &mut extra, num)?;
         Self::save(env, &c);
+        if num >= 3 {
+            Self::save_extra_tranches(env, &extra);
+        }
         if amount > 0 {
             token::Client::new(env, &c.token).transfer(
                 &env.current_contract_address(),
@@ -4097,7 +4479,7 @@ impl EscrowContract {
             );
         }
         TrancheReclaimed {
-            tranche: tranche_num,
+            tranche: num,
             to: c.buyer.clone(),
             amount,
         }

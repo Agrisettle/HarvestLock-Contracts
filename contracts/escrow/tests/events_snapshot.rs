@@ -33,8 +33,8 @@
 use harvestlock_escrow::{
     AllocationRecorded, BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeFlagged,
     DisputeOutcome, EscrowContract, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
-    OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged, TrancheClaimed,
-    TrancheReclaimed,
+    OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged, TrancheAdded,
+    TrancheClaimed, TrancheReclaimed,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -130,6 +130,16 @@ fn every_event_matches_the_committed_snapshot() {
                 reason: symbol_short!("coop_pay"),
                 to: party.clone(),
                 amount: 1_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            TrancheAdded {
+                tranche: 3,
+                bps: 500,
+                amount: 50_000,
+                deadline: 604_800,
             },
         ),
         line(

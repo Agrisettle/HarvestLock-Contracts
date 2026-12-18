@@ -624,14 +624,66 @@ values it reads without renaming a single field.
 
 ---
 
+### 37. `add_tranche`
+
+```json
+{
+  "name": "add_tranche",
+  "args": [
+    { "name": "bps", "type": "u32" },
+    { "name": "claim_window_secs", "type": "u64" }
+  ],
+  "returns": "Result<u32, Error>",
+  "errors": ["InvalidState", "TrancheCapReached", "InvalidBps", "InvalidWindow"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Adds a consented mid-season advance tranche (#440) while the commitment is active (`Locked` through `ReadyForDelivery`) and under `MAX_TRANCHES`. Requires both buyer and cooperative auth. Transfers `bps * total_amount / 10_000` from the buyer into escrow in the same call, opens the tranche's claim window immediately, and returns its 1-based index (3, 4, ...). Emits `TrancheAdded`.*
+
+### 38. `claim_advance`
+
+```json
+{
+  "name": "claim_advance",
+  "args": [
+    { "name": "tranche", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "InvalidTranche", "NotYetOpened", "AlreadyClaimed", "AlreadyExpired", "ClaimWindowPassed"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Cooperative claims any advance tranche by its 1-based index (1/2 fixed, 3+ added by `add_tranche`), within the inclusive deadline boundary. Requires cooperative auth.*
+
+### 39. `reclaim_advance`
+
+```json
+{
+  "name": "reclaim_advance",
+  "args": [
+    { "name": "tranche", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "InvalidTranche", "NotYetOpened", "AlreadyClaimed", "AlreadyExpired", "ClaimWindowNotPassed"],
+  "state_transition": null,
+  "auth_requirement": "buyer"
+}
+```
+
+*Buyer reclaims any advance tranche by its 1-based index after its claim window has passed unclaimed (strictly after the deadline). Requires buyer auth.*
+
 ## Summary
 
-| Total Methods | 36 public methods |
+| Total Methods | 39 public methods |
 |---|---|
-| Auth-gated | 20 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger) |
+| Auth-gated | 23 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger) |
 | Permissionless | 16 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 17 methods declare a `state_transition`, 7 are read-only views |
-| Error variants | 45 distinct `Error` variants across all methods |
+| Error variants | 47 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

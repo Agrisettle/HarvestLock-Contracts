@@ -6872,22 +6872,25 @@ fn claimed_by_coop_all_four_combinations() {
     // 1. Neither tranche claimed (false, false)
     c.advance1_claimed = false;
     c.advance2_claimed = false;
-    assert_eq!(EscrowContract::claimed_by_coop(&c), 0);
+    assert_eq!(EscrowContract::claimed_by_coop(&c, &Vec::new(&s.env)), 0);
 
     // 2. Only advance 1 claimed (true, false)
     c.advance1_claimed = true;
     c.advance2_claimed = false;
-    assert_eq!(EscrowContract::claimed_by_coop(&c), adv1);
+    assert_eq!(EscrowContract::claimed_by_coop(&c, &Vec::new(&s.env)), adv1);
 
     // 3. Only advance 2 claimed (false, true)
     c.advance1_claimed = false;
     c.advance2_claimed = true;
-    assert_eq!(EscrowContract::claimed_by_coop(&c), adv2);
+    assert_eq!(EscrowContract::claimed_by_coop(&c, &Vec::new(&s.env)), adv2);
 
     // 4. Both advances claimed (true, true)
     c.advance1_claimed = true;
     c.advance2_claimed = true;
-    assert_eq!(EscrowContract::claimed_by_coop(&c), adv1 + adv2);
+    assert_eq!(
+        EscrowContract::claimed_by_coop(&c, &Vec::new(&s.env)),
+        adv1 + adv2
+    );
 }
 
 #[test]
@@ -6900,22 +6903,31 @@ fn reclaimed_by_buyer_all_four_combinations() {
     // 1. Neither tranche expired/reclaimed (false, false)
     c.advance1_expired = false;
     c.advance2_expired = false;
-    assert_eq!(EscrowContract::reclaimed_by_buyer(&c), 0);
+    assert_eq!(EscrowContract::reclaimed_by_buyer(&c, &Vec::new(&s.env)), 0);
 
     // 2. Only advance 1 expired/reclaimed (true, false)
     c.advance1_expired = true;
     c.advance2_expired = false;
-    assert_eq!(EscrowContract::reclaimed_by_buyer(&c), adv1);
+    assert_eq!(
+        EscrowContract::reclaimed_by_buyer(&c, &Vec::new(&s.env)),
+        adv1
+    );
 
     // 3. Only advance 2 expired/reclaimed (false, true)
     c.advance1_expired = false;
     c.advance2_expired = true;
-    assert_eq!(EscrowContract::reclaimed_by_buyer(&c), adv2);
+    assert_eq!(
+        EscrowContract::reclaimed_by_buyer(&c, &Vec::new(&s.env)),
+        adv2
+    );
 
     // 4. Both advances expired/reclaimed (true, true)
     c.advance1_expired = true;
     c.advance2_expired = true;
-    assert_eq!(EscrowContract::reclaimed_by_buyer(&c), adv1 + adv2);
+    assert_eq!(
+        EscrowContract::reclaimed_by_buyer(&c, &Vec::new(&s.env)),
+        adv1 + adv2
+    );
 }
 
 mod fx_conversion_property {
