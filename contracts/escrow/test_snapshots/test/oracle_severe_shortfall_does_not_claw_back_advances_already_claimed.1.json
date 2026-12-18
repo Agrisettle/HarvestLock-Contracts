@@ -229,12 +229,6 @@
                     },
                     {
                       "key": {
-                        "symbol": "max_divergence_bps"
-                      },
-                      "val": "void"
-                    },
-                    {
-                      "key": {
                         "symbol": "oracle_contract"
                       },
                       "val": {
@@ -251,37 +245,7 @@
                     },
                     {
                       "key": {
-                        "symbol": "secondary_oracle"
-                      },
-                      "val": "void"
-                    },
-                    {
-                      "key": {
-                        "symbol": "secondary_price_asset"
-                      },
-                      "val": "void"
-                    },
-                    {
-                      "key": {
-                        "symbol": "secondary_stellar_asset"
-                      },
-                      "val": "void"
-                    },
-                    {
-                      "key": {
                         "symbol": "stellar_asset"
-                      },
-                      "val": "void"
-                    },
-                    {
-                      "key": {
-                        "symbol": "twap_records"
-                      },
-                      "val": "void"
-                    },
-                    {
-                      "key": {
-                        "symbol": "twap_window_secs"
                       },
                       "val": "void"
                     }
@@ -1164,18 +1128,6 @@
                       "key": {
                         "vec": [
                           {
-                            "symbol": "ExtraTranches"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "vec": []
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
                             "symbol": "OracleConfig"
                           }
                         ]
@@ -1200,12 +1152,6 @@
                           },
                           {
                             "key": {
-                              "symbol": "max_divergence_bps"
-                            },
-                            "val": "void"
-                          },
-                          {
-                            "key": {
                               "symbol": "oracle_contract"
                             },
                             "val": {
@@ -1222,37 +1168,7 @@
                           },
                           {
                             "key": {
-                              "symbol": "secondary_oracle"
-                            },
-                            "val": "void"
-                          },
-                          {
-                            "key": {
-                              "symbol": "secondary_price_asset"
-                            },
-                            "val": "void"
-                          },
-                          {
-                            "key": {
-                              "symbol": "secondary_stellar_asset"
-                            },
-                            "val": "void"
-                          },
-                          {
-                            "key": {
                               "symbol": "stellar_asset"
-                            },
-                            "val": "void"
-                          },
-                          {
-                            "key": {
-                              "symbol": "twap_records"
-                            },
-                            "val": "void"
-                          },
-                          {
-                            "key": {
-                              "symbol": "twap_window_secs"
                             },
                             "val": "void"
                           }

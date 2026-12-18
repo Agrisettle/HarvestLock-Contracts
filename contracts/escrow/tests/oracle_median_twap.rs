@@ -181,6 +181,8 @@ fn single(env: &Env, primary: &Address) -> OracleConfig {
         max_divergence_bps: None,
         twap_records: None,
         twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     }
 }
 
@@ -737,10 +739,11 @@ fn second_source_and_twap_terms_are_validated() {
 }
 
 /// A recorded rate survives a replacement only if it would be computed the
-/// same way: adding a second source changes its scale, a TWAP its meaning.
+/// same way: adding a second source changes its scale, a TWAP its meaning. A
+/// collar (#421) only bounds the conversion, so it leaves the rate alone.
 #[test]
 fn replacing_the_second_source_or_twap_discards_the_delivery_rate() {
-    for change in ["none", "secondary", "twap"] {
+    for change in ["none", "collar", "secondary", "twap"] {
         let env = fresh_env();
         let (a, b) = (Feed::new(&env), Feed::new(&env));
         a.publish(&[(PRICE, 0)]);
@@ -748,6 +751,7 @@ fn replacing_the_second_source_or_twap_discards_the_delivery_rate() {
         let w = escrow(&env, &config);
         w.drive_to_delivered();
         match change {
+            "collar" => config.fx_cap = Some(PRICE / 2),
             "secondary" => config = dual(&env, &a.id, &b.id),
             "twap" => {
                 config.twap_records = Some(5);
@@ -758,7 +762,36 @@ fn replacing_the_second_source_or_twap_discards_the_delivery_rate() {
         w.contract.replace_oracle_config(&config);
         assert_eq!(w.contract.get_oracle_config(), Some(config));
         let kept = w.contract.get_commitment().fx_recorded_price;
-        assert_eq!(kept, if change == "none" { PRICE } else { 0 }, "{change}");
+        let same_rate = matches!(change, "none" | "collar");
+        assert_eq!(kept, if same_rate { PRICE } else { 0 }, "{change}");
+    }
+}
+
+/// With two sources the collar (#421) is at 14 decimals, like the rate it
+/// bounds, even when the primary quotes at another scale.
+#[test]
+fn the_collar_bounds_the_normalised_rate_of_two_sources() {
+    for (floor, cap, expected) in [
+        (None, None, 1_750_000),
+        (None, Some(PRICE / 2), 875_000),
+        (Some(PRICE * 2), None, 3_500_000),
+    ] {
+        let env = fresh_env();
+        let (a, b) = (Feed::new(&env), Feed::new(&env));
+        a.client.set_decimals(&7);
+        a.publish(&[(PRICE / 10_000_000, 0)]);
+        b.publish(&[(PRICE, 0)]);
+        let w = escrow(
+            &env,
+            &OracleConfig {
+                fx_floor: floor,
+                fx_cap: cap,
+                ..dual(&env, &a.id, &b.id)
+            },
+        );
+        w.drive_to_delivered();
+        w.contract.resolve_fx_shortfall();
+        assert_eq!(w.contract.get_commitment().fx_adjusted_total, expected);
     }
 }
 

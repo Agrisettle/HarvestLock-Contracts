@@ -33,13 +33,15 @@
 use harvestlock_escrow::{
     AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
     BuyerApprovalSet, BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated,
-    CommitmentMeta, CoverSet, DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged,
-    DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
-    EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
-    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
-    ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheAdded,
-    TrancheClaimed, TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured,
-    YieldDistributed, YieldLossRealized, YieldRecipient,
+    CommitmentMeta, CoverSet, DeliveryConfirmed, DepegBreakerConfigured, DepegLossAllocated,
+    DisputeEnded, DisputeEscalated, DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled,
+    DisputeSplitSettled, DraftExpired, EscrowContract, EscrowRolledOver, EvidenceAdded,
+    FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
+    LossBearer, OracleConfigReplaced, PanelRuled, PanelVoteCommitted, PanelVoteRevealed, Payout,
+    PegHoldEntered, PegHoldRecovered, ReceivableAssigned, ReceivableRevoked, RemainderFunded,
+    RulingOutcome, Status, StatusChanged, TrancheAdded, TrancheClaimed, TrancheReclaimed,
+    UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
+    YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -286,6 +288,7 @@ fn every_event_matches_the_committed_snapshot() {
             &contract,
             FxResolved {
                 rate: 66_700_000_000,
+                raw_rate: 70_000_000_000,
                 rate_timestamp: 1,
                 fx_adjusted_total: 1_334_000,
                 shortfall: 334_000,
@@ -409,6 +412,35 @@ fn every_event_matches_the_committed_snapshot() {
         line(
             &env,
             &contract,
+            PanelVoteCommitted {
+                arbiter: new_party.clone(),
+                commitment: BytesN::from_array(&env, &[3u8; 32]),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PanelVoteRevealed {
+                arbiter: new_party.clone(),
+                outcome: RulingOutcome::SplitFunds,
+                coop_bps: 2_500,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PanelRuled {
+                reason: DisputeReason::Quantity,
+                outcome: RulingOutcome::SettleAsAttested,
+                votes: 2,
+                target_status: Status::Settled,
+                coop_amount: 600_000,
+                buyer_amount: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
             EscrowRolledOver {
                 previous_escrow: party.clone(),
                 new_escrow: new_party.clone(),
@@ -456,6 +488,41 @@ fn every_event_matches_the_committed_snapshot() {
             DraftExpired {
                 draft_deadline: 86_400,
                 allocation_released: true,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DepegBreakerConfigured {
+                oracle_contract: Address::generate(&env),
+                peg_price: 100_000_000_000_000,
+                depeg_threshold_bps: 200,
+                max_hold_secs: 259_200,
+                buyer_loss_share_bps: 5_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PegHoldEntered {
+                price: 95_000_000_000_000,
+                expires_at: 259_200,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PegHoldRecovered {
+                price: 99_900_000_000_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DepegLossAllocated {
+                price: 95_000_000_000_000,
+                unadjusted: 950_000,
+                adjusted: 975_000,
             },
         ),
     ];

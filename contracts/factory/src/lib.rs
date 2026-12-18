@@ -103,15 +103,6 @@ pub struct TrancheView {
     pub expired: bool,
 }
 
-/// Same fields, order and types as `harvestlock_escrow::CommitmentTranches`.
-#[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommitmentTranches {
-    pub advance1: TrancheView,
-    pub advance2: TrancheView,
-    pub extra: Vec<ExtraTrancheView>,
-}
-
 /// Same fields, order and types as `harvestlock_escrow::ExtraTrancheView`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +111,15 @@ pub struct ExtraTrancheView {
     pub deadline: u64,
     pub claimed: bool,
     pub expired: bool,
+}
+
+/// Same fields, order and types as `harvestlock_escrow::CommitmentTranches`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitmentTranches {
+    pub advance1: TrancheView,
+    pub advance2: TrancheView,
+    pub extra: Vec<ExtraTrancheView>,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::CommitmentFunding`.
@@ -195,6 +195,8 @@ pub struct OracleConfig {
     pub max_divergence_bps: Option<u32>,
     pub twap_records: Option<u32>,
     pub twap_window_secs: Option<u64>,
+    pub fx_floor: Option<i128>,
+    pub fx_cap: Option<i128>,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::CommitmentMeta`.
@@ -569,6 +571,8 @@ mod test {
             max_divergence_bps: None,
             twap_records: None,
             twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         };
         let theirs = harvestlock_escrow::OracleConfig {
             oracle_contract,
@@ -582,6 +586,8 @@ mod test {
             max_divergence_bps: None,
             twap_records: None,
             twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         };
         assert_eq!(xdr(&env, &Some(ours)), xdr(&env, &Some(theirs)));
     }

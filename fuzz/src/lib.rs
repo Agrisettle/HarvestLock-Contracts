@@ -169,6 +169,8 @@ fn structured_oracle_config(u: &mut Unstructured, env: &Env, pool: &Pool) -> Ora
         max_divergence_bps: None,
         twap_records: None,
         twap_window_secs: None,
+        fx_floor: [None, Some(0i128), Some(1), Some(i128::MAX)][rand(u, 3) as usize],
+        fx_cap: [None, Some(-1i128), Some(1), Some(i128::MAX)][rand(u, 3) as usize],
     }
 }
 

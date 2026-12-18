@@ -418,6 +418,8 @@ fn floor_price_topup_on_confirm_claim_reclaim_and_fx() {
         max_divergence_bps: None,
         twap_records: None,
         twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
     contract.initialize(
         &buyer,

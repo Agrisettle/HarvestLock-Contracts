@@ -83,8 +83,15 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `arbiter_fee_funded` | `AAAADwAAABJhcmJpdGVyX2ZlZV9mdW5kZWQAAA==` |
 | `arbiter_accepted` | `AAAADwAAABBhcmJpdGVyX2FjY2VwdGVk` |
 | `arbiter_bond_forfeited` | `AAAADwAAABZhcmJpdGVyX2JvbmRfZm9yZmVpdGVkAAA=` |
+| `panel_vote_committed` | `AAAADwAAABRwYW5lbF92b3RlX2NvbW1pdHRlZA==` |
+| `panel_vote_revealed` | `AAAADwAAABNwYW5lbF92b3RlX3JldmVhbGVkAA==` |
+| `panel_ruled` | `AAAADwAAAAtwYW5lbF9ydWxlZAA=` |
 | `fx_resolved` | `AAAADwAAAAtmeF9yZXNvbHZlZAA=` |
 | `fx_quote_stale_changed` | `AAAADwAAABZmeF9xdW90ZV9zdGFsZV9jaGFuZ2VkAAA=` |
+| `depeg_breaker_configured` | `AAAADwAAABhkZXBlZ19icmVha2VyX2NvbmZpZ3VyZWQ=` |
+| `peg_hold_entered` | `AAAADwAAABBwZWdfaG9sZF9lbnRlcmVk` |
+| `peg_hold_recovered` | `AAAADwAAABJwZWdfaG9sZF9yZWNvdmVyZWQAAA==` |
+| `depeg_loss_allocated` | `AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA==` |
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
 | `allocation_recorded` | `AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA==` |
 | `oracle_config_replaced` | `AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA=` |
@@ -159,12 +166,19 @@ indexed topic you want to narrow.
 | `receivable_revoked` | `revoke_receivable` | after the assignment is released (#432) |
 | `dispute_escalated` | `escalate_dispute`, `arbiter_rule` | when escalation after the negotiation window is recorded |
 | `dispute_ruled` | `arbiter_rule` | after the configured arbiter's ruling is applied |
+| `panel_vote_committed` | `commit_panel_vote` | when a panel arbiter commits a hidden vote (#442) |
+| `panel_vote_revealed` | `reveal_panel_vote` | when a panel arbiter opens its vote (#442) |
+| `panel_ruled` | `tally_panel` | after the panel's ruling is applied (#442) |
 | `escrow_rolled_over` | `initialize_rollover` (and factory `rollover`/`rollover_into`) | when a new season's commitment links to its settled predecessor |
 | `floor_topup_required` | `confirm_delivery`, `claim_advance_1/2`, `reclaim_advance_1/2` | when a floor-price guarantee requires a buyer top-up (#451) |
 | `floor_topup_funded` | `fund_floor_topup` | after the buyer's floor-price top-up (#451) |
 | `cancelled_with_unwind` | `cancel_with_unwind` | after mutual cancellation with PRD §7 unwind terms (no reputation penalty, #452) |
 | `caller_bounty_paid` | `expire_*_with_bounty`, `expire_floor_topup_window` | after paying a non-zero caller bounty out of a swept expiry balance (#453) |
 | `draft_expired` | `expire_draft` | after closing an unlocked `Draft` past `draft_deadline` (#454) |
+| `depeg_breaker_configured` | `configure_depeg_breaker` | once in `Draft` (#417) |
+| `peg_hold_entered` | `check_peg` | when the commitment's one peg hold opens (#417) |
+| `peg_hold_recovered` | `check_peg` | when a fresh in-band quote closes the open hold (#417) |
+| `depeg_loss_allocated` | `settle` | when a peg hold ran out off-peg and the loss-allocation rule moved the payout (#417) |
 
 `initialize` emits `commitment_created` (carrying `CommitmentMeta`, #456) and
 deliberately emits no `status_changed`: a commitment created in `Draft` is an
@@ -216,7 +230,7 @@ shortfall refund).
   | `exp_fx` | `expire_fx_shortfall_window`, `expire_fx_shortfall_with_bounty` | cooperative |
   | `forfeit` | `reclaim_on_nondelivery` | buyer |
   | `exp_del` | `expire_delivery_window`, `expire_delivery_with_bounty` | buyer |
-  | `ruling` | `arbiter_rule` | cooperative and/or buyer |
+  | `ruling` | `arbiter_rule`, `tally_panel` | cooperative and/or buyer |
   | `spl_coop` | `resolve_dispute_split`, `arbiter_rule_split` | cooperative |
   | `spl_buy` | `resolve_dispute_split`, `arbiter_rule_split` | buyer |
   | `arb_pay` | `arbiter_rule_split` | configured arbiter (fee + returned bond) |
@@ -362,9 +376,12 @@ shortfall refund).
 ### `fx_resolved`
 
 - Topics: `[symbol("fx_resolved")]`
-- Data: `{ rate: i128, rate_timestamp: u64, fx_adjusted_total: i128, shortfall: i128, deadline: u64 }`
+- Data: `{ rate: i128, raw_rate: i128, rate_timestamp: u64, fx_adjusted_total: i128, shortfall: i128, deadline: u64 }`
 - Emitted once by `resolve_fx_shortfall`. `deadline` is `0` when `shortfall` is
-  `0` (no top-up window needed).
+  `0` (no top-up window needed). `raw_rate` is the oracle's quote; `rate` is
+  the rate the conversion used, i.e. `raw_rate` clamped into the FX collar
+  (`OracleConfig::fx_floor` / `fx_cap`, #421). The two are equal when no
+  collar is set or the quote is inside it.
 - RPC filter (all): `topics: [["AAAADwAAAAtmeF9yZXNvbHZlZAA="]]`
 
 ### `fx_quote_stale_changed`
@@ -415,8 +432,30 @@ shortfall refund).
 - Data: `{ buyer_amount: i128, coop_amount: i128, outcome: RulingOutcome, target_status: Status }`
 - Emitted by `arbiter_rule` after applying a binding ruling and executing any
   payout transfers (`buyer_amount + coop_amount == balance` for terminal
-  outcomes, both `0` for `Resume`).
+  outcomes, both `0` for `Resume`). `balance` is the deal principal: arbitration
+  fees and bond are returned separately.
 - RPC filter (all): `topics: [["AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA"]]`
+
+### `panel_vote_committed`
+
+- Topics: `[symbol("panel_vote_committed"), arbiter: Address @topic]`
+- Data: `{ commitment: BytesN<32> }`
+- The hash reveals nothing about the vote if the arbiter's salt is random.
+- RPC filter (all): `topics: [["AAAADwAAABRwYW5lbF92b3RlX2NvbW1pdHRlZA=="]]`
+
+### `panel_vote_revealed`
+
+- Topics: `[symbol("panel_vote_revealed"), arbiter: Address @topic]`
+- Data: `{ coop_bps: u32, outcome: RulingOutcome }`
+- RPC filter (all): `topics: [["AAAADwAAABNwYW5lbF92b3RlX3JldmVhbGVkAA=="]]`
+
+### `panel_ruled`
+
+- Topics: `[symbol("panel_ruled"), reason: DisputeReason @topic]`
+- Data: `{ buyer_amount: i128, coop_amount: i128, outcome: RulingOutcome, target_status: Status, votes: u32 }`
+- `votes` is the number of matching revealed votes. Amounts follow the same
+  rule as `dispute_ruled`.
+- RPC filter (all): `topics: [["AAAADwAAAAtwYW5lbF9ydWxlZAA="]]`
 
 ### `escrow_rolled_over`
 
@@ -470,6 +509,42 @@ shortfall refund).
 - Emitted by `expire_draft` when an unlocked `Draft` commitment is closed
   strictly after `draft_deadline` (#454). `allocation_released` is `true` if a
   pre-lock `DataKey::Allocation` persistent entry was removed.
+
+### `depeg_breaker_configured`
+
+- Topics: `[symbol("depeg_breaker_configured")]`
+- Data: `{ oracle_contract: Address, peg_price: i128, depeg_threshold_bps: u32, max_hold_secs: u64, buyer_loss_share_bps: u32 }`
+- Emitted once by `configure_depeg_breaker`, in `Draft`, after buyer +
+  cooperative agree the breaker (#417).
+- RPC filter (all): `topics: [["AAAADwAAABhkZXBlZ19icmVha2VyX2NvbmZpZ3VyZWQ="]]`
+
+### `peg_hold_entered`
+
+- Topics: `[symbol("peg_hold_entered")]`
+- Data: `{ price: i128, expires_at: u64 }`
+- Emitted by `check_peg` when it opens the commitment's peg hold (#417).
+  `price` is the off-peg quote it read, or `0` if the oracle could not be read.
+  `settle` refuses with `PegHoldActive` while `now <= expires_at`.
+- RPC filter (all): `topics: [["AAAADwAAABBwZWdfaG9sZF9lbnRlcmVk"]]`
+
+### `peg_hold_recovered`
+
+- Topics: `[symbol("peg_hold_recovered")]`
+- Data: `price: i128` (single value)
+- Emitted by `check_peg` when a fresh quote back inside the band closes an open
+  hold (#417) — the oracle-driven exit.
+- RPC filter (all): `topics: [["AAAADwAAABJwZWdfaG9sZF9yZWNvdmVyZWQAAA=="]]`
+
+### `depeg_loss_allocated`
+
+- Topics: `[symbol("depeg_loss_allocated")]`
+- Data: `{ price: i128, unadjusted: i128, adjusted: i128 }`
+- Emitted by `settle` when the hold ran out with the token still off its peg
+  and the agreed loss-allocation rule was applied (#417). `unadjusted` is the
+  cooperative's token payment before the rule, `adjusted` after it; the
+  difference came out of (or went back to) the buyer's refund in the
+  companion `payout` events.
+- RPC filter (all): `topics: [["AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA=="]]`
 
 ---
 

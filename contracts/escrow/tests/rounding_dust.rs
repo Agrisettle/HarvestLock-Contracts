@@ -251,6 +251,8 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
             max_divergence_bps: None,
             twap_records: None,
             twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );

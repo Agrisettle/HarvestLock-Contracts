@@ -23,13 +23,44 @@ anything that depends on one still existing.
 
 **Second oracle source and time-weighted FX rate (#419, #420)** —
 `OracleConfig` gains six optional fields. `secondary_oracle` (with
-`max_divergence_bps` and an optional asset override) adds another SEP-40 source: the rate is the median of both, `OraclePricesDiverged` (90) while they
+`max_divergence_bps` and an optional asset override) adds another SEP-40 source: the rate is the median of both, `OraclePricesDiverged` (106) while they
 differ by more than `max_divergence_bps`, and the surviving source's rate when
-one is stale or down. `twap_records` (up to 12) and `twap_window_secs` average recent prices, weighted by how long each held, with `OracleHistoryTooThin` (91)
+one is stale or down. `twap_records` (up to 12) and `twap_window_secs` average recent prices, weighted by how long each held, with `OracleHistoryTooThin` (107)
 when too little of the window is covered. Both default to off, and configs
 encoded without the new keys still decode. Rust struct literals and typed
 clients must add the fields. Details:
 [`docs/0002-interface-spec.md`](./docs/0002-interface-spec.md#2-get_oracle_config).
+
+**Depeg circuit breaker and FX collar (#417, #421)** — new opt-in entry point
+`configure_depeg_breaker` (buyer + cooperative, `Draft` only), permissionless
+`check_peg`, and views `get_depeg_config`, `get_peg_hold`; `settle` now waits
+in a bounded peg hold while the settlement token is off its peg and applies
+the agreed loss-allocation rule if the hold runs out. `OracleConfig` gains
+`fx_floor` / `fx_cap`, and `resolve_fx_shortfall` converts at the collared
+rate. New error variants 90–94; new events `depeg_breaker_configured`,
+`peg_hold_entered`, `peg_hold_recovered`, `depeg_loss_allocated`;
+`fx_resolved` gains `raw_rate` (**BREAKING** event shape and `OracleConfig`
+shape, per docs/versioning.md §2). See `docs/fx.md`.
+
+**Arbiter panel, `SettleAsAttested`, Blend adapter, drought-cover funding
+(#436, #438, #441, #442)** — new opt-in entry points `configure_arbiter_panel`,
+`commit_panel_vote`, `reveal_panel_vote`, `tally_panel` and views
+`get_panel_config`, `get_panel_state`; new events `panel_vote_committed`,
+`panel_vote_revealed`, `panel_ruled`; new `RulingOutcome::SettleAsAttested`,
+`AuthParty::PanelArbiter` and error variants 95–105. New crate
+`contracts/blend-adapter`. Behaviour changes to existing calls:
+
+- `arbiter_rule` now pays from the deal principal. Before, it paid out the raw
+  token balance: arbitration fees and bond held at the time went to the winner,
+  and principal supplied to a yield pool was stranded.
+- `configure_arbiter` refuses the buyer or cooperative as the arbiter;
+  `reassign_buyer`, `transfer_buyer` and `reassign_operator` refuse to make an
+  arbiter a party.
+- `get_receivable_view` reports the split a `SplitFunds` ruling paid, not the
+  attested amount.
+
+MINOR per docs/versioning.md §2. Design: `docs/dispute-scope.md` §5,
+`docs/blend-testnet-integration.md`, `docs/drought-cover-funding.md`.
 
 **Yield-bearing escrow and receivable financing (#429, #430, #431, #432)** —
 new opt-in entry points `configure_yield`, `retry_withdrawal`,

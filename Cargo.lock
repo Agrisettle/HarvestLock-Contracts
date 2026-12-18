@@ -987,6 +987,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "harvestlock-blend-adapter"
+version = "0.1.0"
+dependencies = [
+ "harvestlock-escrow",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "harvestlock-cover"
 version = "0.1.0"
 dependencies = [

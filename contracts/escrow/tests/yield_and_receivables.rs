@@ -18,9 +18,10 @@ mod common;
 use common::{mock_oracle, world_in_with_terms, Terms, World, REMAINDER_WINDOW};
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    AllocationMember, ArbiterConfig, Error, LossBearer, OracleConfig, PayoutParty,
-    PendingWithdrawal, ReceivableAssigned, ReceivableAssignment, Status, WithdrawalPending,
-    YieldConfig, YieldDistributed, YieldLossRealized, YieldRecipient, MAX_TOTAL_AMOUNT,
+    AllocationMember, ArbiterConfig, DisputeReason, Error, EscalationConfig, LossBearer,
+    OracleConfig, PayoutParty, PendingWithdrawal, ReceivableAssigned, ReceivableAssignment,
+    RulingOutcome, Status, WithdrawalPending, YieldConfig, YieldDistributed, YieldLossRealized,
+    YieldRecipient, MAX_TOTAL_AMOUNT,
 };
 use soroban_sdk::testutils::{
     Address as _, AuthorizedFunction, EnvTestConfig, Events as _, Ledger as _,
@@ -758,6 +759,8 @@ fn yielding_with_oracle(recipient: YieldRecipient) -> Y {
             max_divergence_bps: None,
             twap_records: None,
             twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1380,4 +1383,36 @@ fn receivable_with_yield_pending_and_loss_conserves_every_token() {
     assert_eq!(y.bal(&y.w.buyer), y.w.total_amount - DEPOSIT);
     y.assert_drained();
     y.assert_conserved();
+}
+
+/// Regression (#441): `arbiter_rule` used to read the raw token balance, so a
+/// ruling stranded the principal and yield still supplied to the pool.
+#[test]
+fn an_arbiter_ruling_unwinds_the_pool_and_pays_principal_and_yield() {
+    for (outcome, status) in [
+        (RulingOutcome::CancelAndRefund, Status::Cancelled),
+        (RulingOutcome::DefaultToCooperative, Status::Defaulted),
+    ] {
+        let mut y = yielding(YieldRecipient::Buyer, LossBearer::Buyer);
+        y.w.contract.configure_arbiter(&EscalationConfig {
+            arbiter: y.arbiter.clone(),
+            negotiation_window_secs: 60,
+        });
+        y.w.contract.lock();
+        y.accrue(9_000);
+        y.w.contract
+            .flag_dispute_with_reason(&y.w.buyer, &DisputeReason::CounterpartyConduct);
+        y.w.advance(61);
+        y.w.contract.arbiter_rule(&outcome, &0);
+        assert_eq!(y.w.status(), status);
+        let to_coop = if outcome == RulingOutcome::CancelAndRefund {
+            0
+        } else {
+            DEPOSIT
+        };
+        assert_eq!(y.bal(&y.w.cooperative), to_coop);
+        assert_eq!(y.bal(&y.w.buyer), y.w.total_amount - to_coop + 9_000);
+        y.assert_drained();
+        y.assert_conserved();
+    }
 }

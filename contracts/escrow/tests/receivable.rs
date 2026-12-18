@@ -83,6 +83,8 @@ fn fx_deal_with(terms: Terms, denominated_amount: i128, price: i128) -> World {
             max_divergence_bps: None,
             twap_records: None,
             twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );

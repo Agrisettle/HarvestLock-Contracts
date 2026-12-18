@@ -134,7 +134,8 @@ oracle's outage block settlement.
 
 Each price is rescaled from its own oracle's `decimals()` to 14 decimals before
 comparison, so `oracle_rate`, `fx_recorded_price` and the `FxResolved` rate are
-always at 14 decimals when `secondary_oracle` is set.
+always at 14 decimals when `secondary_oracle` is set. The collar bounds
+`fx_floor` and `fx_cap` must then be given at 14 decimals as well.
 
 #### Time-weighted rate (#420)
 
@@ -459,13 +460,13 @@ All six fields may be absent on input, which means single source and last price.
   "name": "settle",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
   "state_transition": { "from": "Delivered", "to": "Settled" },
   "auth_requirement": "permissionless"
 }
 ```
 
-*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded.*
+*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded. With a depeg circuit breaker agreed (#417), `settle` also reads the settlement token's price: off-peg with no hold yet returns `DepegDetected` (call `check_peg`), an unreadable feed returns the oracle error, an open hold returns `PegHoldActive`, and once the hold has run out with the token still off-peg the agreed loss-allocation rule moves part of the payout between the two legs (emitting `DepegLossAllocated`).*
 
 ### 23. `resolve_fx_shortfall`
 
@@ -1163,7 +1164,7 @@ The branch-by-branch walkthrough and worked numbers are in
     { "name": "coop_bps", "type": "u32" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "DisallowedDisputeOutcome", "InvalidBps"],
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "DisallowedDisputeOutcome", "InvalidBps", "DeliveryNotAttested", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
   "state_transition": { "from": "Disputed", "to": "<previous_status>|Cancelled|Forfeited|Defaulted|Settled" },
   "auth_requirement": "arbiter"
 }
@@ -1394,7 +1395,7 @@ The branch-by-branch walkthrough and worked numbers are in
     { "name": "new_buyer", "type": "Address" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved"],
+  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved", "InvalidArbiterConfig"],
   "state_transition": null,
   "auth_requirement": "buyer_and_new_buyer"
 }
@@ -1440,7 +1441,118 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 80. `add_tranche`
+### 80. `configure_arbiter_panel`
+
+```json
+{
+  "name": "configure_arbiter_panel",
+  "args": [
+    { "name": "config", "type": "PanelConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterAlreadyConfigured", "InvalidArbiterConfig", "InvalidWindow"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Optional, one-time k-of-n arbiter panel (#442). `Draft` only. Excludes `configure_arbiter` and `configure_arbitration`, and they exclude it.*
+
+---
+
+### 81. `get_panel_config`
+
+```json
+{
+  "name": "get_panel_config",
+  "args": [],
+  "returns": "Result<Option<PanelConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view (#442).*
+
+---
+
+### 82. `get_panel_state`
+
+```json
+{
+  "name": "get_panel_state",
+  "args": [],
+  "returns": "Result<Option<PanelState>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the active dispute's voting windows and ballots (#442); `None` outside a panel dispute.*
+
+---
+
+### 83. `commit_panel_vote`
+
+```json
+{
+  "name": "commit_panel_vote",
+  "args": [
+    { "name": "arbiter", "type": "Address" },
+    { "name": "commitment", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "PanelCommitClosed", "PanelVoteAlreadyCast", "NotAPanelArbiter"],
+  "state_transition": null,
+  "auth_requirement": "arbiter"
+}
+```
+
+*Commits a hidden vote while `commit_opens < now <= commit_deadline` (#442). Final once sent. Emits `PanelVoteCommitted`.*
+
+---
+
+### 84. `reveal_panel_vote`
+
+```json
+{
+  "name": "reveal_panel_vote",
+  "args": [
+    { "name": "arbiter", "type": "Address" },
+    { "name": "vote", "type": "PanelVote" },
+    { "name": "salt", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "PanelRevealNotOpen", "PanelRevealClosed", "NotAPanelArbiter", "PanelVoteNotCommitted", "PanelVoteAlreadyCast", "PanelCommitmentMismatch", "DisallowedDisputeOutcome", "InvalidBps", "DeliveryNotAttested"],
+  "state_transition": null,
+  "auth_requirement": "arbiter"
+}
+```
+
+*Opens a committed vote while `commit_deadline < now <= reveal_deadline` (#442). Emits `PanelVoteRevealed`.*
+
+---
+
+### 85. `tally_panel`
+
+```json
+{
+  "name": "tally_panel",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "PanelVotingOpen", "PanelNoRuling"],
+  "state_transition": { "from": "Disputed", "to": "<previous_status>|Cancelled|Forfeited|Defaulted|Settled" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Applies the panel's ruling once every committed vote is revealed or `reveal_deadline` has passed (#442). With no winner it fails with `PanelNoRuling` and `expire_dispute_window` ends the dispute. Emits any `Payout` legs and `PanelRuled`.*
+
+---
+
+### 86. `add_tranche`
 
 ```json
 {
@@ -1458,7 +1570,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Adds a consented mid-season advance tranche (#440) while the commitment is active (`Locked` through `ReadyForDelivery`) and under `MAX_TRANCHES`. Requires both buyer and cooperative auth. Transfers `bps * total_amount / 10_000` from the buyer into escrow in the same call, opens the tranche's claim window immediately, and returns its 1-based index (3, 4, ...). Emits `TrancheAdded`.*
 
-### 81. `claim_advance`
+### 87. `claim_advance`
 
 ```json
 {
@@ -1475,7 +1587,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Cooperative claims any advance tranche by its 1-based index (1/2 fixed, 3+ added by `add_tranche`), within the inclusive deadline boundary. Requires cooperative auth.*
 
-### 82. `reclaim_advance`
+### 88. `reclaim_advance`
 
 ```json
 {
@@ -1492,16 +1604,78 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Buyer reclaims any advance tranche by its 1-based index after its claim window has passed unclaimed (strictly after the deadline). Requires buyer auth.*
 
+### 89. `configure_depeg_breaker`
+
+```json
+{
+  "name": "configure_depeg_breaker",
+  "args": [
+    { "name": "config", "type": "DepegConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "DepegAlreadyConfigured", "InvalidDepegConfig"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*One-time, `Draft`-only agreement of the depeg circuit breaker (#417, PRD §16.3): the oracle feed for the settlement token (exactly one of `price_asset` / `stellar_asset`), `peg_price`, `depeg_threshold_bps` (`1..=10_000`), `max_hold_secs` (`1..=MAX_PEG_HOLD_SECS`) and the loss-allocation rule `buyer_loss_share_bps` (`0..=10_000`). Requires buyer and cooperative auth. Emits `DepegBreakerConfigured`. See `docs/fx.md` §"Depeg circuit breaker".*
+
+### 90. `get_depeg_config`
+
+```json
+{
+  "name": "get_depeg_config",
+  "args": [],
+  "returns": "Result<Option<DepegConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the agreed depeg circuit breaker, if any (#417). No auth required.*
+
+### 91. `get_peg_hold`
+
+```json
+{
+  "name": "get_peg_hold",
+  "args": [],
+  "returns": "Result<Option<PegHold>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the commitment's peg hold, if `check_peg` ever opened one (#417): `started_at`, `expires_at`, the last off-peg `observed_price`, and whether it is still `active`. No auth required.*
+
+### 92. `check_peg`
+
+```json
+{
+  "name": "check_peg",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "DepegNotConfigured"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds.*
+
 ---
 
 ## Summary
 
-| Total Methods | 82 public methods |
+| Total Methods | 92 public methods |
 |---|---|
-| Auth-gated | 42 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 40 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
-| Error variants | 90 distinct `Error` variants across all methods |
+| Auth-gated | 46 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 46 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
+| Error variants | 105 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

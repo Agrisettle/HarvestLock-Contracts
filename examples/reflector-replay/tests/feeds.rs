@@ -54,6 +54,8 @@ fn escrow_reads_both_reflector_feeds_offline() {
                     max_divergence_bps: None,
                     twap_records: None,
                     twap_window_secs: None,
+                    fx_floor: None,
+                    fx_cap: None,
                 };
                 let id = fork.deploy(escrow::WASM, ());
                 let client = escrow::Client::new(env, &id);

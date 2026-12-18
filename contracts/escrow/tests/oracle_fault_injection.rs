@@ -79,10 +79,12 @@ mod common;
 use common::{world, World};
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    CommitmentTerms, Error, EscrowContract, EscrowContractClient, OracleConfig, Status,
+    panel_commitment, CommitmentTerms, DepegConfig, DepegLossAllocated, Error, EscalationConfig,
+    EscrowContract, EscrowContractClient, OracleConfig, PanelConfig, PanelVote, PegHold,
+    PegHoldEntered, PegHoldRecovered, RulingOutcome, Status, MAX_PEG_HOLD_SECS,
 };
 use soroban_sdk::testutils::{Address as _, Events as _};
-use soroban_sdk::{token, Address, Env, Symbol, Vec};
+use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const FRESH_PRICE: i128 = 175_000_000_000_000; // 1.75 at 14 decimals
@@ -402,6 +404,24 @@ fn build_with_asset(
     denominated_amount: i128,
     source: MatrixSource,
 ) -> World {
+    build_with_collar(
+        env,
+        oracle_contract,
+        max_age_secs,
+        denominated_amount,
+        source,
+        None,
+    )
+}
+
+fn build_with_collar(
+    env: Env,
+    oracle_contract: Address,
+    max_age_secs: u64,
+    denominated_amount: i128,
+    source: MatrixSource,
+    collar: Option<(i128, i128)>,
+) -> World {
     let buyer = Address::generate(&env);
     let cooperative = Address::generate(&env);
     let warehouse = Address::generate(&env);
@@ -454,6 +474,8 @@ fn build_with_asset(
             max_divergence_bps: None,
             twap_records: None,
             twap_window_secs: None,
+            fx_floor: collar.map(|(floor, _)| floor),
+            fx_cap: collar.map(|(_, cap)| cap),
         }),
         &None,
     );
@@ -584,7 +606,41 @@ fn oracle_fault_matrix_covers_sources_staleness_and_exact_outcomes() {
     assert_eq!(cases.len(), 32);
 
     for case in cases {
-        let s = oracle_world_with_source(MAX_AGE, DENOMINATED, case.source);
+        // Collar axis (#421): an active collar caps the rate at half the
+        // quote, so the conversion must come out at the capped rate.
+        let collar = match case.collar {
+            MatrixCollar::None => None,
+            MatrixCollar::Active => Some((FRESH_PRICE / 4, FRESH_PRICE / 2)),
+        };
+        let env = Env::default();
+        env.mock_all_auths();
+        let oracle_id = env.register(faulty_oracle::FaultyOracle, ());
+        let oracle = faulty_oracle::FaultyOracleClient::new(&env, &oracle_id);
+        oracle.set_quote(&FRESH_PRICE, &env.ledger().timestamp());
+        let w = build_with_collar(
+            env,
+            oracle_id.clone(),
+            MAX_AGE,
+            DENOMINATED,
+            case.source,
+            collar,
+        );
+        // Peg axis (#417): the depeg breaker reads its own feed for the
+        // settlement token; `Depeg` quotes it 5% off a $1.00 peg.
+        let peg_id = w.env.register(faulty_oracle::FaultyOracle, ());
+        let peg_oracle = faulty_oracle::FaultyOracleClient::new(&w.env, &peg_id);
+        let peg_quote = match case.peg {
+            MatrixPeg::Healthy => PEG,
+            MatrixPeg::Depeg => OFF_PEG,
+        };
+        w.contract
+            .configure_depeg_breaker(&depeg_config(&w.env, &peg_id, 0));
+        let s = OracleWorld {
+            w,
+            oracle_addr: oracle_id,
+            oracle: Some(oracle),
+        };
+        // Divergence axis (#419): a second source, on a 1% bound.
         let second_id = s.env().register(faulty_oracle::FaultyOracle, ());
         faulty_oracle::FaultyOracleClient::new(s.env(), &second_id).set_quote(
             &match case.divergence {
@@ -596,6 +652,7 @@ fn oracle_fault_matrix_covers_sources_staleness_and_exact_outcomes() {
         if matches!(case.staleness, MatrixStaleness::Stale) {
             s.w.advance(MAX_AGE + 1);
         }
+        peg_oracle.set_quote(&peg_quote, &s.w.env.ledger().timestamp());
         s.w.drive_to_delivered();
         // Adding the second source (#419) discards the rate recorded at
         // delivery, so resolution reads both sources live.
@@ -622,6 +679,24 @@ fn oracle_fault_matrix_covers_sources_staleness_and_exact_outcomes() {
         let c = s.w.contract.get_commitment();
         assert_eq!(c.status, Status::Delivered, "{case:?}");
         assert_eq!(c.fx_resolved, case.refusal().is_none(), "{case:?}");
+        if case.refusal().is_none() {
+            // 500_000 at 1.75 = 875_000; capped at 0.875 = 437_500. Either
+            // way the 700_000 remainder covers what is still owed.
+            let expected = match case.collar {
+                MatrixCollar::None => 875_000,
+                MatrixCollar::Active => 437_500,
+            };
+            assert_eq!(c.fx_adjusted_total, expected, "{case:?}");
+            // A depeg leaves FX resolution alone and gates `settle` instead.
+            match case.peg {
+                MatrixPeg::Healthy => s.w.contract.settle(),
+                MatrixPeg::Depeg => assert_eq!(
+                    s.w.contract.try_settle(),
+                    Err(Ok(Error::DepegDetected)),
+                    "{case:?}"
+                ),
+            }
+        }
     }
 }
 
@@ -989,4 +1064,497 @@ fn healthy_oracle_path_records_the_expected_shortfall() {
     s.w.contract.settle();
     assert_eq!(s.w.token.balance(&s.w.cooperative), 1_750_000);
     assert_eq!(s.w.status(), Status::Settled);
+}
+
+// ---------- #417: depeg circuit breaker ----------
+//
+// The breaker reads a *second* oracle feed — the settlement token's own price
+// — so these tests register a dedicated `FaultyOracle` for it and drive the
+// four fault shapes the issue names: within band, breach, recovery, and a
+// prolonged breach that runs the hold out. Every exit below is either a fresh
+// in-band quote (`check_peg`) or the clock passing `expires_at`; no test (and
+// no contract call) uses an admin key, because none exists.
+
+/// $1.00 on a 14-decimal oracle.
+const PEG: i128 = 100_000_000_000_000;
+/// 2% band.
+const DEPEG_BPS: u32 = 200;
+/// Three-day hold.
+const HOLD: u64 = 3 * 24 * 60 * 60;
+/// 0.95 — a 5% depeg, outside the 2% band.
+const OFF_PEG: i128 = 95_000_000_000_000;
+/// 0.99 — inside the band.
+const NEAR_PEG: i128 = 99_000_000_000_000;
+
+struct PegWorld {
+    w: World,
+    peg_oracle: faulty_oracle::FaultyOracleClient<'static>,
+}
+
+impl PegWorld {
+    fn quote(&self, price: i128) {
+        self.peg_oracle
+            .set_quote(&price, &self.w.env.ledger().timestamp());
+    }
+    fn hold(&self) -> Option<PegHold> {
+        self.w.contract.get_peg_hold()
+    }
+}
+
+fn depeg_config(env: &Env, oracle: &Address, buyer_loss_share_bps: u32) -> DepegConfig {
+    DepegConfig {
+        oracle_contract: oracle.clone(),
+        price_asset: Some(Symbol::new(env, "USDC")),
+        stellar_asset: None,
+        max_age_secs: MAX_AGE,
+        peg_price: PEG,
+        depeg_threshold_bps: DEPEG_BPS,
+        max_hold_secs: HOLD,
+        buyer_loss_share_bps,
+    }
+}
+
+/// A non-FX commitment with the breaker agreed in `Draft`, driven to
+/// `Delivered` at half quantity so `settle` both pays the cooperative and
+/// refunds the buyer: the cooperative is owed 500_000 - 300_000 = 200_000
+/// of the 700_000 remainder, and the buyer gets 500_000 back.
+fn peg_world(buyer_loss_share_bps: u32) -> PegWorld {
+    peg_world_with(buyer_loss_share_bps, |_| {})
+}
+
+/// [`peg_world`] with extra `Draft` configuration.
+fn peg_world_with(buyer_loss_share_bps: u32, configure: impl FnOnce(&World)) -> PegWorld {
+    let w = common::world(1_500, 1_500);
+    configure(&w);
+    let id = w.env.register(faulty_oracle::FaultyOracle, ());
+    let peg_oracle = faulty_oracle::FaultyOracleClient::new(&w.env, &id);
+    peg_oracle.set_quote(&PEG, &w.env.ledger().timestamp());
+    w.contract
+        .configure_depeg_breaker(&depeg_config(&w.env, &id, buyer_loss_share_bps));
+    w.drive_to_remainder_funded();
+    w.contract
+        .confirm_delivery(&(common::CONTRACTED_QUANTITY / 2), &0);
+    PegWorld { w, peg_oracle }
+}
+
+const COOP_FACE: i128 = 200_000;
+const REMAINDER: i128 = 700_000;
+
+fn coop_received(p: &PegWorld) -> i128 {
+    // Advances (150_000 + 150_000) were claimed before settlement.
+    p.w.token.balance(&p.w.cooperative) - 300_000
+}
+
+fn emitted(p: &PegWorld, event: impl soroban_sdk::Event) -> bool {
+    let want = event.to_xdr(&p.w.env, &p.w.contract.address);
+    p.w.env
+        .events()
+        .all()
+        .filter_by_contract(&p.w.contract.address)
+        .events()
+        .iter()
+        .any(|e| e == &want)
+}
+
+#[test]
+fn depeg_within_band_settles_at_face_value() {
+    let p = peg_world(10_000);
+    p.quote(NEAR_PEG);
+    p.w.contract.check_peg();
+    assert_eq!(p.hold(), None, "an in-band quote opens no hold");
+    p.w.contract.settle();
+    assert_eq!(p.w.status(), Status::Settled);
+    assert_eq!(coop_received(&p), COOP_FACE);
+}
+
+#[test]
+fn depeg_breach_blocks_settle_until_the_hold_is_opened_and_closed() {
+    let p = peg_world(10_000);
+    p.quote(OFF_PEG);
+    // `settle` sees the breach but cannot record a hold — a failed call
+    // writes nothing — so it points the caller at `check_peg`.
+    assert_eq!(p.w.contract.try_settle(), Err(Ok(Error::DepegDetected)));
+    assert_eq!(p.hold(), None);
+
+    p.w.contract.check_peg();
+    let start = p.w.now();
+    assert!(emitted(
+        &p,
+        PegHoldEntered {
+            price: OFF_PEG,
+            expires_at: start + HOLD,
+        }
+    ));
+    let hold = p.hold().expect("check_peg opens the hold");
+    assert_eq!(
+        hold,
+        PegHold {
+            started_at: start,
+            expires_at: start + HOLD,
+            observed_price: OFF_PEG,
+            active: true,
+        }
+    );
+
+    // The hold is inclusive of `expires_at`, like every other window here.
+    assert_eq!(p.w.contract.try_settle(), Err(Ok(Error::PegHoldActive)));
+    p.w.set_time(start + HOLD);
+    p.quote(OFF_PEG);
+    assert_eq!(p.w.contract.try_settle(), Err(Ok(Error::PegHoldActive)));
+    // The settle action is not advertised while the hold is open.
+    assert!(!p
+        .w
+        .contract
+        .available_actions()
+        .iter()
+        .any(|a| a.function == Symbol::new(&p.w.env, "settle")));
+}
+
+#[test]
+fn depeg_recovery_closes_the_hold_and_settles_at_face_value() {
+    let p = peg_world(10_000);
+    p.quote(OFF_PEG);
+    p.w.contract.check_peg();
+    p.w.advance(HOLD / 2);
+
+    // Still off peg: the observed price is refreshed, the expiry never moves.
+    let deeper = 90_000_000_000_000;
+    p.quote(deeper);
+    p.w.contract.check_peg();
+    let hold = p.hold().unwrap();
+    assert_eq!(hold.observed_price, deeper);
+    assert_eq!(hold.expires_at, HOLD);
+
+    // Oracle-driven exit: a fresh in-band quote closes the hold.
+    p.quote(NEAR_PEG);
+    p.w.contract.check_peg();
+    assert!(emitted(&p, PegHoldRecovered { price: NEAR_PEG }));
+    let hold = p.hold().unwrap();
+    assert!(!hold.active);
+    assert_eq!(hold.observed_price, 0);
+
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), COOP_FACE);
+}
+
+#[test]
+fn prolonged_depeg_applies_the_agreed_loss_allocation_when_the_hold_expires() {
+    // Buyer bears half the depeg. At 0.95 the cooperative's 200_000 tokens
+    // are worth 190_000 on-peg; making it whole would take
+    // 200_000 / 0.95 = 210_526. Half of that 10_526 gap comes out of the
+    // buyer's refund.
+    let p = peg_world(5_000);
+    p.quote(OFF_PEG);
+    p.w.contract.check_peg();
+
+    // Time-driven exit: strictly after `expires_at`.
+    p.w.set_time(HOLD + 1);
+    p.quote(OFF_PEG);
+    p.w.contract.settle();
+    let adjusted = 205_263;
+    assert!(emitted(
+        &p,
+        DepegLossAllocated {
+            price: OFF_PEG,
+            unadjusted: COOP_FACE,
+            adjusted,
+        }
+    ));
+    assert_eq!(p.w.status(), Status::Settled);
+    assert_eq!(coop_received(&p), adjusted);
+    // Nothing is created or lost: the remainder is split, no more.
+    assert_eq!(p.w.token.balance(&p.w.contract.address), 0);
+}
+
+/// `SettleAsAttested` promises what `settle` would do (#441), so the breaker
+/// refuses it and prices it exactly as it does `settle`.
+#[test]
+fn an_attested_ruling_obeys_the_depeg_breaker_like_settle() {
+    const NEGOTIATION: u64 = 100;
+    let arbitrated = || {
+        peg_world_with(5_000, |w| {
+            w.contract.configure_arbiter(&EscalationConfig {
+                arbiter: Address::generate(&w.env),
+                negotiation_window_secs: NEGOTIATION,
+            });
+        })
+    };
+    let rule = |p: &PegWorld| {
+        p.w.contract
+            .try_arbiter_rule(&RulingOutcome::SettleAsAttested, &0)
+    };
+
+    // Off peg with no hold on record: refused, and a recovery clears it.
+    let p = arbitrated();
+    p.w.contract.flag_dispute(&p.w.buyer, &None, &None);
+    p.w.set_time(p.w.env.ledger().timestamp() + NEGOTIATION + 1);
+    p.quote(OFF_PEG);
+    assert_eq!(rule(&p), Err(Ok(Error::DepegDetected)));
+    assert_eq!(p.w.status(), Status::Disputed);
+    p.quote(PEG);
+    assert_eq!(rule(&p), Ok(Ok(())));
+    assert_eq!(coop_received(&p), COOP_FACE);
+
+    // A hold opened before the dispute: refused while open, then the agreed
+    // loss allocation applies, to the same amount `settle` pays.
+    let p = arbitrated();
+    p.quote(OFF_PEG);
+    p.w.contract.check_peg();
+    p.w.contract.flag_dispute(&p.w.buyer, &None, &None);
+    p.w.set_time(p.w.env.ledger().timestamp() + NEGOTIATION + 1);
+    assert_eq!(rule(&p), Err(Ok(Error::PegHoldActive)));
+    p.w.set_time(p.hold().unwrap().expires_at + 1);
+    p.quote(OFF_PEG);
+    assert_eq!(rule(&p), Ok(Ok(())));
+    assert!(emitted(
+        &p,
+        DepegLossAllocated {
+            price: OFF_PEG,
+            unadjusted: COOP_FACE,
+            adjusted: 205_263,
+        }
+    ));
+    assert_eq!(p.w.status(), Status::Settled);
+    assert_eq!(coop_received(&p), 205_263);
+    assert_eq!(p.w.token.balance(&p.w.contract.address), 0);
+}
+
+/// A panel cannot win with an attested settlement the breaker would refuse, so
+/// the dispute can still time out and `check_peg` can open the hold.
+#[test]
+fn an_attested_panel_ruling_waits_for_the_peg() {
+    let p = peg_world_with(5_000, |w| {
+        w.contract.configure_arbiter_panel(&PanelConfig {
+            arbiters: Vec::from_array(&w.env, [Address::generate(&w.env)]),
+            threshold: 1,
+            negotiation_window_secs: 3_600,
+            commit_window_secs: 3_600,
+            reveal_window_secs: 3_600,
+        });
+    });
+    let c = &p.w.contract;
+    let arbiter = c.get_panel_config().unwrap().arbiters.get_unchecked(0);
+    let vote = PanelVote {
+        outcome: RulingOutcome::SettleAsAttested,
+        coop_bps: 0,
+    };
+    let salt = BytesN::from_array(&p.w.env, &[9u8; 32]);
+    c.flag_dispute(&p.w.buyer, &None, &None);
+    let panel = c.get_panel_state().unwrap();
+    p.w.set_time(panel.commit_opens + 1);
+    let hash = panel_commitment(
+        &p.w.env,
+        &c.address,
+        &arbiter,
+        panel.commit_deadline,
+        vote,
+        &salt,
+    );
+    c.commit_panel_vote(&arbiter, &hash);
+    p.w.set_time(panel.commit_deadline + 1);
+    c.reveal_panel_vote(&arbiter, &vote, &salt);
+
+    p.quote(OFF_PEG);
+    assert_eq!(c.try_tally_panel(), Err(Ok(Error::PanelNoRuling)));
+    p.quote(PEG);
+    c.tally_panel();
+    assert_eq!(p.w.status(), Status::Settled);
+    assert_eq!(coop_received(&p), COOP_FACE);
+}
+
+#[test]
+fn prolonged_depeg_loss_allocation_covers_both_extremes_and_never_exceeds_the_remainder() {
+    // Cooperative bears it all: token payment unchanged.
+    let p = peg_world(0);
+    p.quote(OFF_PEG);
+    p.w.contract.check_peg();
+    p.w.set_time(HOLD + 1);
+    p.quote(OFF_PEG);
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), COOP_FACE);
+
+    // Buyer bears it all: grossed up to on-peg value.
+    let p = peg_world(10_000);
+    p.quote(OFF_PEG);
+    p.w.contract.check_peg();
+    p.w.set_time(HOLD + 1);
+    p.quote(OFF_PEG);
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), 210_526);
+
+    // A near-total collapse cannot pay out more than is escrowed.
+    let p = peg_world(10_000);
+    p.quote(1);
+    p.w.contract.check_peg();
+    p.w.set_time(HOLD + 1);
+    p.quote(1);
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), REMAINDER);
+    assert_eq!(p.w.token.balance(&p.w.contract.address), 0);
+}
+
+#[test]
+fn a_token_above_its_peg_scales_the_payment_down_by_the_same_rule() {
+    // 1.05: the cooperative's tokens are worth more than face, so a
+    // buyer-bears-all rule hands the excess back: 200_000 / 1.05 = 190_476.
+    let p = peg_world(10_000);
+    let above = 105_000_000_000_000;
+    p.quote(above);
+    assert_eq!(p.w.contract.try_settle(), Err(Ok(Error::DepegDetected)));
+    p.w.contract.check_peg();
+    p.w.set_time(HOLD + 1);
+    p.quote(above);
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), 190_476);
+}
+
+#[test]
+fn a_dead_peg_oracle_delays_settlement_by_at_most_the_hold() {
+    let p = peg_world(10_000);
+    p.peg_oracle.blackout();
+    assert_eq!(p.w.contract.try_settle(), Err(Ok(Error::OracleUnavailable)));
+
+    // `check_peg` treats an unreadable feed as a reason to hold, not an
+    // error, so the clock starts even though no price is known.
+    p.w.contract.check_peg();
+    let hold = p.hold().unwrap();
+    assert!(hold.active);
+    assert_eq!(hold.observed_price, 0);
+    assert_eq!(p.w.contract.try_settle(), Err(Ok(Error::PegHoldActive)));
+
+    // With no off-peg price ever observed, the expired hold settles at face.
+    p.w.set_time(HOLD + 1);
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), COOP_FACE);
+}
+
+#[test]
+fn a_stale_peg_quote_opens_a_hold_like_an_unreadable_one() {
+    let p = peg_world(10_000);
+    p.w.set_time(MAX_AGE + 1);
+    // The quote was written at t=0; it is now stale.
+    assert_eq!(p.w.contract.try_settle(), Err(Ok(Error::OracleStale)));
+    p.w.contract.check_peg();
+    assert!(p.hold().unwrap().active);
+    // A fresh in-band quote is still the oracle-driven way out.
+    p.quote(PEG);
+    p.w.contract.check_peg();
+    assert!(!p.hold().unwrap().active);
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), COOP_FACE);
+}
+
+#[test]
+fn an_oracle_that_dies_mid_hold_falls_back_to_the_last_observed_price() {
+    let p = peg_world(10_000);
+    p.quote(OFF_PEG);
+    p.w.contract.check_peg();
+    p.peg_oracle.blackout();
+    p.w.set_time(HOLD + 1);
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), 210_526);
+}
+
+#[test]
+fn a_commitment_gets_one_peg_hold_only() {
+    let p = peg_world(10_000);
+    p.quote(OFF_PEG);
+    p.w.contract.check_peg();
+    p.quote(PEG);
+    p.w.contract.check_peg();
+    assert!(!p.hold().unwrap().active);
+
+    // A second breach opens no second hold: `check_peg` changes nothing...
+    p.w.advance(60);
+    p.quote(OFF_PEG);
+    let before = p.hold();
+    p.w.contract.check_peg();
+    assert_eq!(p.hold(), before);
+    // ...and `settle` applies the rule straight away, so the total delay a
+    // depeg can add stays bounded by one `max_hold_secs`.
+    p.w.contract.settle();
+    assert_eq!(coop_received(&p), 210_526);
+}
+
+#[test]
+fn depeg_breaker_configuration_is_validated_two_party_and_draft_only() {
+    let w = common::world(1_500, 1_500);
+    let oracle = w.env.register(faulty_oracle::FaultyOracle, ());
+    let good = depeg_config(&w.env, &oracle, 5_000);
+
+    let mut bad: std::vec::Vec<DepegConfig> = std::vec::Vec::new();
+    let mut c = good.clone();
+    c.max_age_secs = 0;
+    bad.push(c);
+    let mut c = good.clone();
+    c.peg_price = 0;
+    bad.push(c);
+    let mut c = good.clone();
+    c.depeg_threshold_bps = 0;
+    bad.push(c);
+    let mut c = good.clone();
+    c.depeg_threshold_bps = 10_001;
+    bad.push(c);
+    let mut c = good.clone();
+    c.max_hold_secs = 0;
+    bad.push(c);
+    let mut c = good.clone();
+    c.max_hold_secs = MAX_PEG_HOLD_SECS + 1;
+    bad.push(c);
+    let mut c = good.clone();
+    c.buyer_loss_share_bps = 10_001;
+    bad.push(c);
+    let mut c = good.clone();
+    c.stellar_asset = Some(oracle.clone());
+    bad.push(c);
+    let mut c = good.clone();
+    c.price_asset = None;
+    bad.push(c);
+    let mut c = good.clone();
+    c.oracle_contract = w.token.address.clone();
+    bad.push(c);
+    let mut c = good.clone();
+    c.oracle_contract = w.contract.address.clone();
+    bad.push(c);
+    for cfg in bad {
+        assert_eq!(
+            w.contract.try_configure_depeg_breaker(&cfg),
+            Err(Ok(Error::InvalidDepegConfig)),
+            "{cfg:?}"
+        );
+    }
+
+    assert_eq!(
+        w.contract.try_check_peg(),
+        Err(Ok(Error::InvalidState)),
+        "check_peg is a Delivered-only call"
+    );
+    w.contract.configure_depeg_breaker(&good);
+    // Both parties signed.
+    let signers: std::vec::Vec<Address> = w.env.auths().into_iter().map(|(a, _)| a).collect();
+    assert!(signers.contains(&w.buyer) && signers.contains(&w.cooperative));
+    assert_eq!(w.contract.get_depeg_config(), Some(good.clone()));
+    assert_eq!(
+        w.contract.try_configure_depeg_breaker(&good),
+        Err(Ok(Error::DepegAlreadyConfigured))
+    );
+
+    w.contract.lock();
+    assert_eq!(
+        w.contract.try_configure_depeg_breaker(&good),
+        Err(Ok(Error::InvalidState))
+    );
+}
+
+#[test]
+fn check_peg_without_a_breaker_is_refused() {
+    let w = common::world(1_500, 1_500);
+    w.drive_to_delivered();
+    assert_eq!(
+        w.contract.try_check_peg(),
+        Err(Ok(Error::DepegNotConfigured))
+    );
+    // And `settle` is unaffected by the feature when it is not configured.
+    w.contract.settle();
+    assert_eq!(w.status(), Status::Settled);
 }

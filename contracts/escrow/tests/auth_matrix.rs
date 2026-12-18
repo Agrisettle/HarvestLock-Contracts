@@ -604,6 +604,8 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
         max_divergence_bps: None,
         twap_records: None,
         twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
 
     let token_admin = Address::generate(&env);

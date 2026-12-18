@@ -73,6 +73,8 @@ fn test_generate_xdr_fixtures() {
         max_divergence_bps: None,
         twap_records: None,
         twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
     let meta = CommitmentMeta {
         crop: Symbol::new(&env, "MAIZE"),

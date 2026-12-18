@@ -111,6 +111,8 @@ impl Fixture {
             max_divergence_bps: None,
             twap_records: None,
             twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         };
 
         let escrow_id = env.register(EscrowContract, ());
@@ -390,6 +392,12 @@ enum Method {
     GetDisputeContext,
     EscalateDispute,
     ArbiterRule,
+    ConfigureArbiterPanel,
+    GetPanelConfig,
+    GetPanelState,
+    CommitPanelVote,
+    RevealPanelVote,
+    TallyPanel,
     GetPreviousEscrow,
     ConfigureArbitration,
     GetArbiterConfig,
@@ -459,6 +467,12 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::GetDisputeContext),
         Just(Method::EscalateDispute),
         Just(Method::ArbiterRule),
+        Just(Method::ConfigureArbiterPanel),
+        Just(Method::GetPanelConfig),
+        Just(Method::GetPanelState),
+        Just(Method::CommitPanelVote),
+        Just(Method::RevealPanelVote),
+        Just(Method::TallyPanel),
         Just(Method::GetPreviousEscrow),
         Just(Method::ConfigureArbitration),
         Just(Method::GetArbiterConfig),
@@ -545,6 +559,8 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                     max_divergence_bps: None,
                     twap_records: None,
                     twap_window_secs: None,
+                    fx_floor: None,
+                    fx_cap: None,
                 };
                 f.escrow
                     .try_replace_oracle_config(&new_config)
@@ -777,17 +793,55 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .try_escalate_dispute()
                 .is_ok_and(|inner| inner.is_ok()),
             Method::ArbiterRule => {
-                let outcome = match args.grade_index % 5 {
+                let outcome = match args.grade_index % 6 {
                     0 => RulingOutcome::Resume,
                     1 => RulingOutcome::CancelAndRefund,
                     2 => RulingOutcome::ForfeitToBuyer,
                     3 => RulingOutcome::DefaultToCooperative,
+                    4 => RulingOutcome::SettleAsAttested,
                     _ => RulingOutcome::SplitFunds,
                 };
                 f.escrow
                     .try_arbiter_rule(&outcome, &args.share_bps)
                     .is_ok_and(|inner| inner.is_ok())
             }
+            Method::ConfigureArbiterPanel => {
+                let cfg = harvestlock_escrow::PanelConfig {
+                    arbiters: soroban_sdk::Vec::from_array(&f.env, [Address::generate(&f.env)]),
+                    threshold: args.grade_index,
+                    negotiation_window_secs: args.max_age_secs,
+                    commit_window_secs: args.max_age_secs,
+                    reveal_window_secs: args.max_age_secs,
+                };
+                f.escrow
+                    .try_configure_arbiter_panel(&cfg)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetPanelConfig => f
+                .escrow
+                .try_get_panel_config()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetPanelState => f
+                .escrow
+                .try_get_panel_state()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::CommitPanelVote => {
+                let hash = soroban_sdk::BytesN::from_array(&f.env, &[args.member_count; 32]);
+                f.escrow
+                    .try_commit_panel_vote(&args.flagger(f), &hash)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::RevealPanelVote => {
+                let salt = soroban_sdk::BytesN::from_array(&f.env, &[args.member_count; 32]);
+                let vote = harvestlock_escrow::PanelVote {
+                    outcome: RulingOutcome::SplitFunds,
+                    coop_bps: args.share_bps,
+                };
+                f.escrow
+                    .try_reveal_panel_vote(&args.flagger(f), &vote, &salt)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::TallyPanel => f.escrow.try_tally_panel().is_ok_and(|inner| inner.is_ok()),
             Method::GetPreviousEscrow => f
                 .escrow
                 .try_get_previous_escrow()

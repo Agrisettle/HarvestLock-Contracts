@@ -317,6 +317,8 @@ impl Case {
                 max_divergence_bps: None,
                 twap_records: None,
                 twap_window_secs: None,
+                fx_floor: None,
+                fx_cap: None,
             }),
             &None,
         );
