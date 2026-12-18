@@ -33,9 +33,10 @@
 use harvestlock_escrow::{
     AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
     BuyerReassigned, CommitmentCreated, CommitmentMeta, DeliveryConfirmed, DisputeEnded,
-    DisputeFlagged, DisputeOutcome, DisputeSplitSettled, EscrowContract, EvidenceAdded,
-    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout,
-    ReceivableAssigned, ReceivableRevoked, RemainderFunded, Status, StatusChanged, TrancheClaimed,
+    DisputeEscalated, DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled,
+    DisputeSplitSettled, EscrowContract, EscrowRolledOver, EvidenceAdded, FxQuoteStaleChanged,
+    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
+    ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed,
     TrancheReclaimed, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
     YieldRecipient,
 };
@@ -342,7 +343,7 @@ fn every_event_matches_the_committed_snapshot() {
             &contract,
             ReceivableRevoked {
                 cooperative: party.clone(),
-                lender: new_party,
+                lender: new_party.clone(),
                 paid: 0,
             },
         ),
@@ -356,6 +357,37 @@ fn every_event_matches_the_committed_snapshot() {
                     season: 2026,
                     agreement_hash: BytesN::from_array(&env, &[7u8; 32]),
                 },
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeEscalated {
+                arbiter: new_party.clone(),
+                reason: DisputeReason::NonDelivery,
+                escalated_at: 3_601,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeRuled {
+                arbiter: new_party.clone(),
+                reason: DisputeReason::Payment,
+                outcome: RulingOutcome::SplitFunds,
+                target_status: Status::Settled,
+                coop_amount: 600_000,
+                buyer_amount: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            EscrowRolledOver {
+                previous_escrow: party.clone(),
+                new_escrow: new_party.clone(),
+                buyer: party.clone(),
+                cooperative: new_party,
             },
         ),
     ];

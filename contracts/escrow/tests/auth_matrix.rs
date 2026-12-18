@@ -23,7 +23,8 @@ mod common;
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW, GRADE_PRICE_BPS, WINDOW};
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig,
+    AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason, EscrowContract,
+    EscrowContractClient, OracleConfig, RulingOutcome,
 };
 use soroban_sdk::testutils::{Address as _, AuthorizedFunction};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol};
@@ -680,4 +681,143 @@ fn permissionless_fund_mover_has_no_escrow_contract_auth() {
         escrow_auths_count, 0,
         "expire_remainder_window must record no escrow-contract require_auth"
     );
+}
+
+// ---------------------------------------------------------------------------
+// §1 matrix — #444, #449, #450 methods
+// ---------------------------------------------------------------------------
+
+#[test]
+fn configure_arbiter_requires_exactly_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    let arbiter = Address::generate(&w.env);
+    let _ = w.env.auths();
+    w.contract
+        .configure_arbiter(&harvestlock_escrow::EscalationConfig {
+            arbiter,
+            negotiation_window_secs: 3_600,
+        });
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "configure_arbiter",
+    );
+}
+
+#[test]
+fn flag_dispute_with_reason_requires_exactly_flagger() {
+    for label in ["buyer", "cooperative", "warehouse"] {
+        let w = world(1_500, 2_000);
+        drive_to_locked(&w);
+        let flagger = match label {
+            "buyer" => w.buyer.clone(),
+            "cooperative" => w.cooperative.clone(),
+            _ => w.warehouse.clone(),
+        };
+        let _ = w.env.auths();
+        w.contract
+            .flag_dispute_with_reason(&flagger, &DisputeReason::Payment);
+        assert_exact_signers(
+            &w.env,
+            &w.contract.address,
+            &[&flagger],
+            &format!("flag_dispute_with_reason({label})"),
+        );
+    }
+}
+
+#[test]
+fn escalate_dispute_is_permissionless() {
+    let w = world(1_500, 2_000);
+    let arbiter = Address::generate(&w.env);
+    w.contract
+        .configure_arbiter(&harvestlock_escrow::EscalationConfig {
+            arbiter,
+            negotiation_window_secs: 3_600,
+        });
+    drive_to_locked(&w);
+    w.contract
+        .flag_dispute_with_reason(&w.buyer, &DisputeReason::NonDelivery);
+    let deadline = w
+        .contract
+        .get_dispute_context()
+        .unwrap()
+        .escalation_deadline;
+    w.set_time(deadline + 1);
+    let _ = w.env.auths();
+    w.contract.escalate_dispute();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "escalate_dispute");
+}
+
+#[test]
+fn arbiter_rule_requires_exactly_configured_arbiter() {
+    let w = world(1_500, 2_000);
+    let arbiter = Address::generate(&w.env);
+    w.contract
+        .configure_arbiter(&harvestlock_escrow::EscalationConfig {
+            arbiter: arbiter.clone(),
+            negotiation_window_secs: 3_600,
+        });
+    drive_to_locked(&w);
+    w.contract
+        .flag_dispute_with_reason(&w.buyer, &DisputeReason::NonDelivery);
+    let deadline = w
+        .contract
+        .get_dispute_context()
+        .unwrap()
+        .escalation_deadline;
+    w.set_time(deadline + 1);
+    let _ = w.env.auths();
+    w.contract.arbiter_rule(&RulingOutcome::Resume, &0);
+    assert_exact_signers(&w.env, &w.contract.address, &[&arbiter], "arbiter_rule");
+}
+
+#[test]
+fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    drive_to_delivered(&w);
+    w.contract.settle();
+
+    let next_id = w.env.register(EscrowContract, ());
+    let next = EscrowContractClient::new(&w.env, &next_id);
+    let _ = w.env.auths();
+    next.initialize_rollover(
+        &w.contract.address,
+        &w.buyer,
+        &w.cooperative,
+        &w.warehouse,
+        &w.token.address,
+        &CommitmentTerms {
+            total_amount: 1_000_000,
+            advance1_bps: 1_500,
+            advance2_bps: 2_000,
+            claim_window_secs: WINDOW,
+            remainder_window_secs: WINDOW,
+            delivery_window_secs: DELIVERY_WINDOW,
+            contracted_quantity: CONTRACTED_QUANTITY,
+            grade_price_bps: soroban_sdk::Vec::from_array(&w.env, GRADE_PRICE_BPS),
+        },
+        &None,
+    );
+    assert_exact_signers(
+        &w.env,
+        &next_id,
+        &[&w.buyer, &w.cooperative],
+        "initialize_rollover",
+    );
+}
+
+#[test]
+fn new_views_require_no_auth() {
+    let w = world(1_500, 2_000);
+    let _ = w.env.auths();
+    let _ = w.contract.get_previous_escrow();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_previous_escrow");
+    let _ = w.env.auths();
+    let _ = w.contract.get_escalation_config();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_escalation_config");
+    let _ = w.env.auths();
+    let _ = w.contract.get_dispute_context();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_dispute_context");
 }

@@ -39,3 +39,6 @@ yield_loss_realized topics=[Symbol(yield_loss_realized)] data=Map({Symbol(bearer
 receivable_assigned topics=[Symbol(receivable_assigned), Address, Address] data=Map({Symbol(amount_cap): I128(0,400000)})
 receivable_revoked topics=[Symbol(receivable_revoked), Address, Address] data=Map({Symbol(paid): I128(0,0)})
 commitment_created topics=[Symbol(commitment_created)] data=Map({Symbol(meta): Map({Symbol(agreement_hash): Bytes(<32 bytes>), Symbol(crop): Symbol(MAIZE), Symbol(region): Symbol(KADUNA), Symbol(season): U32(2026)})})
+dispute_escalated topics=[Symbol(dispute_escalated), Address, Vec([Symbol(NonDelivery)])] data=Map({Symbol(escalated_at): U64(3601)})
+dispute_ruled topics=[Symbol(dispute_ruled), Address, Vec([Symbol(Payment)])] data=Map({Symbol(buyer_amount): I128(0,400000), Symbol(coop_amount): I128(0,600000), Symbol(outcome): Vec([Symbol(SplitFunds)]), Symbol(target_status): Vec([Symbol(Settled)])})
+escrow_rolled_over topics=[Symbol(escrow_rolled_over), Address, Address] data=Map({Symbol(buyer): Address, Symbol(cooperative): Address})

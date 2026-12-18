@@ -85,6 +85,9 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
 | `allocation_recorded` | `AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA==` |
 | `oracle_config_replaced` | `AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA=` |
+| `dispute_escalated` | `AAAADwAAABFkaXNwdXRlX2VzY2FsYXRlZAAAAA==` |
+| `dispute_ruled` | `AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA` |
+| `escrow_rolled_over` | `AAAADwAAABJlc2Nyb3dfcm9sbGVkX292ZXIAAA==` |
 
 The `Status` values used by `status_changed` filters are the base64 encodings
 in the table above (`Draft`, `Locked`, `Defaulted`, ... are the values at
@@ -149,6 +152,9 @@ indexed topic you want to narrow.
 | `yield_loss_realized` | terminal paths, `retry_withdrawal` | when the pool reports less than the principal supplied (#431) |
 | `receivable_assigned` | `assign_receivable` | the buyer's notice of the assignment (#432) |
 | `receivable_revoked` | `revoke_receivable` | after the assignment is released (#432) |
+| `dispute_escalated` | `escalate_dispute`, `arbiter_rule` | when escalation after the negotiation window is recorded |
+| `dispute_ruled` | `arbiter_rule` | after the configured arbiter's ruling is applied |
+| `escrow_rolled_over` | `initialize_rollover` (and factory `rollover`/`rollover_into`) | when a new season's commitment links to its settled predecessor |
 
 `initialize` emits `commitment_created` (carrying `CommitmentMeta`, #456) and
 deliberately emits no `status_changed`: a commitment created in `Draft` is an
@@ -199,6 +205,7 @@ shortfall refund).
   | `exp_fx` | `expire_fx_shortfall_window` | cooperative |
   | `forfeit` | `reclaim_on_nondelivery` | buyer |
   | `exp_del` | `expire_delivery_window` | buyer |
+  | `ruling` | `arbiter_rule` | cooperative and/or buyer |
   | `spl_coop` | `resolve_dispute_split`, `arbiter_rule_split` | cooperative |
   | `spl_buy` | `resolve_dispute_split`, `arbiter_rule_split` | buyer |
   | `arb_pay` | `arbiter_rule_split` | configured arbiter (fee + returned bond) |
@@ -360,6 +367,32 @@ shortfall refund).
   is not retained; read it from the previous `initialize` transaction's
   arguments if needed.
 - RPC filter (all): `topics: [["AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA="]]`
+
+### `dispute_escalated`
+
+- Topics: `[symbol("dispute_escalated"), arbiter: Address @topic, reason: DisputeReason @topic]`
+- Data: `{ escalated_at: u64 }`
+- Emitted by `escalate_dispute` once `now > escalation_deadline`, or
+  automatically by `arbiter_rule` if `escalate_dispute` was not called first.
+- RPC filter (all): `topics: [["AAAADwAAABFkaXNwdXRlX2VzY2FsYXRlZAAAAA=="]]`
+
+### `dispute_ruled`
+
+- Topics: `[symbol("dispute_ruled"), arbiter: Address @topic, reason: DisputeReason @topic]`
+- Data: `{ buyer_amount: i128, coop_amount: i128, outcome: RulingOutcome, target_status: Status }`
+- Emitted by `arbiter_rule` after applying a binding ruling and executing any
+  payout transfers (`buyer_amount + coop_amount == balance` for terminal
+  outcomes, both `0` for `Resume`).
+- RPC filter (all): `topics: [["AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA"]]`
+
+### `escrow_rolled_over`
+
+- Topics: `[symbol("escrow_rolled_over"), previous_escrow: Address @topic, new_escrow: Address @topic]`
+- Data: `{ buyer: Address, cooperative: Address }`
+- Emitted by `initialize_rollover` (and by `FactoryContract::rollover` /
+  `rollover_into`) when a new season's commitment links to its settled
+  predecessor escrow.
+- RPC filter (all): `topics: [["AAAADwAAABJlc2Nyb3dfcm9sbGVkX292ZXIAAA=="]]`
 
 ---
 

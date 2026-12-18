@@ -224,6 +224,7 @@ fn test_generate_xdr_fixtures() {
             season: 2026,
             agreement_hash: soroban_sdk::BytesN::from_array(&env, &[7u8; 32]),
         },
+        previous_escrow: None,
     };
     let scval_commitment = ScVal::try_from_val(
         &env,
