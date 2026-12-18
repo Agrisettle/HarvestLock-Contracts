@@ -18,7 +18,7 @@ import { actionRow, renderActions, renderTree, toPlain, variantName } from "../s
 import { parseArgPair } from "../src/commands.ts";
 import { resolveNetwork } from "../src/network.ts";
 import { parseSigner, signWithSecret, signWithStellarCli } from "../src/signer.ts";
-import type { Chain } from "../src/chain.ts";
+import { documentedName, type Chain } from "../src/chain.ts";
 
 const CONTRACT = Address.contract(Buffer.alloc(32, 7)).toString();
 
@@ -114,6 +114,12 @@ test("--arg values are JSON when they parse and text otherwise", () => {
   assert.deepEqual(parseArgPair("who=GABC"), ["who", "GABC"]);
   assert.deepEqual(parseArgPair("eq=a=b"), ["eq", "a=b"]);
   assert.throws(() => parseArgPair("novalue"), /name=value/);
+});
+
+test("an event is named by its topic-0 symbol, as docs/events.md has it, not by its Rust type", () => {
+  assert.equal(documentedName(xdr.ScVal.scvSymbol("status_changed"), "StatusChanged"), "status_changed");
+  assert.equal(documentedName(xdr.ScVal.scvU32(1), "StatusChanged"), "StatusChanged", "a non-symbol first topic falls back");
+  assert.equal(documentedName(undefined, "StatusChanged"), "StatusChanged");
 });
 
 // ---------------------------------------------------------------------------

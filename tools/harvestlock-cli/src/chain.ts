@@ -9,6 +9,7 @@ import {
   TransactionBuilder,
   contract,
   rpc,
+  scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
 
@@ -136,6 +137,15 @@ export interface TimelineOptions {
   limit: number;
 }
 
+/**
+ * The event's name as docs/events.md gives it. The spec's own name for an
+ * event is its Rust type (`CommitmentCreated`); the documented name, and what
+ * every filter and consumer uses, is topic 0: a Symbol (`commitment_created`).
+ */
+export function documentedName(topic0: xdr.ScVal | undefined, fallback: string): string {
+  return topic0?.type === "scvSymbol" ? String(scValToNative(topic0)) : fallback;
+}
+
 /** Pages `getEvents` for one contract and decodes each event with the spec. */
 export async function readTimeline(
   chain: Chain,
@@ -171,7 +181,7 @@ export async function readTimeline(
         ledger: event.ledger,
         closedAt: event.ledgerClosedAt,
         txHash: event.txHash,
-        event: parsed?.name ?? "<unrecognised>",
+        event: parsed ? documentedName(event.topic[0], parsed.name) : "<unrecognised>",
         data:
           parsed?.data ??
           ({
