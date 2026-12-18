@@ -56,6 +56,17 @@ jobs:
               || { echo "::error::$name.wasm is not reproducible"; exit 1; }
           done
 
+      # The network refuses a contract above its size limit
+      # (`contract_max_size_bytes`, 131072 on testnet at protocol 30).
+      - name: Check the WASM fits the network limit
+        run: |
+          limit=131072
+          for file in dist/*.wasm; do
+            size=$(stat -c%s "$file")
+            echo "$file: $size of $limit bytes"
+            [ "$size" -le "$limit" ] || { echo "::error::$file is over the $limit byte limit"; exit 1; }
+          done
+
       - name: Check the escrow cannot be upgraded
         run: python3 scripts/check-no-upgrade.py dist/harvestlock_escrow.wasm
 

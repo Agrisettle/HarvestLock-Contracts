@@ -164,9 +164,7 @@ extern crate std;
 
 mod reflector;
 mod snapshot;
-pub use snapshot::{
-    CommitmentSnapshot, CommitmentStateV1, SnapshotArbiter, SnapshotOracle, SNAPSHOT_VERSION,
-};
+pub use snapshot::{CommitmentSnapshot, SNAPSHOT_VERSION};
 
 /// The shared test harness (#274): one copy of the fixtures, constants and
 /// clock helpers behind every suite — the in-crate unit tests in
@@ -295,23 +293,23 @@ pub enum Status {
     /// deadline. Also uncontested by construction. Deliberately a
     /// separate variant from `Defaulted`, not a reuse of it — the two
     /// represent opposite parties' failure, and collapsing them into one
-    /// status would make an already-settled commitment's history
-    /// ambiguous about who actually failed to perform.
+    // status would make an already-settled commitment's history
+    // ambiguous about who actually failed to perform.
     Forfeited,
     /// Commitment frozen by `flag_dispute`. Blocks every other
     /// state-changing call by construction (none of them accept `Disputed`
     /// as a required status). Lifted by `resolve_dispute` (unanimous
     /// three-party consent), `expire_dispute_window` (timeout), or terminated
-    /// by `resolve_dispute_split` / `arbiter_rule_split` into `SettledBySplit`.
+    // by `resolve_dispute_split` / `arbiter_rule_split` into `SettledBySplit`.
     Disputed,
     /// Dispute terminated by an agreed or arbitrated partial split of the
     /// remaining escrow balance (#443). Terminal state — no further
     /// state-changing calls are accepted. Set by `resolve_dispute_split`
     /// (buyer + cooperative consent) or `arbiter_rule_split` (arbiter ruling).
     SettledBySplit,
-    /// The commitment moved to a successor instance with every party's
-    /// consent. Terminal: this instance holds no funds and accepts no
-    /// state-changing call. Set by `migrate_to`.
+    // Terminal: this instance holds no funds and accepts no state-changing
+    // call. Set by `migrate_to`, with every party's consent.
+    /// Moved to a successor instance by `migrate_to`. Terminal.
     Migrated,
 }
 
@@ -399,7 +397,7 @@ pub enum Error {
     /// A tranche is neither claimed nor expired yet — `settle` refuses to
     /// run until someone resolves it via `claim_advance_*` or
     /// `reclaim_advance_*`. See `settle`'s doc comment for why this is a
-    /// hard requirement, not just a nicety.
+    // hard requirement, not just a nicety.
     TrancheUnresolved = 12,
     RemainderAlreadyFunded = 13,
     /// `fund_remainder` called after `remainder_deadline` has *strictly*
@@ -408,7 +406,7 @@ pub enum Error {
     /// `expire_remainder_window` called at or before
     /// `remainder_deadline` — the deadline second itself still belongs to
     /// the buyer's funding window, so expiry needs strictly more than the
-    /// deadline, not merely the deadline.
+    // deadline, not merely the deadline.
     RemainderWindowNotPassed = 15,
     /// `confirm_delivery` called while `ReadyForDelivery` but the buyer
     /// hasn't funded the remainder yet.
@@ -436,11 +434,11 @@ pub enum Error {
     /// `initialize`'s `oracle_config` was `Some` with either:
     /// - `max_age_secs == 0`: a zero staleness bound would reject every
     ///   real quote, which is never what a caller actually wants (that's
-    ///   what leaving `oracle_config` as `None` is for); or
-    /// - `denominated_amount <= 0` or `> MAX_DENOMINATED_AMOUNT` (#247):
-    ///   a non-positive value would make `resolve_fx_shortfall` owe the
-    ///   cooperative nothing after a full delivery, and an oversized one
-    ///   would overflow `bps_amount` and trap at settlement.
+    //   what leaving `oracle_config` as `None` is for); or
+    // - `denominated_amount <= 0` or `> MAX_DENOMINATED_AMOUNT` (#247):
+    //   a non-positive value would make `resolve_fx_shortfall` owe the
+    //   cooperative nothing after a full delivery, and an oversized one
+    //   would overflow `bps_amount` and trap at settlement.
     InvalidOracleConfig = 24,
     /// `oracle_rate` or `resolve_fx_shortfall` called but `initialize`
     /// never set an `oracle_config` for this commitment — the only two
@@ -453,12 +451,12 @@ pub enum Error {
     /// The most recent quote is older than `oracle_config.max_age_secs`
     /// allows (PRD §16.3's staleness bound) — refused rather than
     /// returned, since a caller silently getting a too-old rate is worse
-    /// than getting no rate at all.
+    // than getting no rate at all.
     OracleStale = 27,
     /// `resolve_fx_shortfall` called a second time — one-time and
     /// immutable, same reasoning as `set_allocation`: re-resolving later
     /// against a different rate would let either side game the number
-    /// by choosing when to call it.
+    // by choosing when to call it.
     FxAlreadyResolved = 28,
     /// `fund_fx_shortfall`/`expire_fx_shortfall_window`/`settle` called
     /// before `resolve_fx_shortfall` has run for an oracle-configured
@@ -469,19 +467,19 @@ pub enum Error {
     /// `fund_fx_shortfall`/`expire_fx_shortfall_window` called but
     /// `resolve_fx_shortfall` found no shortfall at all (the escrowed
     /// amount already covered the fresh-rate-converted obligation) —
-    /// there's nothing to fund or expire.
+    // there's nothing to fund or expire.
     NoFxShortfall = 31,
     /// `fund_fx_shortfall` called a second time.
     FxShortfallAlreadyFunded = 32,
     /// `fund_fx_shortfall` called after `fx_shortfall_deadline` has
     /// *strictly* passed — too late to cure, though the deadline second
     /// itself is still in time. `expire_fx_shortfall_window` is the only
-    /// path left from here.
+    // path left from here.
     FxShortfallWindowPassed = 33,
     /// `expire_fx_shortfall_window` called at or before
     /// `fx_shortfall_deadline` — the deadline second itself still belongs
     /// to the buyer's funding window, matching `fund_fx_shortfall`'s own
-    /// inclusive cut-off (`now > deadline`).
+    // inclusive cut-off (`now > deadline`).
     FxShortfallWindowNotPassed = 34,
     /// `flag_dispute`'s `flagger` argument wasn't the buyer, cooperative,
     /// or warehouse operator — only a named party to the deal can flag
@@ -490,9 +488,9 @@ pub enum Error {
     /// `expire_dispute_window` called at or before `dispute_deadline` —
     /// the deadline second itself is still inside the freeze. Only that
     /// timeout path can produce this: `resolve_dispute` has no deadline
-    /// gate at all. (Either call made while `status` isn't `Disputed` is
-    /// covered by the same `InvalidState` every other status-gated call
-    /// already uses.)
+    // gate at all. (Either call made while `status` isn't `Disputed` is
+    // covered by the same `InvalidState` every other status-gated call
+    // already uses.)
     DisputeWindowNotPassed = 36,
     /// `initialize`'s `grade_price_bps` held more than
     /// `MAX_GRADE_ENTRIES` entries — longer than any real grading
@@ -506,7 +504,7 @@ pub enum Error {
     /// `initialize`'s `total_amount` exceeded `MAX_TOTAL_AMOUNT`
     /// (`i128::MAX / 10_000`) — a commitment whose `bps_amount` arithmetic
     /// would overflow, and therefore one that could never be locked or
-    /// settled. Refused at the call that supplied the value (#249).
+    // settled. Refused at the call that supplied the value (#249).
     AmountTooLarge = 39,
     /// The configured Reflector oracle returned a zero or negative price;
     /// non-positive exchange rates cannot produce a valid settlement amount.
@@ -514,7 +512,7 @@ pub enum Error {
     /// `expire_delivery_window` called before `delivery_deadline +
     /// remainder_window_secs` has strictly passed. The permissionless
     /// fallback is intentionally delayed past the buyer's own reclaim
-    /// window to give the buyer time to act first.
+    // window to give the buyer time to act first.
     DeliveryGraceWindowNotPassed = 41,
     /// `flag_dispute` called after the per-commitment `MAX_DISPUTE_FLAGS`
     /// cap has been reached. Only `expire_dispute_window` lapsals count
@@ -523,7 +521,7 @@ pub enum Error {
     /// `confirm_delivery` called after `delivery_deadline` has *strictly*
     /// passed (`now > delivery_deadline`). The deadline second itself still
     /// belongs to the operator's confirmation window; strictly after it, only
-    /// `reclaim_on_nondelivery` is legal (#199).
+    // `reclaim_on_nondelivery` is legal (#199).
     DeliveryDeadlinePassed = 43,
     /// The oracle conversion's numerator or decimal divisor cannot be
     /// represented as an `i128`; settlement must not trap on unusable oracle
@@ -535,25 +533,25 @@ pub enum Error {
     /// The configured oracle contract could not answer at all (#245): the
     /// cross-contract `lastprice` or `decimals` call failed in a way the
     /// host lets the caller recover from. That covers an
-    /// `oracle_config.oracle_contract` with no contract deployed behind it,
-    /// a callee that panics or traps, and a callee whose reply doesn't
-    /// decode as the expected type. Distinct from `OraclePriceUnavailable`,
-    /// which means the oracle *did* answer and quotes no such asset.
-    ///
-    /// Not every failure can become this error: the host still aborts the
-    /// whole invocation, with no contract error to return, when the
-    /// callee uses up the transaction's shared CPU/memory budget. See the
-    /// header of `tests/oracle_fault_injection.rs` for which failures are
-    /// recoverable and which still abort.
+    // `oracle_config.oracle_contract` with no contract deployed behind it,
+    // a callee that panics or traps, and a callee whose reply doesn't
+    // decode as the expected type. Distinct from `OraclePriceUnavailable`,
+    // which means the oracle *did* answer and quotes no such asset.
+    //
+    // Not every failure can become this error: the host still aborts the
+    // whole invocation, with no contract error to return, when the
+    // callee uses up the transaction's shared CPU/memory budget. See the
+    // header of `tests/oracle_fault_injection.rs` for which failures are
+    // recoverable and which still abort.
     OracleUnavailable = 46,
     /// `lock` called after `delivery_deadline` has *strictly* passed
     /// (`now > delivery_deadline`) — the deadline second itself is still in
     /// time, matching every other deadline here. The delivery window is the
-    /// cooperative's time to perform and it starts at `initialize` (see
-    /// `Commitment::delivery_deadline`), so a lock that lands after it would
-    /// hand the buyer an immediate `reclaim_on_nondelivery` — a `Forfeited`
-    /// strike against a cooperative that never had a window to deliver in
-    /// (#277).
+    // cooperative's time to perform and it starts at `initialize` (see
+    // `Commitment::delivery_deadline`), so a lock that lands after it would
+    // hand the buyer an immediate `reclaim_on_nondelivery` — a `Forfeited`
+    // strike against a cooperative that never had a window to deliver in
+    // (#277).
     LockAfterDeliveryDeadline = 47,
     /// `extend_delivery_deadline` was asked to move the deadline backwards
     /// or leave it unchanged.
@@ -570,7 +568,7 @@ pub enum Error {
     /// `configure_arbitration` received invalid parameters: negative or
     /// oversized `fee_amount` / `bond_amount` (`> MAX_TOTAL_AMOUNT`),
     /// `buyer_fee_bps > 10_000`, `ruling_window_secs == 0`, or `arbiter`
-    /// equal to `buyer` or `cooperative` (#446).
+    // equal to `buyer` or `cooperative` (#446).
     InvalidArbiterConfig = 52,
     /// `fund_arbiter_fee` called by a party whose share is already funded, or
     /// after the full arbitration fee has already been escrowed (#446).
@@ -594,22 +592,19 @@ pub enum Error {
     /// `expire_dispute_window` called while an accepted arbitration holds an
     /// active arbiter bond — the arbitration must conclude via
     /// `arbiter_rule_split`, party settlement (`resolve_dispute` /
-    /// `resolve_dispute_split`), or `forfeit_arbiter_bond` first (#446).
+    // `resolve_dispute_split`), or `forfeit_arbiter_bond` first (#446).
     ArbitrationActive = 59,
-    /// The snapshot's format version is not one this build can import.
+    /// Snapshot version not supported.
     UnsupportedSnapshotVersion = 60,
-    /// The snapshot's status, dispute fields or dispute count contradict
-    /// each other, or the status cannot be imported.
+    /// Snapshot status or dispute fields inconsistent.
     InvalidSnapshotStatus = 61,
-    /// A deadline is set or unset in a way the snapshot's status rules out.
+    /// Snapshot deadline contradicts its status.
     InvalidSnapshotDeadline = 62,
-    /// A claim, funding, delivery or FX field contradicts the rest of the
-    /// snapshot.
+    /// Snapshot claim, funding, delivery or FX field inconsistent.
     InvalidSnapshotFlags = 63,
-    /// The importing instance does not hold the balance the snapshot records.
+    /// Importer holds less than the snapshot's balance.
     MigrationBalanceMismatch = 64,
-    /// The migration target is this instance, is not a deployed contract, or
-    /// does not run the WASM hash the parties signed.
+    /// Migration target is not a fresh instance of the signed WASM hash.
     InvalidMigrationTarget = 65,
 }
 
@@ -638,20 +633,6 @@ pub enum DataKey {
     /// Active arbitration accounting (`ArbitrationState`) while arbitration
     /// fees or an arbiter no-show bond are held during a dispute (#446).
     Arbitration,
-    /// On a migrated instance: the successor's address.
-    MigratedTo,
-    /// On a successor: the instance its state was imported from.
-    MigratedFrom,
-}
-
-/// Where a commitment moved from and to, as reported by `get_migration`.
-#[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Migration {
-    /// The predecessor this instance imported its state from.
-    pub from: Option<Address>,
-    /// The successor this instance moved its state to.
-    pub to: Option<Address>,
 }
 
 /// One on-chain anchored dispute evidence digest (#445).
@@ -772,29 +753,29 @@ pub struct OracleConfig {
     /// unit, 7 decimal places" convention `total_amount` already uses
     /// for the settlement token (so e.g. 1 NGN == 10_000_000 units here,
     /// matching how 1 XLM == 10_000_000 stroops) — **not** the same
-    /// number as `total_amount`, which is `denominated_amount`'s value
-    /// *at whatever rate happened to hold when the deal was funded*.
-    /// `resolve_fx_shortfall` reprices this at a fresh rate; the gap
-    /// between that and what's actually escrowed is PRD §4.2's FX risk,
-    /// make concrete. This field always uses the 7-decimal convention;
-    /// `resolve_fx_shortfall` converts the result to the settlement token's
-    /// own `decimals()` (which is not necessarily 7 — see #258) before
-    /// comparing it with the escrowed balance. See that function's doc
-    /// comment for the worked example.
-    ///
-    /// **Not** the oracle's `decimals()` — that is a property of the
-    /// oracle, read live at settlement and assumed immutable (see
-    /// `docs/reflector-decimals-assumption.md`, issue #63); this field is
-    /// the deal's value in the same 7-decimal units as `total_amount`.
-    ///
-    /// **Must be in `1..=MAX_DENOMINATED_AMOUNT`** (#247), or `initialize`
-    /// refuses with `InvalidOracleConfig`. Zero or negative would make
-    /// `resolve_fx_shortfall`'s `fx_adjusted_total <= 0`, so `settle` would
-    /// pay the cooperative nothing and refund everything to the buyer after
-    /// a full delivery. Above `MAX_DENOMINATED_AMOUNT` (`i128::MAX / 10_000`),
-    /// `bps_amount(denominated_amount, settlement_bps)` would overflow and
-    /// trap at settlement. Both mistakes are caught at deploy time instead
-    /// of only showing up when the deal settles.
+    // number as `total_amount`, which is `denominated_amount`'s value
+    // *at whatever rate happened to hold when the deal was funded*.
+    // `resolve_fx_shortfall` reprices this at a fresh rate; the gap
+    // between that and what's actually escrowed is PRD §4.2's FX risk,
+    // make concrete. This field always uses the 7-decimal convention;
+    // `resolve_fx_shortfall` converts the result to the settlement token's
+    // own `decimals()` (which is not necessarily 7 — see #258) before
+    // comparing it with the escrowed balance. See that function's doc
+    // comment for the worked example.
+    //
+    // **Not** the oracle's `decimals()` — that is a property of the
+    // oracle, read live at settlement and assumed immutable (see
+    // `docs/reflector-decimals-assumption.md`, issue #63); this field is
+    // the deal's value in the same 7-decimal units as `total_amount`.
+    //
+    // **Must be in `1..=MAX_DENOMINATED_AMOUNT`** (#247), or `initialize`
+    // refuses with `InvalidOracleConfig`. Zero or negative would make
+    // `resolve_fx_shortfall`'s `fx_adjusted_total <= 0`, so `settle` would
+    // pay the cooperative nothing and refund everything to the buyer after
+    // a full delivery. Above `MAX_DENOMINATED_AMOUNT` (`i128::MAX / 10_000`),
+    // `bps_amount(denominated_amount, settlement_bps)` would overflow and
+    // trap at settlement. Both mistakes are caught at deploy time instead
+    // of only showing up when the deal settles.
     pub denominated_amount: i128,
 }
 
@@ -825,9 +806,9 @@ pub struct OracleRate {
 /// member. The salt and the phone-number mapping live only in the API's
 /// Postgres, which is what makes this genuinely erasable per NDPA s.34:
 /// delete the off-chain row and this hash becomes permanently
-/// unlinkable to a real person, since the salt is gone and brute-
-/// forcing a random salt is infeasible regardless of how small the
-/// phone-number keyspace is.
+// unlinkable to a real person, since the salt is gone and brute-
+// forcing a random salt is infeasible regardless of how small the
+// phone-number keyspace is.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllocationMember {
@@ -902,7 +883,7 @@ struct TrancheRef<'a> {
 // WASM pays nothing for it — a matching-logic trait that will never be
 // invoked at runtime shouldn't widen the on-chain binary (docs/gas-costs.md
 // treats every reserved byte as a product cost).
-#[cfg_attr(test, derive(PartialEq, Eq, Debug))]
+#[cfg_attr(any(test, feature = "testutils"), derive(PartialEq, Eq, Debug))]
 pub struct Commitment {
     /// Account that funded the deposit and receives settlement shortfall
     /// refunds. Set at `initialize`, rewritten only by `reassign_buyer`.
@@ -932,16 +913,16 @@ pub struct Commitment {
     /// in seconds. Same window for both tranches — PRD doesn't call for
     /// different windows per tranche, so one shared value is the simpler
     /// choice until a reason to split them shows up.
-    ///
-    /// Boundary convention (#111, pinned by `tests/deadline_boundary.rs`):
-    /// the deadline is `release time + claim_window_secs`, and *claiming* is
-    /// allowed up to **and including** that instant (`timestamp > deadline`
-    /// is the rejection guard) while *reclaiming* is allowed only **strictly
-    /// after** it (`timestamp <= deadline` is the rejection guard). The two
-    /// guards are exact complements, so every ledger timestamp belongs to
-    /// exactly one party. Consequence worth knowing: the cooperative's
-    /// effective window spans `claim_window_secs + 1` distinct timestamps
-    /// (the opening one and the deadline one), not `claim_window_secs`.
+    //
+    // Boundary convention (#111, pinned by `tests/deadline_boundary.rs`):
+    // the deadline is `release time + claim_window_secs`, and *claiming* is
+    // allowed up to **and including** that instant (`timestamp > deadline`
+    // is the rejection guard) while *reclaiming* is allowed only **strictly
+    // after** it (`timestamp <= deadline` is the rejection guard). The two
+    // guards are exact complements, so every ledger timestamp belongs to
+    // exactly one party. Consequence worth knowing: the cooperative's
+    // effective window spans `claim_window_secs + 1` distinct timestamps
+    // (the opening one and the deadline one), not `claim_window_secs`.
     pub claim_window_secs: u64,
     /// How long the buyer has to fund the remainder once
     /// `ready_for_delivery` opens the window. Independent of
@@ -959,19 +940,19 @@ pub struct Commitment {
     /// once at `initialize` — unlike the tranche/remainder deadlines,
     /// this one doesn't depend on some other call happening first, so
     /// there's no "0 = unset" state for it.
-    ///
-    /// **The delivery window starts at `initialize`, not at `lock`**: it is
-    /// the cooperative's time to reach `Delivered`, anchored to the moment
-    /// the deal was created (`created_at`), and it is therefore already
-    /// ticking while the commitment sits in `Draft`. That is deliberate —
-    /// the window is the buyer's protection against a cooperative that
-    /// never delivers, and re-anchoring it at `lock` would let a buyer
-    /// extend it by simply locking late. The complementary guard is on the
-    /// other side of that trade-off (#277): `lock` refuses once
-    /// `now > delivery_deadline` with
-    /// [`Error::LockAfterDeliveryDeadline`], so a buyer can never lock into
-    /// a window that has already closed and immediately forfeit the
-    /// cooperative's position via `reclaim_on_nondelivery`.
+    //
+    // **The delivery window starts at `initialize`, not at `lock`**: it is
+    // the cooperative's time to reach `Delivered`, anchored to the moment
+    // the deal was created (`created_at`), and it is therefore already
+    // ticking while the commitment sits in `Draft`. That is deliberate —
+    // the window is the buyer's protection against a cooperative that
+    // never delivers, and re-anchoring it at `lock` would let a buyer
+    // extend it by simply locking late. The complementary guard is on the
+    // other side of that trade-off (#277): `lock` refuses once
+    // `now > delivery_deadline` with
+    // [`Error::LockAfterDeliveryDeadline`], so a buyer can never lock into
+    // a window that has already closed and immediately forfeit the
+    // cooperative's position via `reclaim_on_nondelivery`.
     pub delivery_deadline: u64,
 
     /// 0 = not yet opened. Once `release_advance_1` runs, this is set to
@@ -1002,8 +983,8 @@ pub struct Commitment {
     /// `fund_remainder` once the buyer's second deposit lands. **Also set by
     /// `ready_for_delivery` itself when the remainder is zero** (#275): a
     /// deposit covering all of `total_amount` (advance bps summing to 10 000)
-    /// leaves nothing to fund, so the window opens already satisfied and the
-    /// buyer can't be defaulted for skipping a call that moves no tokens.
+    // leaves nothing to fund, so the window opens already satisfied and the
+    // buyer can't be defaulted for skipping a call that moves no tokens.
     pub remainder_deadline: u64,
     /// `true` once `fund_remainder` has transferred the second-phase payment
     /// into escrow. Guards `confirm_delivery` (delivery cannot be confirmed
@@ -1020,9 +1001,9 @@ pub struct Commitment {
     /// `total_amount`'s implied unit price (10_000 = full price), set at
     /// `initialize` and never changed — "pre-agreed," per the PRD, means
     /// agreed before delivery, not decided at settlement time. Ordered by
-    /// the caller; `confirm_delivery`'s `grade_index` selects an entry.
-    /// Each entry must be <= 10_000 (a grade can't be worth more than the
-    /// full agreed unit price) and there must be at least one entry.
+    // the caller; `confirm_delivery`'s `grade_index` selects an entry.
+    // Each entry must be <= 10_000 (a grade can't be worth more than the
+    // full agreed unit price) and there must be at least one entry.
     pub grade_price_bps: Vec<u32>,
 
     /// Set by `confirm_delivery`. 0 until then (also a legitimate real
@@ -1037,7 +1018,7 @@ pub struct Commitment {
     /// out against. `min(delivered_quantity, contracted_quantity) /
     /// contracted_quantity * grade_price_bps[grade_index]` — capped at
     /// 10_000 by construction (over-delivery isn't paid extra in v1; see
-    /// `confirm_delivery`'s doc comment).
+    // `confirm_delivery`'s doc comment).
     pub settlement_bps: u32,
 
     /// Set by `resolve_fx_shortfall`, only meaningful when `oracle_config`
@@ -1055,8 +1036,8 @@ pub struct Commitment {
     /// `confirm_delivery` — if an oracle is configured, `resolve_fx_shortfall`
     /// uses this recorded snapshot instead of reading a live quote, fixing
     /// the rate at the moment the delivery was attested (PRD §4.2 option (b)
-    /// first-caller fix). Set only when `confirm_delivery` runs with an
-    /// oracle configured; zero-valued when no oracle was in effect.
+    // first-caller fix). Set only when `confirm_delivery` runs with an
+    // oracle configured; zero-valued when no oracle was in effect.
     pub fx_recorded_price: i128,
     pub fx_recorded_timestamp: u64,
     /// How much more the buyer owes beyond what's already escrowed, per
@@ -1067,7 +1048,7 @@ pub struct Commitment {
     /// set immediately by `resolve_fx_shortfall` when no shortfall exists
     /// (`fx_shortfall_amount == 0`). The sentinel that `settle` checks when
     /// an oracle is configured — it refuses with `FxShortfallUnfunded`
-    /// while this is `false` and `fx_shortfall_amount > 0`.
+    // while this is `false` and `fx_shortfall_amount > 0`.
     pub fx_shortfall_funded: bool,
     /// 0 if `fx_shortfall_amount` is 0 (no deadline needed). Reuses
     /// `remainder_window_secs` as the window length rather than adding
@@ -1079,10 +1060,10 @@ pub struct Commitment {
     /// probe found a quote older than `oracle_config.max_age_secs`, i.e.
     /// `resolve_fx_shortfall` is currently blocked on Reflector publishing a
     /// fresh one. Cleared by the next probe that finds a fresh quote (and by
-    /// a successful `resolve_fx_shortfall`, so it can never linger once the
-    /// one-time resolution has run). **Informational only** — no guard reads
-    /// it; see `refresh_fx_quote_status`'s doc comment for why this is a
-    /// flag alongside `fx_resolved` rather than a distinct `Status`.
+    // a successful `resolve_fx_shortfall`, so it can never linger once the
+    // one-time resolution has run). **Informational only** — no guard reads
+    // it; see `refresh_fx_quote_status`'s doc comment for why this is a
+    // flag alongside `fx_resolved` rather than a distinct `Status`.
     pub fx_quote_stale: bool,
 
     /// Set by `flag_dispute`, the status to restore on `resolve_dispute`
@@ -1090,9 +1071,9 @@ pub struct Commitment {
     /// isn't `Disputed` — a safe "unset" sentinel, not a real possible
     /// value, since `flag_dispute` never accepts `Draft` as a status to
     /// dispute *from*. (Not `Option<Status>`: the `contracttype` macro's
-    /// generated `ScVal` conversion doesn't satisfy the blanket `Option`
-    /// impl for a unit-variant-only enum like `Status`, unlike a struct
-    /// such as `OracleConfig` — confirmed by trying it first.)
+    // generated `ScVal` conversion doesn't satisfy the blanket `Option`
+    // impl for a unit-variant-only enum like `Status`, unlike a struct
+    // such as `OracleConfig` — confirmed by trying it first.)
     pub dispute_pre_status: Status,
     /// 0 whenever `status` isn't `Disputed`. Reuses `remainder_window_secs`
     /// as the window length, same reasoning as `fx_shortfall_deadline`
@@ -1230,25 +1211,25 @@ pub struct CommitmentParties {
 }
 
 /// The deal's agreed terms and windows, fixed at `initialize`.
-///
-/// **The one definition of "the terms" (#270).** `initialize` takes this
-/// struct instead of a run of eight positional arguments, and
-/// `get_commitment_view` returns the same struct as `terms` — so the
-/// generated bindings, the read model, and `docs/0002-interface-spec.md`
-/// all name the same fields. That is the whole point: `advance1_bps` and
-/// `advance2_bps` are adjacent `u32`s, and `claim_window_secs`,
-/// `remainder_window_secs` and `delivery_window_secs` are adjacent `u64`s,
-/// so a positional swap type-checked and silently produced a different
-/// deal. A named field cannot be swapped silently, and generated clients
-/// carry the names through.
-///
-/// `delivery_window_secs` is the *window length*, not the absolute
-/// deadline: `initialize` computes `delivery_deadline = created_at +
-/// delivery_window_secs` once and stores that absolute value in
-/// [`Commitment`]. The view reconstructs the window as
-/// `delivery_deadline - created_at`, which is exactly the value passed
-/// here, so the read shape reports the *agreed term* rather than a
-/// clock-derived one. Every other field is stored verbatim.
+//
+// **The one definition of "the terms" (#270).** `initialize` takes this
+// struct instead of a run of eight positional arguments, and
+// `get_commitment_view` returns the same struct as `terms` — so the
+// generated bindings, the read model, and `docs/0002-interface-spec.md`
+// all name the same fields. That is the whole point: `advance1_bps` and
+// `advance2_bps` are adjacent `u32`s, and `claim_window_secs`,
+// `remainder_window_secs` and `delivery_window_secs` are adjacent `u64`s,
+// so a positional swap type-checked and silently produced a different
+// deal. A named field cannot be swapped silently, and generated clients
+// carry the names through.
+//
+// `delivery_window_secs` is the *window length*, not the absolute
+// deadline: `initialize` computes `delivery_deadline = created_at +
+// delivery_window_secs` once and stores that absolute value in
+// [`Commitment`]. The view reconstructs the window as
+// `delivery_deadline - created_at`, which is exactly the value passed
+// here, so the read shape reports the *agreed term* rather than a
+// clock-derived one. Every other field is stored verbatim.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitmentTerms {
@@ -1739,23 +1720,23 @@ pub struct OracleConfigReplaced {
     pub new_oracle_contract: Address,
 }
 
-/// Published by the instance that gave up a commitment.
+/// Published by `migrate_to`.
 #[contractevent]
 pub struct MigratedOut {
-    /// The successor instance.
+    /// Successor.
     #[topic]
     pub to: Address,
-    /// The token balance moved with the commitment.
+    /// Balance moved.
     pub amount: i128,
 }
 
-/// Published by the instance that received a commitment.
+/// Published by `import_snapshot`.
 #[contractevent]
 pub struct MigratedIn {
-    /// The predecessor instance.
+    /// Predecessor.
     #[topic]
     pub from: Address,
-    /// The snapshot format imported.
+    /// Snapshot version.
     pub version: u32,
 }
 
@@ -3955,28 +3936,26 @@ impl EscrowContract {
         Ok(())
     }
 
-    /// Moves a live commitment, with its funds, to a freshly deployed
-    /// successor instance, and marks this one `Migrated` (#467). There is no
-    /// upgrade: this instance's code never changes.
-    ///
-    /// Requires the auth of the buyer, the cooperative **and** the warehouse
-    /// operator. Each signature covers `new_escrow` and `wasm_hash`, so the
-    /// parties approve the exact code they are moving to; no other account
-    /// can add to what may be migrated to. `new_escrow` must be deployed,
-    /// uninitialized and running `wasm_hash`.
-    ///
-    /// Allowed from every non-terminal status, including `Disputed`, which
-    /// stays disputed on the successor. Deadlines carry over unchanged. The
-    /// whole token balance moves, and the successor validates the snapshot
-    /// and the balance in the same transaction, so a failure leaves this
-    /// instance exactly as it was.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
-    /// - [`Error::InvalidState`] — the commitment has already ended.
-    /// - [`Error::InvalidMigrationTarget`] — see above.
-    /// - Any error `import_snapshot` returns on the successor.
+    // Moves a live commitment, with its funds, to a freshly deployed successor
+    // instance, and marks this one `Migrated` (#467). There is no upgrade: this
+    // instance's code never changes.
+    //
+    // Each signature covers `new_escrow` and `wasm_hash`, so the parties approve
+    // the exact code they are moving to; no other account can add to what may be
+    // migrated to. `new_escrow` must be deployed, uninitialized and running
+    // `wasm_hash`.
+    //
+    // Allowed from every non-terminal status, including `Disputed`, which stays
+    // disputed on the successor. Deadlines carry over unchanged. The whole token
+    // balance moves, and the successor validates the snapshot and the balance in
+    // the same transaction, so a failure leaves this instance exactly as it was.
+    // Errors: `NotInitialized`, `InvalidState` (already ended),
+    // `InvalidMigrationTarget`, and whatever `import_snapshot` returns.
+    // Full procedure: docs/migration-runbook.md §7.
+    /// Moves the commitment and its funds to `new_escrow`, a fresh instance of
+    /// `wasm_hash`, and ends this one as `Migrated`. Requires the auth of the
+    /// buyer, cooperative and warehouse operator (and the arbiter while a bond
+    /// is held), each over both arguments.
     pub fn migrate_to(env: Env, new_escrow: Address, wasm_hash: BytesN<32>) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::require_status(&c, Method::MigrateTo)?;
@@ -3998,9 +3977,6 @@ impl EscrowContract {
         Self::save_arbitration(&env, &ArbitrationState::inactive());
         Self::set_status(&env, &mut c, Status::Migrated);
         Self::save(&env, &c);
-        env.storage()
-            .instance()
-            .set(&DataKey::MigratedTo, &new_escrow);
 
         if balance > 0 {
             token_client.transfer(&current, &new_escrow, &balance);
@@ -4014,24 +3990,16 @@ impl EscrowContract {
         Ok(())
     }
 
-    /// Adopts a predecessor's commitment. Called by `migrate_to`.
-    ///
-    /// Requires the auth of `source` (satisfied automatically when the
-    /// predecessor is the caller) and of the buyer, the cooperative and the
-    /// warehouse operator named in the snapshot, so no instance can be given
-    /// state that names a party who did not consent to it.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::AlreadyInitialized`] — this instance already has a commitment.
-    /// - [`Error::UnsupportedSnapshotVersion`] — not a version this build reads.
-    /// - [`Error::InvalidSnapshotStatus`], [`Error::InvalidSnapshotDeadline`],
-    ///   [`Error::InvalidSnapshotFlags`] — the state is not one the contract
-    ///   can be in.
-    /// - The errors `initialize` returns for invalid terms or oracle config.
-    /// - [`Error::InvalidAllocation`], [`Error::AllocationTooLarge`].
-    /// - [`Error::MigrationBalanceMismatch`] — this instance holds less than
-    ///   the snapshot records.
+    // Adopts a predecessor's commitment; called by `migrate_to`. `source`'s auth
+    // is satisfied automatically when the predecessor is the caller. Requiring
+    // the named parties' auth too means no instance can be given state that
+    // names a party who did not consent to it.
+    // Errors: `AlreadyInitialized`, `UnsupportedSnapshotVersion`, the
+    // `InvalidSnapshot*` errors, `initialize`'s term errors, `InvalidAllocation`,
+    // `AllocationTooLarge`, `MigrationBalanceMismatch`.
+    /// Adopts a predecessor's commitment from a snapshot. Requires the auth of
+    /// `source` and of the buyer, cooperative and warehouse operator it names
+    /// (and the arbiter while a bond is held).
     pub fn import_snapshot(
         env: Env,
         source: Address,
@@ -4042,7 +4010,7 @@ impl EscrowContract {
         }
         snapshot::validate(&env, &snapshot)?;
         let version = snapshot.version;
-        let commitment = Commitment::from(snapshot.commitment);
+        let commitment = snapshot.commitment;
         // One call, so an account that is both `source` and a party is asked
         // once: a second `require_auth` in the same frame fails.
         Self::require_once_each(&[
@@ -4052,7 +4020,7 @@ impl EscrowContract {
             &commitment.warehouse_operator,
         ]);
         if snapshot.arbitration.phase == ArbitrationPhase::Accepted {
-            if let SnapshotArbiter::Configured(cfg) = &snapshot.arbiter_config {
+            if let Some(cfg) = snapshot.arbiter_config.get(0) {
                 Self::require_once_each_new(
                     &cfg.arbiter,
                     &[
@@ -4066,13 +4034,13 @@ impl EscrowContract {
         }
         // `<`, not `!=`: anyone can send a token to a fresh instance, and
         // that must not be able to block a migration.
-        let held = token::Client::new(&env, &commitment.token)
-            .balance(&env.current_contract_address());
+        let held =
+            token::Client::new(&env, &commitment.token).balance(&env.current_contract_address());
         if held < snapshot.escrow_balance {
             return Err(Error::MigrationBalanceMismatch);
         }
 
-        if let SnapshotOracle::Configured(oc) = snapshot.oracle_config {
+        if let Some(oc) = snapshot.oracle_config.get(0) {
             env.storage().instance().set(&DataKey::OracleConfig, &oc);
         }
         if !snapshot.allocation.is_empty() {
@@ -4085,15 +4053,12 @@ impl EscrowContract {
                 .instance()
                 .set(&DataKey::DisputeEvidence, &snapshot.evidence);
         }
-        if let SnapshotArbiter::Configured(cfg) = snapshot.arbiter_config {
+        if let Some(cfg) = snapshot.arbiter_config.get(0) {
             env.storage().instance().set(&DataKey::ArbiterConfig, &cfg);
         }
         if snapshot.arbitration.phase != ArbitrationPhase::None {
             Self::save_arbitration(&env, &snapshot.arbitration);
         }
-        env.storage()
-            .instance()
-            .set(&DataKey::MigratedFrom, &source);
         Self::save(&env, &commitment);
         Self::bump_instance_ttl(&env);
         MigratedIn {
@@ -4104,28 +4069,14 @@ impl EscrowContract {
         Ok(())
     }
 
-    /// The commitment as an import snapshot (#468).
-    ///
-    /// No auth required — read-only view, callable by anyone.
+    /// The commitment as an import snapshot. No auth required — read-only view.
     pub fn export_snapshot(env: Env) -> Result<CommitmentSnapshot, Error> {
         let c = Self::load(&env)?;
         if c.status == Status::Migrated {
             return Err(Error::InvalidState);
         }
-        let balance =
-            token::Client::new(&env, &c.token).balance(&env.current_contract_address());
+        let balance = token::Client::new(&env, &c.token).balance(&env.current_contract_address());
         Ok(Self::snapshot_of(&env, &c, balance))
-    }
-
-    /// The predecessor and successor instances, if any.
-    ///
-    /// No auth required — read-only view, callable by anyone.
-    pub fn get_migration(env: Env) -> Result<Migration, Error> {
-        let _ = Self::load(&env)?;
-        Ok(Migration {
-            from: env.storage().instance().get(&DataKey::MigratedFrom),
-            to: env.storage().instance().get(&DataKey::MigratedTo),
-        })
     }
 
     /// No auth required — read-only view, callable by anyone.
@@ -4548,15 +4499,16 @@ impl EscrowContract {
     /// `docs/gas-costs.md` for the size discipline this respects.
     fn save(env: &Env, c: &Commitment) {
         #[cfg(any(test, feature = "testutils"))]
-        {
-            c.check_invariants();
-            // Every live state must be exportable, or it could not be
-            // migrated: the importer's validator runs on every write.
-            if c.status != Status::Migrated {
-                let oracle = env.storage().instance().get(&DataKey::OracleConfig);
-                if let Err(e) = snapshot::validate_commitment(env, c, &oracle) {
-                    panic!("invariant: state is not importable: {e:?}");
-                }
+        c.check_invariants();
+        // Every live state must be exportable, or it could not be migrated:
+        // the importer's validator runs on every write. Unit tests only
+        // (`cfg(test)`, not the `testutils` feature), so the integration
+        // suites that meter this contract (`tests/budget.rs`) see no extra cost.
+        #[cfg(test)]
+        if c.status != Status::Migrated {
+            let oracle = env.storage().instance().get(&DataKey::OracleConfig);
+            if let Err(e) = snapshot::validate_commitment(env, c, &oracle) {
+                panic!("invariant: state is not importable: {e:?}");
             }
         }
         env.storage().instance().set(&DataKey::Commitment, c);
@@ -4588,26 +4540,33 @@ impl EscrowContract {
         }
     }
 
+    /// A snapshot's optional records are zero-or-one element vectors: an `Option`
+    /// of a struct cannot be encoded inside one here, and a vector is the
+    /// smallest substitute.
+    fn zero_or_one<T>(env: &Env, key: &DataKey) -> Vec<T>
+    where
+        T: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>
+            + soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
+    {
+        let mut out = Vec::new(env);
+        if let Some(value) = env.storage().instance().get::<_, T>(key) {
+            out.push_back(value);
+        }
+        out
+    }
+
     fn snapshot_of(env: &Env, c: &Commitment, escrow_balance: i128) -> CommitmentSnapshot {
         CommitmentSnapshot {
             version: SNAPSHOT_VERSION,
-            commitment: c.clone().into(),
-            oracle_config: env
-                .storage()
-                .instance()
-                .get::<_, OracleConfig>(&DataKey::OracleConfig)
-                .into(),
+            commitment: c.clone(),
+            oracle_config: Self::zero_or_one(env, &DataKey::OracleConfig),
             allocation: env
                 .storage()
                 .persistent()
                 .get(&DataKey::Allocation)
                 .unwrap_or_else(|| Vec::new(env)),
             evidence: Self::load_evidence(env),
-            arbiter_config: env
-                .storage()
-                .instance()
-                .get::<_, ArbiterConfig>(&DataKey::ArbiterConfig)
-                .into(),
+            arbiter_config: Self::zero_or_one(env, &DataKey::ArbiterConfig),
             arbitration: Self::load_arbitration(env),
             escrow_balance,
         }

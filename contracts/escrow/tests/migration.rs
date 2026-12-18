@@ -10,9 +10,9 @@ mod common;
 use common::*;
 use harvestlock_escrow::{
     AllocationMember, ArbiterConfig, ArbitrationPhase, CommitmentSnapshot, Error, EscrowContract,
-    EscrowContractClient, OracleConfig, SnapshotOracle, Status, SNAPSHOT_VERSION,
+    EscrowContractClient, OracleConfig, Status, SNAPSHOT_VERSION,
 };
-use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::xdr::{FromXdr, ToXdr};
 use soroban_sdk::{Address, Bytes, BytesN, Env, Executable, IntoVal, Symbol, Vec};
 
@@ -165,6 +165,8 @@ fn every_live_status_migrates_conserving_funds_and_leaving_the_old_instance_iner
         let parties = [&s.buyer, &s.cooperative, &s.warehouse].map(|p| s.token.balance(p));
 
         let next = migrate(&s);
+        // Events describe the last invocation only, so read them first.
+        let events = s.env.events().all();
 
         assert_eq!(next.export_snapshot(), before, "{name}");
         assert_eq!(s.token.balance(&next.address), held, "{name}");
@@ -173,15 +175,19 @@ fn every_live_status_migrates_conserving_funds_and_leaving_the_old_instance_iner
             [&s.buyer, &s.cooperative, &s.warehouse].map(|p| s.token.balance(p)),
             "{name}: a party's balance moved"
         );
-        assert_eq!(
-            s.contract.get_migration().to,
-            Some(next.address.clone()),
-            "{name}"
+        // Both sides announce the move: the old instance's status change and
+        // `migrated_out`, and the successor's `migrated_in`.
+        assert!(
+            events
+                .filter_by_contract(&s.contract.address)
+                .events()
+                .len()
+                >= 2,
+            "{name}: the old instance emitted no migration events"
         );
-        assert_eq!(
-            next.get_migration().from,
-            Some(s.contract.address.clone()),
-            "{name}"
+        assert!(
+            !events.filter_by_contract(&next.address).events().is_empty(),
+            "{name}: the successor emitted no migration event"
         );
         assert_inert(&s);
     }
@@ -242,7 +248,7 @@ fn allocation_and_oracle_config_carry_over() {
         denominated_amount: 500_000,
     };
     let mut snapshot = s.contract.export_snapshot();
-    snapshot.oracle_config = SnapshotOracle::Configured(oracle.clone());
+    snapshot.oracle_config = Vec::from_array(&s.env, [oracle.clone()]);
     let first = successor(&s.env);
     first.import_snapshot(&s.buyer, &snapshot);
     let next = successor(&s.env);
@@ -398,8 +404,7 @@ fn export_round_trips_through_import_for_every_status() {
         assert_eq!(snapshot.commitment.status, *status, "{name}");
 
         let next = successor(&s.env);
-        s.token_admin
-            .mint(&next.address, &snapshot.escrow_balance);
+        s.token_admin.mint(&next.address, &snapshot.escrow_balance);
         next.import_snapshot(&s.buyer, &snapshot);
         assert_eq!(next.export_snapshot(), snapshot, "{name}");
     }
@@ -410,30 +415,152 @@ type Mutation = fn(&mut CommitmentSnapshot);
 #[test]
 fn invalid_snapshots_are_rejected_with_specific_errors() {
     let cases: &[(&str, Drive, Mutation, Error)] = &[
-        ("newer version", locked, |s| s.version = 2, Error::UnsupportedSnapshotVersion),
-        ("version zero", locked, |s| s.version = 0, Error::UnsupportedSnapshotVersion),
-        ("migrated status", locked, |s| s.commitment.status = Status::Migrated, Error::InvalidSnapshotStatus),
-        ("disputed without deadline", disputed, |s| s.commitment.dispute_deadline = 0, Error::InvalidSnapshotStatus),
-        ("disputed from draft", disputed, |s| s.commitment.dispute_pre_status = Status::Draft, Error::InvalidSnapshotStatus),
-        ("stray pre-status", locked, |s| s.commitment.dispute_pre_status = Status::Locked, Error::InvalidSnapshotStatus),
-        ("dispute count", locked, |s| s.commitment.dispute_count = 4, Error::InvalidSnapshotStatus),
-        ("window not open", advance1, |s| s.commitment.advance1_deadline = 0, Error::InvalidSnapshotDeadline),
-        ("window too early", locked, |s| s.commitment.advance2_deadline = 5, Error::InvalidSnapshotDeadline),
-        ("remainder early", locked, |s| s.commitment.remainder_deadline = 5, Error::InvalidSnapshotDeadline),
-        ("fx deadline", delivered, |s| s.commitment.fx_shortfall_deadline = 5, Error::InvalidSnapshotDeadline),
-        ("claimed and expired", checkpoint, |s| s.commitment.advance1_expired = true, Error::InvalidSnapshotFlags),
-        ("claimed unopened", locked, |s| s.commitment.advance1_claimed = true, Error::InvalidSnapshotFlags),
-        ("delivered unfunded", delivered, |s| s.commitment.remainder_funded = false, Error::InvalidSnapshotFlags),
-        ("early delivery data", locked, |s| s.commitment.settlement_bps = 1, Error::InvalidSnapshotFlags),
-        ("grade out of range", delivered, |s| s.commitment.grade_index = 3, Error::InvalidSnapshotFlags),
-        ("created in the future", locked, |s| { s.commitment.created_at = 10; }, Error::InvalidSnapshotFlags),
-        ("zero amount", locked, |s| s.commitment.total_amount = 0, Error::ZeroAmount),
-        ("bps over 100%", locked, |s| s.commitment.advance1_bps = 9_000, Error::InvalidBps),
-        ("no delivery window", locked, |s| s.commitment.delivery_deadline = s.commitment.created_at, Error::InvalidWindow),
-        ("zero quantity", locked, |s| s.commitment.contracted_quantity = 0, Error::InvalidQuantity),
-        ("negative balance", locked, |s| s.escrow_balance = -1, Error::InvalidSnapshotFlags),
-        ("bond without acceptance", disputed, |s| s.arbitration.bond_held = 1, Error::InvalidSnapshotFlags),
-        ("ruling deadline", disputed, |s| s.arbitration.ruling_deadline = 1, Error::InvalidSnapshotDeadline),
+        (
+            "newer version",
+            locked,
+            |s| s.version = 2,
+            Error::UnsupportedSnapshotVersion,
+        ),
+        (
+            "version zero",
+            locked,
+            |s| s.version = 0,
+            Error::UnsupportedSnapshotVersion,
+        ),
+        (
+            "migrated status",
+            locked,
+            |s| s.commitment.status = Status::Migrated,
+            Error::InvalidSnapshotStatus,
+        ),
+        (
+            "disputed without deadline",
+            disputed,
+            |s| s.commitment.dispute_deadline = 0,
+            Error::InvalidSnapshotStatus,
+        ),
+        (
+            "disputed from draft",
+            disputed,
+            |s| s.commitment.dispute_pre_status = Status::Draft,
+            Error::InvalidSnapshotStatus,
+        ),
+        (
+            "stray pre-status",
+            locked,
+            |s| s.commitment.dispute_pre_status = Status::Locked,
+            Error::InvalidSnapshotStatus,
+        ),
+        (
+            "dispute count",
+            locked,
+            |s| s.commitment.dispute_count = 4,
+            Error::InvalidSnapshotStatus,
+        ),
+        (
+            "window not open",
+            advance1,
+            |s| s.commitment.advance1_deadline = 0,
+            Error::InvalidSnapshotDeadline,
+        ),
+        (
+            "window too early",
+            locked,
+            |s| s.commitment.advance2_deadline = 5,
+            Error::InvalidSnapshotDeadline,
+        ),
+        (
+            "remainder early",
+            locked,
+            |s| s.commitment.remainder_deadline = 5,
+            Error::InvalidSnapshotDeadline,
+        ),
+        (
+            "fx deadline",
+            delivered,
+            |s| s.commitment.fx_shortfall_deadline = 5,
+            Error::InvalidSnapshotDeadline,
+        ),
+        (
+            "claimed and expired",
+            checkpoint,
+            |s| s.commitment.advance1_expired = true,
+            Error::InvalidSnapshotFlags,
+        ),
+        (
+            "claimed unopened",
+            locked,
+            |s| s.commitment.advance1_claimed = true,
+            Error::InvalidSnapshotFlags,
+        ),
+        (
+            "delivered unfunded",
+            delivered,
+            |s| s.commitment.remainder_funded = false,
+            Error::InvalidSnapshotFlags,
+        ),
+        (
+            "early delivery data",
+            locked,
+            |s| s.commitment.settlement_bps = 1,
+            Error::InvalidSnapshotFlags,
+        ),
+        (
+            "grade out of range",
+            delivered,
+            |s| s.commitment.grade_index = 3,
+            Error::InvalidSnapshotFlags,
+        ),
+        (
+            "created in the future",
+            locked,
+            |s| {
+                s.commitment.created_at = 10;
+            },
+            Error::InvalidSnapshotFlags,
+        ),
+        (
+            "zero amount",
+            locked,
+            |s| s.commitment.total_amount = 0,
+            Error::ZeroAmount,
+        ),
+        (
+            "bps over 100%",
+            locked,
+            |s| s.commitment.advance1_bps = 9_000,
+            Error::InvalidBps,
+        ),
+        (
+            "no delivery window",
+            locked,
+            |s| s.commitment.delivery_deadline = s.commitment.created_at,
+            Error::InvalidWindow,
+        ),
+        (
+            "zero quantity",
+            locked,
+            |s| s.commitment.contracted_quantity = 0,
+            Error::InvalidQuantity,
+        ),
+        (
+            "negative balance",
+            locked,
+            |s| s.escrow_balance = -1,
+            Error::InvalidSnapshotFlags,
+        ),
+        (
+            "bond without acceptance",
+            disputed,
+            |s| s.arbitration.bond_held = 1,
+            Error::InvalidSnapshotFlags,
+        ),
+        (
+            "ruling deadline",
+            disputed,
+            |s| s.arbitration.ruling_deadline = 1,
+            Error::InvalidSnapshotDeadline,
+        ),
     ];
     for (name, drive, mutate, expected) in cases {
         let s = world(1_500, 1_500);
@@ -464,8 +591,7 @@ fn import_refuses_an_unfunded_instance_and_a_second_import() {
         next.try_import_snapshot(&s.buyer, &snapshot),
         Err(Ok(Error::MigrationBalanceMismatch))
     );
-    s.token_admin
-        .mint(&next.address, &snapshot.escrow_balance);
+    s.token_admin.mint(&next.address, &snapshot.escrow_balance);
     next.import_snapshot(&s.buyer, &snapshot);
     assert_eq!(
         next.try_import_snapshot(&s.buyer, &snapshot),
@@ -516,8 +642,7 @@ fn pinned_version_1_fixtures_still_decode_and_import() {
             s.env.ledger().set_timestamp(snapshot.commitment.created_at);
         }
         let next = successor(&s.env);
-        s.token_admin
-            .mint(&next.address, &snapshot.escrow_balance);
+        s.token_admin.mint(&next.address, &snapshot.escrow_balance);
         next.import_snapshot(&snapshot.commitment.buyer, &snapshot);
         assert_eq!(next.get_status(), *status, "{name}");
     }

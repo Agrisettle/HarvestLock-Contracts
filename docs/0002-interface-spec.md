@@ -882,32 +882,15 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view, callable by anyone. The commitment as a versioned `CommitmentSnapshot` (#468): the frozen version 1 state, the oracle configuration, the allocation ledger, dispute evidence, arbitration terms and accounting, and the token balance held. Refused once the commitment has `Migrated`.*
 
-### 50. `get_migration`
-
-```json
-{
-  "name": "get_migration",
-  "args": [],
-  "returns": "Result<Migration, Error>",
-  "errors": [
-    "NotInitialized"
-  ],
-  "state_transition": null,
-  "auth_requirement": "permissionless"
-}
-```
-
-*No auth required — read-only view, callable by anyone. The predecessor this instance imported its state from and the successor it moved to, either of which may be absent.*
-
 ---
 
 ## Summary
 
-| Total Methods | 50 public methods |
+| Total Methods | 49 public methods |
 |---|---|
 | Auth-gated | 28 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter) |
-| Permissionless | 22 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 21 methods declare a `state_transition`, 12 are read-only views |
+| Permissionless | 21 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 21 methods declare a `state_transition`, 11 are read-only views |
 | Error variants | 64 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*

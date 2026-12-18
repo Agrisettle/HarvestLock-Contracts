@@ -41,3 +41,14 @@ it imports the host function that replaces a contract's own code
 and `contracts/escrow/tests/no_upgrade.rs` pins the exported interface. A
 commitment moves to new code only through `migrate_to`, which needs the
 signature of every party ([migration-runbook.md](./migration-runbook.md)).
+
+## Size budget
+
+The network refuses an uploaded contract above `contract_max_size_bytes`
+(131 072 bytes on testnet at protocol 30; read it from the ledger's
+`CONFIG_SETTING_CONTRACT_MAX_SIZE_BYTES` entry). The release workflow fails
+above that. The escrow is close to it, and most of its size is not code: the
+**doc comments on public items are compiled into the contract spec**
+(about 75 KB of a 126 KB build before migration was added). Rationale that
+readers need but clients do not belongs in ordinary `//` comments; keep the
+`///` on a public item to a short summary.

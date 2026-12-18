@@ -19,212 +19,28 @@ use crate::{
 /// The snapshot format this build writes and accepts.
 pub const SNAPSHOT_VERSION: u32 = 1;
 
-/// Version 1 of the migrated commitment state. Field meanings are those of the
-/// [`Commitment`] field with the same name.
+/// Everything a fresh instance needs to continue a live commitment.
 #[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(missing_docs)]
-pub struct CommitmentStateV1 {
-    pub buyer: Address,
-    pub cooperative: Address,
-    pub warehouse_operator: Address,
-    pub token: Address,
-    pub total_amount: i128,
-    pub advance1_bps: u32,
-    pub advance2_bps: u32,
-    pub claim_window_secs: u64,
-    pub remainder_window_secs: u64,
-    pub status: Status,
-    pub created_at: u64,
-    pub delivery_deadline: u64,
-    pub advance1_deadline: u64,
-    pub advance1_claimed: bool,
-    pub advance1_expired: bool,
-    pub advance2_deadline: u64,
-    pub advance2_claimed: bool,
-    pub advance2_expired: bool,
-    pub remainder_deadline: u64,
-    pub remainder_funded: bool,
-    pub contracted_quantity: u32,
-    pub grade_price_bps: Vec<u32>,
-    pub delivered_quantity: u32,
-    pub grade_index: u32,
-    pub settlement_bps: u32,
-    pub fx_resolved: bool,
-    pub fx_adjusted_total: i128,
-    pub fx_recorded_price: i128,
-    pub fx_recorded_timestamp: u64,
-    pub fx_shortfall_amount: i128,
-    pub fx_shortfall_funded: bool,
-    pub fx_shortfall_deadline: u64,
-    pub fx_quote_stale: bool,
-    pub dispute_pre_status: Status,
-    pub dispute_deadline: u64,
-    pub dispute_count: u32,
-}
-
-/// The oracle configuration carried by a snapshot. An enum rather than an
-/// `Option`, which `contracttype` cannot encode inside a struct here.
-#[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SnapshotOracle {
-    /// A plain deal.
-    Absent,
-    /// The deal converts through this oracle.
-    Configured(OracleConfig),
-}
-
-/// The arbitration terms carried by a snapshot.
-#[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SnapshotArbiter {
-    /// `configure_arbitration` never ran.
-    Absent,
-    /// The terms it fixed.
-    Configured(ArbiterConfig),
-}
-
-impl From<Option<OracleConfig>> for SnapshotOracle {
-    fn from(value: Option<OracleConfig>) -> Self {
-        value.map_or(Self::Absent, Self::Configured)
-    }
-}
-
-impl From<SnapshotOracle> for Option<OracleConfig> {
-    fn from(value: SnapshotOracle) -> Self {
-        match value {
-            SnapshotOracle::Absent => None,
-            SnapshotOracle::Configured(config) => Some(config),
-        }
-    }
-}
-
-impl From<Option<ArbiterConfig>> for SnapshotArbiter {
-    fn from(value: Option<ArbiterConfig>) -> Self {
-        value.map_or(Self::Absent, Self::Configured)
-    }
-}
-
-impl From<SnapshotArbiter> for Option<ArbiterConfig> {
-    fn from(value: SnapshotArbiter) -> Self {
-        match value {
-            SnapshotArbiter::Absent => None,
-            SnapshotArbiter::Configured(config) => Some(config),
-        }
-    }
-}
-
-/// Everything a fresh instance needs to carry on a live commitment.
-#[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
+#[cfg_attr(any(test, feature = "testutils"), derive(Debug, PartialEq, Eq))]
 pub struct CommitmentSnapshot {
-    /// Format version; only [`SNAPSHOT_VERSION`] is accepted.
+    /// Format version.
     pub version: u32,
-    /// The lifecycle record.
-    pub commitment: CommitmentStateV1,
-    /// The oracle configuration, if the deal has one.
-    pub oracle_config: SnapshotOracle,
-    /// The allocation ledger; empty means `set_allocation` never ran.
+    /// Lifecycle record.
+    pub commitment: Commitment,
+    /// Oracle configuration: empty, or one element.
+    pub oracle_config: Vec<OracleConfig>,
+    /// Allocation ledger; empty if never set.
     pub allocation: Vec<AllocationMember>,
-    /// Anchored dispute evidence digests, oldest first.
+    /// Dispute evidence digests.
     pub evidence: Vec<DisputeEvidence>,
-    /// The arbitration terms, if `configure_arbitration` ran.
-    pub arbiter_config: SnapshotArbiter,
-    /// Arbitration accounting; its funds are part of `escrow_balance`.
+    /// Arbitration terms: empty, or one element.
+    pub arbiter_config: Vec<ArbiterConfig>,
+    /// Arbitration accounting, funded within `escrow_balance`.
     pub arbitration: ArbitrationState,
-    /// The token balance the source instance held, which the importing
-    /// instance must hold before it accepts the snapshot.
+    /// Token balance the importer must hold.
     pub escrow_balance: i128,
 }
-
-macro_rules! convert_state {
-    ($from:ident => $to:ident) => {
-        impl From<$from> for $to {
-            fn from(source: $from) -> Self {
-                // No `..`: a new field on either side must fail to compile.
-                let $from {
-                    buyer,
-                    cooperative,
-                    warehouse_operator,
-                    token,
-                    total_amount,
-                    advance1_bps,
-                    advance2_bps,
-                    claim_window_secs,
-                    remainder_window_secs,
-                    status,
-                    created_at,
-                    delivery_deadline,
-                    advance1_deadline,
-                    advance1_claimed,
-                    advance1_expired,
-                    advance2_deadline,
-                    advance2_claimed,
-                    advance2_expired,
-                    remainder_deadline,
-                    remainder_funded,
-                    contracted_quantity,
-                    grade_price_bps,
-                    delivered_quantity,
-                    grade_index,
-                    settlement_bps,
-                    fx_resolved,
-                    fx_adjusted_total,
-                    fx_recorded_price,
-                    fx_recorded_timestamp,
-                    fx_shortfall_amount,
-                    fx_shortfall_funded,
-                    fx_shortfall_deadline,
-                    fx_quote_stale,
-                    dispute_pre_status,
-                    dispute_deadline,
-                    dispute_count,
-                } = source;
-                $to {
-                    buyer,
-                    cooperative,
-                    warehouse_operator,
-                    token,
-                    total_amount,
-                    advance1_bps,
-                    advance2_bps,
-                    claim_window_secs,
-                    remainder_window_secs,
-                    status,
-                    created_at,
-                    delivery_deadline,
-                    advance1_deadline,
-                    advance1_claimed,
-                    advance1_expired,
-                    advance2_deadline,
-                    advance2_claimed,
-                    advance2_expired,
-                    remainder_deadline,
-                    remainder_funded,
-                    contracted_quantity,
-                    grade_price_bps,
-                    delivered_quantity,
-                    grade_index,
-                    settlement_bps,
-                    fx_resolved,
-                    fx_adjusted_total,
-                    fx_recorded_price,
-                    fx_recorded_timestamp,
-                    fx_shortfall_amount,
-                    fx_shortfall_funded,
-                    fx_shortfall_deadline,
-                    fx_quote_stale,
-                    dispute_pre_status,
-                    dispute_deadline,
-                    dispute_count,
-                }
-            }
-        }
-    };
-}
-
-convert_state!(Commitment => CommitmentStateV1);
-convert_state!(CommitmentStateV1 => Commitment);
 
 /// The parameter rules `initialize` and snapshot import share. The order of
 /// the checks decides which error wins, so it is part of the interface.
@@ -363,9 +179,7 @@ fn validate_flags(env: &Env, c: &Commitment, status: Status) -> Result<(), Error
     )?;
     // A zero remainder opens already funded (#275).
     require(
-        c.remainder_deadline == 0
-            || c.remainder_funded
-            || EscrowContract::remainder_amount(c) != 0,
+        c.remainder_deadline == 0 || c.remainder_funded || EscrowContract::remainder_amount(c) != 0,
         Error::InvalidSnapshotFlags,
     )?;
     let delivered = matches!(status, Status::Delivered | Status::Settled);
@@ -438,8 +252,15 @@ pub(crate) fn validate(env: &Env, snapshot: &CommitmentSnapshot) -> Result<(), E
         snapshot.version == SNAPSHOT_VERSION,
         Error::UnsupportedSnapshotVersion,
     )?;
-    let commitment = Commitment::from(snapshot.commitment.clone());
-    validate_commitment(env, &commitment, &snapshot.oracle_config.clone().into())?;
+    require(
+        snapshot.oracle_config.len() <= 1,
+        Error::InvalidOracleConfig,
+    )?;
+    require(
+        snapshot.arbiter_config.len() <= 1,
+        Error::InvalidArbiterConfig,
+    )?;
+    validate_commitment(env, &snapshot.commitment, &snapshot.oracle_config.get(0))?;
 
     require(
         snapshot.allocation.len() <= MAX_ALLOCATION_MEMBERS,
@@ -460,7 +281,7 @@ pub(crate) fn validate(env: &Env, snapshot: &CommitmentSnapshot) -> Result<(), E
 /// The arbitration terms obey `configure_arbitration`'s ranges, and funds are
 /// recorded only for a phase that holds them.
 fn validate_arbitration(snapshot: &CommitmentSnapshot) -> Result<(), Error> {
-    if let SnapshotArbiter::Configured(config) = &snapshot.arbiter_config {
+    if let Some(config) = snapshot.arbiter_config.get(0) {
         let amounts = 0..=MAX_TOTAL_AMOUNT;
         require(
             amounts.contains(&config.fee_amount)
@@ -474,7 +295,7 @@ fn validate_arbitration(snapshot: &CommitmentSnapshot) -> Result<(), Error> {
     let accepted = arb.phase == ArbitrationPhase::Accepted;
     require(
         arb.phase == ArbitrationPhase::None
-            || (snapshot.arbiter_config != SnapshotArbiter::Absent
+            || (!snapshot.arbiter_config.is_empty()
                 && snapshot.commitment.status == Status::Disputed),
         Error::InvalidSnapshotFlags,
     )?;
@@ -488,9 +309,7 @@ fn validate_arbitration(snapshot: &CommitmentSnapshot) -> Result<(), Error> {
             && arb.bond_held >= 0
             && (accepted || arb.bond_held == 0)
             && (arb.phase != ArbitrationPhase::None
-                || (arb.total_held() == 0
-                    && !arb.buyer_fee_funded
-                    && !arb.cooperative_fee_funded)),
+                || (arb.total_held() == 0 && !arb.buyer_fee_funded && !arb.cooperative_fee_funded)),
         Error::InvalidSnapshotFlags,
     )?;
     // Also rules out a negative balance.

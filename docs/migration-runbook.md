@@ -187,15 +187,15 @@ does not trust the build does not sign. Check a candidate with
    signs its auth entry, which includes the `import_snapshot` call beneath it.
 5. Confirm: the old instance's `get_status` is `Migrated` and its token balance
    is `0`; the new instance's `export_snapshot` equals the one from step 3;
-   `get_migration` names each other.
+   the transaction's `migrated_out` and `migrated_in` events name each other.
 
 **Statuses.** Allowed from `Draft` through `Delivered` and from `Disputed`
 (the dispute continues on the successor). Refused from `Settled`, `Cancelled`,
 `Defaulted`, `Forfeited` and `SettledBySplit`: nothing is left to move.
 
 **What the old instance does afterwards.** Nothing. Every state-changing call is
-refused, `available_actions` is empty and its balance is zero. Index it by
-`get_migration().to`.
+refused, `available_actions` is empty and its balance is zero. Follow the
+`migrated_out` event (topic: the successor) to find the new instance.
 
 **Failure is atomic.** An unfunded or already-initialized successor, a
 mismatched hash, a missing signature or an invalid snapshot reverts the whole

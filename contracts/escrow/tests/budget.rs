@@ -46,7 +46,7 @@ use harvestlock_escrow::{
     OracleConfig,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
-use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
+use soroban_sdk::{token, Address, BytesN, Env, Executable, Symbol, Vec as OnChainVec};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -126,6 +126,9 @@ const PUBLIC_METHODS: &[&str] = &[
     "accept_arbitration",
     "arbiter_rule_split",
     "forfeit_arbiter_bond",
+    "migrate_to",
+    "import_snapshot",
+    "export_snapshot",
     "get_status",
     "get_commitment",
     "available_actions",
@@ -775,10 +778,35 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         });
     }
 
+    // --- migration (#467, #468) ---------------------------------------------
+    {
+        let s = scene(false);
+        s.to_locked();
+        let next = EscrowContractClient::new(&s.env, &s.env.register(EscrowContract, ()));
+        let Some(Executable::Wasm(hash)) = next.address.executable() else {
+            panic!("the successor is a WASM contract");
+        };
+        rec.measure(&s, "migrate_to", || {
+            s.contract.migrate_to(&next.address, &hash)
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        let snapshot = s.contract.export_snapshot();
+        let next = EscrowContractClient::new(&s.env, &s.env.register(EscrowContract, ()));
+        s.token_admin.mint(&next.address, &snapshot.escrow_balance);
+        let source = s.buyer.clone();
+        rec.measure(&s, "import_snapshot", || {
+            next.import_snapshot(&source, &snapshot)
+        });
+    }
+
     // --- read-only views ----------------------------------------------------
     {
         let s = scene(false);
         s.to_locked();
+        rec.measure(&s, "export_snapshot", || s.contract.export_snapshot());
         rec.measure(&s, "get_status", || s.contract.get_status());
         rec.measure(&s, "get_commitment", || s.contract.get_commitment());
         rec.measure(&s, "available_actions", || s.contract.available_actions());

@@ -26,7 +26,6 @@ get_arbitration_state
 get_commitment
 get_commitment_view
 get_dispute_evidence
-get_migration
 get_oracle_config
 get_status
 import_snapshot

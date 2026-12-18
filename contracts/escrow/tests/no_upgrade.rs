@@ -73,8 +73,5 @@ fn migration_is_the_only_entry_point_that_moves_a_commitment() {
         .into_iter()
         .filter(|n| n.contains("migrat") || n.contains("snapshot"))
         .collect();
-    assert_eq!(
-        moving,
-        ["export_snapshot", "get_migration", "import_snapshot", "migrate_to"]
-    );
+    assert_eq!(moving, ["export_snapshot", "import_snapshot", "migrate_to"]);
 }
