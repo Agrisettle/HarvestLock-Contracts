@@ -495,6 +495,44 @@ fn reassign_buyer_requires_buyer_cooperative_and_incoming_buyer() {
 }
 
 #[test]
+fn set_cover_requires_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    let cover = Address::generate(&w.env);
+    w.contract.set_cover(&Some(cover));
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "set_cover",
+    );
+    w.contract.get_cover();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_cover");
+}
+
+#[test]
+fn the_allow_list_route_needs_the_cooperative_first_and_both_buyers_after() {
+    let w = world(1_500, 2_000);
+    drive_to_locked(&w);
+    let new_buyer = Address::generate(&w.env);
+    w.contract.set_buyer_approval(&new_buyer, &true);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.cooperative],
+        "set_buyer_approval",
+    );
+    w.contract.is_buyer_approved(&new_buyer);
+    assert_exact_signers(&w.env, &w.contract.address, &[], "is_buyer_approved");
+    w.contract.transfer_buyer(&new_buyer);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &new_buyer],
+        "transfer_buyer",
+    );
+}
+
+#[test]
 fn flag_dispute_requires_exactly_the_flagger_for_each_party() {
     for label in ["buyer", "cooperative", "warehouse"] {
         let w = world(1_500, 2_000);

@@ -21,7 +21,8 @@ therefore changes from "N entries, N TTL strategies" into something much simpler
 and much worse before this fix:
 
 1. `DataKey::Commitment` and `DataKey::OracleConfig` are fields of the
-   instance entry; `DataKey::Allocation` is a separate persistent entry.
+   instance entry; `DataKey::Allocation` is a separate persistent entry, and so is each
+   `DataKey::ApprovedBuyer(address)` (#434).
    Instance storage isn't one ledger entry per key; the whole key/value map
    rides inside the instance. There is also no
    separate entry for "pending-dispute state" — `dispute_pre_status`
@@ -85,6 +86,9 @@ framing.
 | instance entry — `DataKey::OracleConfig` | instance | `initialize` (when `Some`), `replace_oracle_config` | `get_oracle_config`, `oracle_rate`, `settle` (`has` guard), `resolve_fx_shortfall`, `confirm_delivery` | same single TTL; same gap | covered by the same bump (same entry) |
 | instance entry — `DataKey::UnwindTerms` | instance | `cancel_with_unwind` only (one-time, terminal) | `get_unwind_terms` | not applicable before #452 | covered by the same bump (same entry) |
 | persistent entry — `DataKey::Allocation` | persistent | `set_allocation` (one-time); **removed** by `expire_draft` (#454) when an unlocked `Draft` expires | `get_allocation` | not applicable before migration | re-rented to `max_ttl` when below `max_ttl/2`; explicitly freed on `expire_draft` so abandoned drafts stop carrying allocation rent |
+| instance entry — `DataKey::SplitPaid` | instance | `resolve_dispute_split`, `arbiter_rule_split` (once, entering `SettledBySplit`) | `get_receivable_view` | not applicable before #433 | covered by the same bump (same entry) |
+| instance entry — `DataKey::Cover` | instance | `set_cover` (set or remove, `Draft` only) | `lock`, `get_cover` | not applicable before #435 | covered by the same bump (same entry) |
+| persistent entries — `DataKey::ApprovedBuyer(address)` | persistent | `set_buyer_approval` (set or remove) | `is_buyer_approved`, `transfer_buyer` | not applicable before #434 | extended to `max_ttl` when approved, not on reads: an approval nobody uses for that long is archived, and the transfer that needs it must restore it |
 | Contract WASM code entry (`ContractCode`) | persistent | `install`/`deploy` | host loads it on every call | deploy-time minimum, never extended | `Instance::extend_ttl` rents instance **and code** together — asserted in `dormant_instance_is_rescued_by_the_first_call` |
 | Token balances (escrow's holdings) | *not this contract's entry* — lives in the token contract's own ledger state | `lock`/`fund_*` transfers | `balance()` calls in `settle`/`expire_*`/`reclaim_*`/`cancel` | unaffected by escrow archival — this is *why* archival strands funds instead of destroying them | unchanged; still the token contract's own TTL story |
 

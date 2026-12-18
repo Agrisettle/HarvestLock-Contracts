@@ -180,6 +180,7 @@ values it reads without renaming a single field.
   "name": "lock",
   "args": [],
   "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "LockAfterDeliveryDeadline", "CoverNotActivated"],
   "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
@@ -1249,6 +1250,127 @@ values it reads without renaming a single field.
 ```
 
 *No auth required — read-only view returning the `UnwindTerms` recorded by `cancel_with_unwind`, or `None` if not cancelled with unwind terms (#452).*
+
+---
+
+### 47. `get_receivable_view`
+
+```json
+{
+  "name": "get_receivable",
+  "args": [],
+  "returns": "Result<Receivable, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — what the cooperative has been paid and can still be paid (#433), for a lender pricing the payment stream. Amounts are in the settlement token's smallest unit.*
+
+| field | type | meaning |
+|---|---|---|
+| `min` | `i128` | the least the cooperative can still receive, over every terminal status still reachable now. Always `0` before `Delivered`, because a cancellation or forfeiture returns the escrow to the buyer |
+| `max` | `Option<i128>` | the most it can still receive. `None` while an unresolved FX rate decides the amount, because the buyer's top-up has no known ceiling before `resolve_fx_shortfall` |
+| `settled` | `i128` | what it has already been paid, advances included |
+| `assigned_to` | `Option<Address>` | always `None` until the receivable can be assigned (#432) |
+| `at_risk_reasons` | `Vec<RiskReason>` | why the payment is uncertain; when empty, `min == max` |
+
+*`RiskReason` is one of `Disputed`, `NotFunded`, `AdvanceUnresolved`, `RemainderUnfunded`, `DeliveryUnconfirmed`, `DeliveryOverdue`, `FxUnresolved`, `FxShortfallUnfunded`. The bounds say nothing about timing: a buyer who never reclaims a lapsed advance delays settlement without changing what it pays. Tokens sent to the contract outside its entry points are not counted.*
+
+---
+
+### 48. `set_buyer_approval`
+
+```json
+{
+  "name": "set_buyer_approval",
+  "args": [
+    { "name": "candidate", "type": "Address" },
+    { "name": "approved", "type": "bool" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Adds an address to the list `transfer_buyer` accepts, or removes it (#434). Legal from `Draft` through `ReadyForDelivery` and while `Disputed`. An approval lasts until it is revoked and applies to this commitment only.*
+
+---
+
+### 49. `is_buyer_approved`
+
+```json
+{
+  "name": "is_buyer_approved",
+  "args": [
+    { "name": "candidate", "type": "Address" }
+  ],
+  "returns": "bool",
+  "errors": [],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — whether the cooperative currently approves this address for `transfer_buyer`.*
+
+---
+
+### 50. `transfer_buyer`
+
+```json
+{
+  "name": "transfer_buyer",
+  "args": [
+    { "name": "new_buyer", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_new_buyer"
+}
+```
+
+*`reassign_buyer` with the cooperative's recorded approval in place of its live signature (#434). Requires two signatures: current buyer and new buyer. Same statuses, effect and `buyer_reassigned` event. The position token in `contracts/position` calls this on every transfer.*
+
+---
+
+### 51. `set_cover`
+
+```json
+{
+  "name": "set_cover",
+  "args": [
+    { "name": "cover", "type": "Option<Address>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Attaches, replaces or (with `None`) detaches a parametric cover contract while in `Draft` (#435). Once one is attached, `lock` puts it in force and takes the premium from the buyer in the same transaction, or fails with `CoverNotActivated`. See [parametric-cover.md](./parametric-cover.md).*
+
+---
+
+### 52. `get_cover`
+
+```json
+{
+  "name": "get_cover",
+  "args": [],
+  "returns": "Option<Address>",
+  "errors": [],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — the attached parametric cover, if any.*
 
 ---
 

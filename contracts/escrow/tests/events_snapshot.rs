@@ -32,9 +32,9 @@
 
 use harvestlock_escrow::{
     AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
-    BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta,
-    DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged, DisputeOutcome,
-    DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
+    BuyerApprovalSet, BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated,
+    CommitmentMeta, CoverSet, DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged,
+    DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
     EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
     FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
     ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed,
@@ -177,6 +177,21 @@ fn every_event_matches_the_committed_snapshot() {
             BuyerReassigned {
                 previous: party.clone(),
                 new_buyer: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            BuyerApprovalSet {
+                candidate: party.clone(),
+                approved: true,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CoverSet {
+                cover: Some(party.clone()),
             },
         ),
         line(

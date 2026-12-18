@@ -371,6 +371,10 @@ pub enum AuthParty {
     /// Current buyer, cooperative, **and** the incoming operator supplied as
     /// `new_operator` — the three signatures `reassign_operator` requires.
     BuyerCooperativeAndNewOperator,
+    /// Current buyer **and** the incoming buyer supplied as `new_buyer` — the
+    /// two signatures `transfer_buyer` requires. The cooperative's consent is
+    /// the approval it recorded earlier.
+    BuyerAndNewBuyer,
     /// Either the buyer or the cooperative, authenticating as the `payer` it
     /// passes to `fund_arbiter_fee`. Strangers are refused with `Error::NotAParty`.
     BuyerOrCooperative,
@@ -432,8 +436,9 @@ pub enum Error {
     ClaimWindowNotPassed = 11,
     /// A tranche is neither claimed nor expired yet — `settle` refuses to
     /// run until someone resolves it via `claim_advance_*` or
-    /// `reclaim_advance_*`. See `settle`'s doc comment for why this is a
-    /// hard requirement, not just a nicety.
+    /// `reclaim_advance_*`.
+    // See `settle`'s doc comment for why this is a hard requirement, not
+    // just a nicety.
     TrancheUnresolved = 12,
     RemainderAlreadyFunded = 13,
     /// `fund_remainder` called after `remainder_deadline` has *strictly*
@@ -509,8 +514,8 @@ pub enum Error {
     FxShortfallAlreadyFunded = 32,
     /// `fund_fx_shortfall` called after `fx_shortfall_deadline` has
     /// *strictly* passed — too late to cure, though the deadline second
-    /// itself is still in time. `expire_fx_shortfall_window` is the only
-    /// path left from here.
+    /// itself is still in time.
+    // `expire_fx_shortfall_window` is the only path left from here.
     FxShortfallWindowPassed = 33,
     /// `expire_fx_shortfall_window` called at or before
     /// `fx_shortfall_deadline` — the deadline second itself still belongs
@@ -521,12 +526,12 @@ pub enum Error {
     /// or warehouse operator — only a named party to the deal can flag
     /// one, not an arbitrary third address.
     NotAParty = 35,
-    /// `expire_dispute_window` called at or before `dispute_deadline` —
-    /// the deadline second itself is still inside the freeze. Only that
-    /// timeout path can produce this: `resolve_dispute` has no deadline
-    /// gate at all. (Either call made while `status` isn't `Disputed` is
-    /// covered by the same `InvalidState` every other status-gated call
-    /// already uses.)
+    /// `expire_dispute_window` called at or before `dispute_deadline` — the
+    /// deadline second itself is still inside the freeze.
+    // Only that timeout path can produce this: `resolve_dispute` has no
+    // deadline gate at all. (Either call made while `status` isn't
+    // `Disputed` is covered by the same `InvalidState` every other
+    // status-gated call already uses.)
     DisputeWindowNotPassed = 36,
     /// `initialize`'s `grade_price_bps` held more than
     /// `MAX_GRADE_ENTRIES` entries — longer than any real grading
@@ -540,24 +545,27 @@ pub enum Error {
     /// `initialize`'s `total_amount` exceeded `MAX_TOTAL_AMOUNT`
     /// (`i128::MAX / 10_000`) — a commitment whose `bps_amount` arithmetic
     /// would overflow, and therefore one that could never be locked or
-    /// settled. Refused at the call that supplied the value (#249).
+    /// settled.
+    // Refused at the call that supplied the value (#249).
     AmountTooLarge = 39,
     /// The configured Reflector oracle returned a zero or negative price;
     /// non-positive exchange rates cannot produce a valid settlement amount.
     OraclePriceInvalid = 40,
     /// `expire_delivery_window` called before `delivery_deadline +
-    /// remainder_window_secs` has strictly passed. The permissionless
-    /// fallback is intentionally delayed past the buyer's own reclaim
-    /// window to give the buyer time to act first.
+    /// remainder_window_secs` has strictly passed.
+    // The permissionless fallback is intentionally delayed past the buyer's
+    // own reclaim window to give the buyer time to act first.
     DeliveryGraceWindowNotPassed = 41,
     /// `flag_dispute` called after the per-commitment `MAX_DISPUTE_FLAGS`
-    /// cap has been reached. Only `expire_dispute_window` lapsals count
-    /// against the cap; `resolve_dispute` (unanimous consent) does not.
+    /// cap has been reached.
+    // Only `expire_dispute_window` lapsals count against the cap;
+    // `resolve_dispute` (unanimous consent) does not.
     DisputeCapReached = 42,
     /// `confirm_delivery` called after `delivery_deadline` has *strictly*
-    /// passed (`now > delivery_deadline`). The deadline second itself still
-    /// belongs to the operator's confirmation window; strictly after it, only
-    /// `reclaim_on_nondelivery` is legal (#199).
+    /// passed (`now > delivery_deadline`).
+    // The deadline second itself still belongs to the operator's
+    // confirmation window; strictly after it, only `reclaim_on_nondelivery`
+    // is legal (#199).
     DeliveryDeadlinePassed = 43,
     /// The oracle conversion's numerator or decimal divisor cannot be
     /// represented as an `i128`; settlement must not trap on unusable oracle
@@ -568,26 +576,27 @@ pub enum Error {
     OracleTimestampInFuture = 45,
     /// The configured oracle contract could not answer at all (#245): the
     /// cross-contract `lastprice` or `decimals` call failed in a way the
-    /// host lets the caller recover from. That covers an
-    /// `oracle_config.oracle_contract` with no contract deployed behind it,
-    /// a callee that panics or traps, and a callee whose reply doesn't
-    /// decode as the expected type. Distinct from `OraclePriceUnavailable`,
-    /// which means the oracle *did* answer and quotes no such asset.
-    ///
-    /// Not every failure can become this error: the host still aborts the
-    /// whole invocation, with no contract error to return, when the
-    /// callee uses up the transaction's shared CPU/memory budget. See the
-    /// header of `tests/oracle_fault_injection.rs` for which failures are
-    /// recoverable and which still abort.
+    /// host lets the caller recover from.
+    // That covers an `oracle_config.oracle_contract` with no contract
+    // deployed behind it, a callee that panics or traps, and a callee whose
+    // reply doesn't decode as the expected type. Distinct from
+    // `OraclePriceUnavailable`, which means the oracle *did* answer and
+    // quotes no such asset.
+    //
+    // Not every failure can become this error: the host still aborts the
+    // whole invocation, with no contract error to return, when the callee
+    // uses up the transaction's shared CPU/memory budget. See the header of
+    // `tests/oracle_fault_injection.rs` for which failures are recoverable
+    // and which still abort.
     OracleUnavailable = 46,
-    /// `lock` called after `delivery_deadline` has *strictly* passed
-    /// (`now > delivery_deadline`) — the deadline second itself is still in
-    /// time, matching every other deadline here. The delivery window is the
-    /// cooperative's time to perform and it starts at `initialize` (see
-    /// `Commitment::delivery_deadline`), so a lock that lands after it would
-    /// hand the buyer an immediate `reclaim_on_nondelivery` — a `Forfeited`
-    /// strike against a cooperative that never had a window to deliver in
-    /// (#277).
+    /// `lock` called after `delivery_deadline` has *strictly* passed (`now
+    /// > delivery_deadline`) — the deadline second itself is still in time,
+    /// matching every other deadline here.
+    // The delivery window is the cooperative's time to perform and it
+    // starts at `initialize` (see `Commitment::delivery_deadline`), so a
+    // lock that lands after it would hand the buyer an immediate
+    // `reclaim_on_nondelivery` — a `Forfeited` strike against a cooperative
+    // that never had a window to deliver in (#277).
     LockAfterDeliveryDeadline = 47,
     /// `extend_delivery_deadline` was asked to move the deadline backwards
     /// or leave it unchanged.
@@ -716,6 +725,13 @@ pub enum Error {
     /// `lock` called strictly after `draft_deadline` (`now > draft_deadline`
     /// when a draft expiry is configured) (#454).
     DraftExpired = 85,
+    /// `transfer_buyer` was asked to move the position to an address the
+    /// cooperative has not approved with `set_buyer_approval`, or whose
+    /// approval it has revoked.
+    BuyerNotApproved = 86,
+    /// `lock` could not put the attached cover in force: its provider has not
+    /// funded it, its season is over, or the premium transfer failed.
+    CoverNotActivated = 87,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -734,6 +750,12 @@ pub enum DataKey {
     /// Present only when `initialize`'s `oracle_config` was `Some` —
     /// absence means this commitment needs no currency conversion.
     OracleConfig,
+    /// Present while the cooperative approves this address to become the
+    /// buyer through `transfer_buyer`. Persistent storage, one entry per
+    /// address, so the list never adds to the instance entry every call loads.
+    ApprovedBuyer(Address),
+    /// Present only while `set_cover` has a parametric cover attached.
+    Cover,
     /// Present only once `configure_arbiter` has run (#444) — absence means
     /// no arbiter escalation path is configured for this commitment.
     EscalationConfig,
@@ -753,6 +775,9 @@ pub enum DataKey {
     /// Active arbitration accounting (`ArbitrationState`) while arbitration
     /// fees or an arbiter no-show bond are held during a dispute (#446).
     Arbitration,
+    /// What a split paid the cooperative (`i128`), for `get_receivable_view`.
+    /// Present only in `Status::SettledBySplit`.
+    SplitPaid,
     /// Optional yield strategy (`YieldConfig`) agreed once in `Draft` by buyer
     /// + cooperative consent (#429, #430, #431). Absence means the deposit is
     /// never supplied anywhere — Rung 1 behaviour, unchanged.
@@ -1177,39 +1202,40 @@ pub struct OracleConfig {
     /// (see `reflector.rs`).
     pub oracle_contract: Address,
     /// The asset symbol to quote against that oracle's `base()` — e.g.
-    /// `NGN`. Always queried as `ReflectorAsset::Other`, since this
-    /// contract's use case is fiat/FX symbols, not Stellar-native assets.
+    // `NGN`. Always queried as `ReflectorAsset::Other`, since this
+    // contract's use case is fiat/FX symbols, not Stellar-native assets.
     pub price_asset: Symbol,
     /// Maximum age, in seconds, a quote may have and still be accepted —
-    /// PRD §16.3's oracle staleness bound. Must be > 0.
+    /// PRD §16.3's oracle staleness bound.
+    // Must be > 0.
     pub max_age_secs: u64,
-    /// The deal's true value in `price_asset`, in the same "smallest
-    /// unit, 7 decimal places" convention `total_amount` already uses
-    /// for the settlement token (so e.g. 1 NGN == 10_000_000 units here,
-    /// matching how 1 XLM == 10_000_000 stroops) — **not** the same
-    /// number as `total_amount`, which is `denominated_amount`'s value
-    /// *at whatever rate happened to hold when the deal was funded*.
-    /// `resolve_fx_shortfall` reprices this at a fresh rate; the gap
-    /// between that and what's actually escrowed is PRD §4.2's FX risk,
-    /// make concrete. This field always uses the 7-decimal convention;
-    /// `resolve_fx_shortfall` converts the result to the settlement token's
-    /// own `decimals()` (which is not necessarily 7 — see #258) before
-    /// comparing it with the escrowed balance. See that function's doc
-    /// comment for the worked example.
-    ///
-    /// **Not** the oracle's `decimals()` — that is a property of the
-    /// oracle, read live at settlement and assumed immutable (see
-    /// `docs/reflector-decimals-assumption.md`, issue #63); this field is
-    /// the deal's value in the same 7-decimal units as `total_amount`.
-    ///
-    /// **Must be in `1..=MAX_DENOMINATED_AMOUNT`** (#247), or `initialize`
-    /// refuses with `InvalidOracleConfig`. Zero or negative would make
-    /// `resolve_fx_shortfall`'s `fx_adjusted_total <= 0`, so `settle` would
-    /// pay the cooperative nothing and refund everything to the buyer after
-    /// a full delivery. Above `MAX_DENOMINATED_AMOUNT` (`i128::MAX / 10_000`),
-    /// `bps_amount(denominated_amount, settlement_bps)` would overflow and
-    /// trap at settlement. Both mistakes are caught at deploy time instead
-    /// of only showing up when the deal settles.
+    /// The deal's true value in `price_asset`, in the same "smallest unit,
+    /// 7 decimal places" convention `total_amount` already uses for the
+    /// settlement token (so e.g.
+    // 1 NGN == 10_000_000 units here, matching how 1 XLM == 10_000_000
+    // stroops) — **not** the same number as `total_amount`, which is
+    // `denominated_amount`'s value *at whatever rate happened to hold when
+    // the deal was funded*. `resolve_fx_shortfall` reprices this at a fresh
+    // rate; the gap between that and what's actually escrowed is PRD §4.2's
+    // FX risk, make concrete. This field always uses the 7-decimal
+    // convention; `resolve_fx_shortfall` converts the result to the
+    // settlement token's own `decimals()` (which is not necessarily 7 — see
+    // #258) before comparing it with the escrowed balance. See that
+    // function's doc comment for the worked example.
+    //
+    // **Not** the oracle's `decimals()` — that is a property of the oracle,
+    // read live at settlement and assumed immutable (see
+    // `docs/reflector-decimals-assumption.md`, issue #63); this field is
+    // the deal's value in the same 7-decimal units as `total_amount`.
+    //
+    // **Must be in `1..=MAX_DENOMINATED_AMOUNT`** (#247), or `initialize`
+    // refuses with `InvalidOracleConfig`. Zero or negative would make
+    // `resolve_fx_shortfall`'s `fx_adjusted_total <= 0`, so `settle` would
+    // pay the cooperative nothing and refund everything to the buyer after
+    // a full delivery. Above `MAX_DENOMINATED_AMOUNT` (`i128::MAX /
+    // 10_000`), `bps_amount(denominated_amount, settlement_bps)` would
+    // overflow and trap at settlement. Both mistakes are caught at deploy
+    // time instead of only showing up when the deal settles.
     pub denominated_amount: i128,
 }
 
@@ -1357,73 +1383,80 @@ struct TrancheRef<'a> {
 #[cfg_attr(test, derive(PartialEq, Eq, Debug))]
 pub struct Commitment {
     /// Account that funded the deposit and receives settlement shortfall
-    /// refunds. Set at `initialize`, rewritten only by `reassign_buyer`.
+    /// refunds.
+    // Set at `initialize`, rewritten only by `reassign_buyer` and
+    // `transfer_buyer`.
     pub buyer: Address,
     /// Agricultural cooperative — receives advance payouts and the final
-    /// settlement amount at `settle`. Set at `initialize`.
+    /// settlement amount at `settle`.
+    // Set at `initialize`.
     pub cooperative: Address,
     /// Attests crop progress via `mark_checkpoint` and `confirm_delivery`.
-    /// Set at `initialize`.
+    // Set at `initialize`.
     pub warehouse_operator: Address,
     /// SAC or native-XLM token contract used for all in-escrow transfers.
-    /// Set at `initialize`.
+    // Set at `initialize`.
     pub token: Address,
     /// Full face value of the deal in the settlement token's smallest unit
-    /// (e.g. stroops for XLM). The deposit `lock` escrows is
-    /// `(advance1_bps + advance2_bps) * total_amount / 10_000`; the
-    /// remainder is funded later via `fund_remainder`. Set at `initialize`.
+    /// (e.g. stroops for XLM).
+    // The deposit `lock` escrows is `(advance1_bps + advance2_bps) *
+    // total_amount / 10_000`; the remainder is funded later via
+    // `fund_remainder`. Set at `initialize`.
     pub total_amount: i128,
-    /// Basis points (of `total_amount`) released at lock-in. 0-10_000.
+    /// Basis points (of `total_amount`) released at lock-in.
+    // 0-10_000.
     pub advance1_bps: u32,
-    /// Basis points released at the mid-season checkpoint. 0-10_000.
-    /// `advance1_bps + advance2_bps` must not exceed 10_000 — enforced at
-    /// `initialize`. Together these two define the *deposit* — the
-    /// portion `lock` actually escrows; see module docs.
+    /// Basis points released at the mid-season checkpoint.
+    // 0-10_000. `advance1_bps + advance2_bps` must not exceed 10_000 —
+    // enforced at `initialize`. Together these two define the *deposit* —
+    // the portion `lock` actually escrows; see module docs.
     pub advance2_bps: u32,
-    /// How long the cooperative has to claim an advance once it opens,
-    /// in seconds. Same window for both tranches — PRD doesn't call for
-    /// different windows per tranche, so one shared value is the simpler
-    /// choice until a reason to split them shows up.
-    ///
-    /// Boundary convention (#111, pinned by `tests/deadline_boundary.rs`):
-    /// the deadline is `release time + claim_window_secs`, and *claiming* is
-    /// allowed up to **and including** that instant (`timestamp > deadline`
-    /// is the rejection guard) while *reclaiming* is allowed only **strictly
-    /// after** it (`timestamp <= deadline` is the rejection guard). The two
-    /// guards are exact complements, so every ledger timestamp belongs to
-    /// exactly one party. Consequence worth knowing: the cooperative's
-    /// effective window spans `claim_window_secs + 1` distinct timestamps
-    /// (the opening one and the deadline one), not `claim_window_secs`.
+    /// How long the cooperative has to claim an advance once it opens, in
+    /// seconds.
+    // Same window for both tranches — PRD doesn't call for different
+    // windows per tranche, so one shared value is the simpler choice until
+    // a reason to split them shows up.
+    //
+    // Boundary convention (#111, pinned by `tests/deadline_boundary.rs`):
+    // the deadline is `release time + claim_window_secs`, and *claiming* is
+    // allowed up to **and including** that instant (`timestamp > deadline`
+    // is the rejection guard) while *reclaiming* is allowed only **strictly
+    // after** it (`timestamp <= deadline` is the rejection guard). The two
+    // guards are exact complements, so every ledger timestamp belongs to
+    // exactly one party. Consequence worth knowing: the cooperative's
+    // effective window spans `claim_window_secs + 1` distinct timestamps
+    // (the opening one and the deadline one), not `claim_window_secs`.
     pub claim_window_secs: u64,
     /// How long the buyer has to fund the remainder once
-    /// `ready_for_delivery` opens the window. Independent of
-    /// `claim_window_secs` — this is a payment deadline, not a claim one.
+    /// `ready_for_delivery` opens the window.
+    // Independent of `claim_window_secs` — this is a payment deadline, not
+    // a claim one.
     pub remainder_window_secs: u64,
     /// Current lifecycle state. Updated exclusively through `set_status`,
     /// which also emits a `StatusChanged` event.
     pub status: Status,
-    /// Ledger timestamp when `initialize` ran. Base for `delivery_deadline`.
-    /// 0 is never a real value — the network's ledger timestamp is always
-    /// positive.
+    /// Ledger timestamp when `initialize` ran. Base for
+    /// `delivery_deadline`.
+    // 0 is never a real value — the network's ledger timestamp is always
+    // positive.
     pub created_at: u64,
 
     /// Absolute deadline (`created_at + delivery_window_secs`), computed
-    /// once at `initialize` — unlike the tranche/remainder deadlines,
-    /// this one doesn't depend on some other call happening first, so
-    /// there's no "0 = unset" state for it.
-    ///
-    /// **The delivery window starts at `initialize`, not at `lock`**: it is
-    /// the cooperative's time to reach `Delivered`, anchored to the moment
-    /// the deal was created (`created_at`), and it is therefore already
-    /// ticking while the commitment sits in `Draft`. That is deliberate —
-    /// the window is the buyer's protection against a cooperative that
-    /// never delivers, and re-anchoring it at `lock` would let a buyer
-    /// extend it by simply locking late. The complementary guard is on the
-    /// other side of that trade-off (#277): `lock` refuses once
-    /// `now > delivery_deadline` with
-    /// [`Error::LockAfterDeliveryDeadline`], so a buyer can never lock into
-    /// a window that has already closed and immediately forfeit the
-    /// cooperative's position via `reclaim_on_nondelivery`.
+    /// once at `initialize` — unlike the tranche/remainder deadlines, this
+    /// one doesn't depend on some other call happening first, so there's no
+    /// "0 = unset" state for it.
+    // **The delivery window starts at `initialize`, not at `lock`**: it is
+    // the cooperative's time to reach `Delivered`, anchored to the moment
+    // the deal was created (`created_at`), and it is therefore already
+    // ticking while the commitment sits in `Draft`. That is deliberate —
+    // the window is the buyer's protection against a cooperative that never
+    // delivers, and re-anchoring it at `lock` would let a buyer extend it
+    // by simply locking late. The complementary guard is on the other side
+    // of that trade-off (#277): `lock` refuses once `now >
+    // delivery_deadline` with [`Error::LockAfterDeliveryDeadline`], so a
+    // buyer can never lock into a window that has already closed and
+    // immediately forfeit the cooperative's position via
+    // `reclaim_on_nondelivery`.
     pub delivery_deadline: u64,
 
     /// 0 = not yet opened. Once `release_advance_1` runs, this is set to
@@ -1431,50 +1464,54 @@ pub struct Commitment {
     /// claim and the buyer becomes eligible to reclaim.
     pub advance1_deadline: u64,
     /// `true` once `claim_advance_1` has transferred tranche 1 to the
-    /// cooperative. Prevents double-claim; contributes to `settle`'s
-    /// `claimed_by_coop` calculation.
+    /// cooperative.
+    // Prevents double-claim; contributes to `settle`'s `claimed_by_coop`
+    // calculation.
     pub advance1_claimed: bool,
     /// `true` once `reclaim_advance_1` has returned tranche 1 to the buyer.
-    /// Prevents double-reclaim. `advance1_claimed || advance1_expired` is
-    /// the "resolved" predicate `settle` requires before running.
+    // Prevents double-reclaim. `advance1_claimed || advance1_expired` is
+    // the "resolved" predicate `settle` requires before running.
     pub advance1_expired: bool,
 
     /// 0 = not yet opened. Set by `release_advance_2` to
-    /// `ledger.timestamp() + claim_window_secs`. Same sentinel and
-    /// boundary convention as `advance1_deadline`.
+    /// `ledger.timestamp() + claim_window_secs`.
+    // Same sentinel and boundary convention as `advance1_deadline`.
     pub advance2_deadline: u64,
     /// `true` once `claim_advance_2` has transferred tranche 2 to the
-    /// cooperative. Same semantics as `advance1_claimed`.
+    /// cooperative.
+    // Same semantics as `advance1_claimed`.
     pub advance2_claimed: bool,
     /// `true` once `reclaim_advance_2` has returned tranche 2 to the buyer.
-    /// Same semantics as `advance1_expired`.
+    // Same semantics as `advance1_expired`.
     pub advance2_expired: bool,
 
     /// Set by `ready_for_delivery` when the remainder is non-zero and by
-    /// `fund_remainder` once the buyer's second deposit lands. **Also set by
-    /// `ready_for_delivery` itself when the remainder is zero** (#275): a
-    /// deposit covering all of `total_amount` (advance bps summing to 10 000)
-    /// leaves nothing to fund, so the window opens already satisfied and the
-    /// buyer can't be defaulted for skipping a call that moves no tokens.
+    /// `fund_remainder` once the buyer's second deposit lands.
+    // **Also set by `ready_for_delivery` itself when the remainder is
+    // zero** (#275): a deposit covering all of `total_amount` (advance bps
+    // summing to 10 000) leaves nothing to fund, so the window opens
+    // already satisfied and the buyer can't be defaulted for skipping a
+    // call that moves no tokens.
     pub remainder_deadline: u64,
-    /// `true` once `fund_remainder` has transferred the second-phase payment
-    /// into escrow. Guards `confirm_delivery` (delivery cannot be confirmed
-    /// before the buyer has funded) and `expire_remainder_window` (cannot
-    /// default while already funded).
+    /// `true` once `fund_remainder` has transferred the second-phase
+    /// payment into escrow.
+    // Guards `confirm_delivery` (delivery cannot be confirmed before the
+    // buyer has funded) and `expire_remainder_window` (cannot default while
+    // already funded).
     pub remainder_funded: bool,
 
-    /// The quantity (caller-defined unit, e.g. kg) the buyer is
-    /// contracting for. Set at `initialize`, never changes. The
-    /// denominator for `confirm_delivery`'s proportional shortfall
-    /// adjustment (PRD §7).
+    /// The quantity (caller-defined unit, e.g. kg) the buyer is contracting
+    /// for.
+    // Set at `initialize`, never changes. The denominator for
+    // `confirm_delivery`'s proportional shortfall adjustment (PRD §7).
     pub contracted_quantity: u32,
     /// Pre-agreed grade -> price-multiplier table, in basis points of
     /// `total_amount`'s implied unit price (10_000 = full price), set at
     /// `initialize` and never changed — "pre-agreed," per the PRD, means
-    /// agreed before delivery, not decided at settlement time. Ordered by
-    /// the caller; `confirm_delivery`'s `grade_index` selects an entry.
-    /// Each entry must be <= 10_000 (a grade can't be worth more than the
-    /// full agreed unit price) and there must be at least one entry.
+    /// agreed before delivery, not decided at settlement time.
+    // Ordered by the caller; `confirm_delivery`'s `grade_index` selects an
+    // entry. Each entry must be <= 10_000 (a grade can't be worth more than
+    // the full agreed unit price) and there must be at least one entry.
     pub grade_price_bps: Vec<u32>,
 
     /// Set by `confirm_delivery`. 0 until then (also a legitimate real
@@ -1484,78 +1521,85 @@ pub struct Commitment {
     /// Set by `confirm_delivery` — which `grade_price_bps` entry the
     /// warehouse operator attested.
     pub grade_index: u32,
-    /// Set by `confirm_delivery`: the combined quantity x grade
-    /// multiplier, in basis points of `total_amount`, that `settle` pays
-    /// out against. `min(delivered_quantity, contracted_quantity) /
-    /// contracted_quantity * grade_price_bps[grade_index]` — capped at
-    /// 10_000 by construction (over-delivery isn't paid extra in v1; see
-    /// `confirm_delivery`'s doc comment).
+    /// Set by `confirm_delivery`: the combined quantity x grade multiplier,
+    /// in basis points of `total_amount`, that `settle` pays out against.
+    // `min(delivered_quantity, contracted_quantity) / contracted_quantity *
+    // grade_price_bps[grade_index]` — capped at 10_000 by construction
+    // (over-delivery isn't paid extra in v1; see `confirm_delivery`'s doc
+    // comment).
     pub settlement_bps: u32,
 
     /// Set by `resolve_fx_shortfall`, only meaningful when `oracle_config`
-    /// is `Some`. `settle` uses this instead of re-deriving from
-    /// `total_amount` whenever an oracle is configured — see
-    /// `resolve_fx_shortfall`'s doc comment.
+    /// is `Some`.
+    // `settle` uses this instead of re-deriving from `total_amount`
+    // whenever an oracle is configured — see `resolve_fx_shortfall`'s doc
+    // comment.
     pub fx_resolved: bool,
-    /// `oracle_config.denominated_amount`, adjusted by `settlement_bps`
-    /// and converted to the settlement token at the fresh rate
-    /// `resolve_fx_shortfall` read. 0 until resolved (also what it'd be
-    /// for a total write-off, which is why `fx_resolved` is the actual
-    /// "has this run" signal, not this field being nonzero).
+    /// `oracle_config.denominated_amount`, adjusted by `settlement_bps` and
+    /// converted to the settlement token at the fresh rate
+    /// `resolve_fx_shortfall` read.
+    // 0 until resolved (also what it'd be for a total write-off, which is
+    // why `fx_resolved` is the actual "has this run" signal, not this field
+    // being nonzero).
     pub fx_adjusted_total: i128,
     /// The price and timestamp of the Reflector quote recorded at
-    /// `confirm_delivery` — if an oracle is configured, `resolve_fx_shortfall`
-    /// uses this recorded snapshot instead of reading a live quote, fixing
-    /// the rate at the moment the delivery was attested (PRD §4.2 option (b)
-    /// first-caller fix). Set only when `confirm_delivery` runs with an
-    /// oracle configured; zero-valued when no oracle was in effect.
+    /// `confirm_delivery` — if an oracle is configured,
+    /// `resolve_fx_shortfall` uses this recorded snapshot instead of
+    /// reading a live quote, fixing the rate at the moment the delivery was
+    /// attested (PRD §4.2 option (b) first-caller fix).
+    // Set only when `confirm_delivery` runs with an oracle configured;
+    // zero-valued when no oracle was in effect.
     pub fx_recorded_price: i128,
     pub fx_recorded_timestamp: u64,
     /// How much more the buyer owes beyond what's already escrowed, per
-    /// `resolve_fx_shortfall`'s comparison. 0 means no top-up needed —
-    /// `settle` can run without waiting on `fund_fx_shortfall` at all.
+    /// `resolve_fx_shortfall`'s comparison.
+    // 0 means no top-up needed — `settle` can run without waiting on
+    // `fund_fx_shortfall` at all.
     pub fx_shortfall_amount: i128,
-    /// `true` once `fund_fx_shortfall` has paid the computed top-up, or
-    /// set immediately by `resolve_fx_shortfall` when no shortfall exists
-    /// (`fx_shortfall_amount == 0`). The sentinel that `settle` checks when
-    /// an oracle is configured — it refuses with `FxShortfallUnfunded`
-    /// while this is `false` and `fx_shortfall_amount > 0`.
+    /// `true` once `fund_fx_shortfall` has paid the computed top-up, or set
+    /// immediately by `resolve_fx_shortfall` when no shortfall exists
+    /// (`fx_shortfall_amount == 0`).
+    // The sentinel that `settle` checks when an oracle is configured — it
+    // refuses with `FxShortfallUnfunded` while this is `false` and
+    // `fx_shortfall_amount > 0`.
     pub fx_shortfall_funded: bool,
-    /// 0 if `fx_shortfall_amount` is 0 (no deadline needed). Reuses
-    /// `remainder_window_secs` as the window length rather than adding
-    /// yet another `initialize` parameter for a second deadline serving
-    /// the same "give the buyer a fair chance to act" purpose.
+    /// 0 if `fx_shortfall_amount` is 0 (no deadline needed).
+    // Reuses `remainder_window_secs` as the window length rather than
+    // adding yet another `initialize` parameter for a second deadline
+    // serving the same "give the buyer a fair chance to act" purpose.
     pub fx_shortfall_deadline: u64,
 
-    /// Set by `refresh_fx_quote_status` (#1): the most recent oracle-freshness
-    /// probe found a quote older than `oracle_config.max_age_secs`, i.e.
-    /// `resolve_fx_shortfall` is currently blocked on Reflector publishing a
-    /// fresh one. Cleared by the next probe that finds a fresh quote (and by
-    /// a successful `resolve_fx_shortfall`, so it can never linger once the
-    /// one-time resolution has run). **Informational only** — no guard reads
-    /// it; see `refresh_fx_quote_status`'s doc comment for why this is a
-    /// flag alongside `fx_resolved` rather than a distinct `Status`.
+    /// Set by `refresh_fx_quote_status` (#1): the most recent
+    /// oracle-freshness probe found a quote older than
+    /// `oracle_config.max_age_secs`, i.e.
+    // `resolve_fx_shortfall` is currently blocked on Reflector publishing a
+    // fresh one. Cleared by the next probe that finds a fresh quote (and by
+    // a successful `resolve_fx_shortfall`, so it can never linger once the
+    // one-time resolution has run). **Informational only** — no guard reads
+    // it; see `refresh_fx_quote_status`'s doc comment for why this is a
+    // flag alongside `fx_resolved` rather than a distinct `Status`.
     pub fx_quote_stale: bool,
 
-    /// Set by `flag_dispute`, the status to restore on `resolve_dispute`
-    /// or `expire_dispute_window`. `Status::Draft` whenever `status`
-    /// isn't `Disputed` — a safe "unset" sentinel, not a real possible
-    /// value, since `flag_dispute` never accepts `Draft` as a status to
-    /// dispute *from*. (Not `Option<Status>`: the `contracttype` macro's
-    /// generated `ScVal` conversion doesn't satisfy the blanket `Option`
-    /// impl for a unit-variant-only enum like `Status`, unlike a struct
-    /// such as `OracleConfig` — confirmed by trying it first.)
+    /// Set by `flag_dispute`, the status to restore on `resolve_dispute` or
+    /// `expire_dispute_window`.
+    // `Status::Draft` whenever `status` isn't `Disputed` — a safe "unset"
+    // sentinel, not a real possible value, since `flag_dispute` never
+    // accepts `Draft` as a status to dispute *from*. (Not `Option<Status>`:
+    // the `contracttype` macro's generated `ScVal` conversion doesn't
+    // satisfy the blanket `Option` impl for a unit-variant-only enum like
+    // `Status`, unlike a struct such as `OracleConfig` — confirmed by
+    // trying it first.)
     pub dispute_pre_status: Status,
     /// 0 whenever `status` isn't `Disputed`. Reuses `remainder_window_secs`
     /// as the window length, same reasoning as `fx_shortfall_deadline`
     /// above — see `flag_dispute`'s doc comment for why a dispute freeze
     /// needs a bound at all.
     pub dispute_deadline: u64,
-    /// Number of lapsed dispute windows accumulated so far. `flag_dispute`
-    /// refuses once this reaches `MAX_DISPUTE_FLAGS`. Only
-    /// `expire_dispute_window` lapsals increment it; `resolve_dispute`
-    /// (unanimous consent) does not — good-faith resolution should not
-    /// shorten the window for future disputes.
+    /// Number of lapsed dispute windows accumulated so far.
+    // `flag_dispute` refuses once this reaches `MAX_DISPUTE_FLAGS`. Only
+    // `expire_dispute_window` lapsals increment it; `resolve_dispute`
+    // (unanimous consent) does not — good-faith resolution should not
+    // shorten the window for future disputes.
     pub dispute_count: u32,
     /// Immutable descriptor of what the commitment is about, set at
     /// `initialize` (#456). Also returned by `get_metadata`, included in
@@ -1762,11 +1806,11 @@ pub struct CommitmentParties {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitmentTerms {
     pub total_amount: i128,
-    /// Basis points of `total_amount` released at lock-in. 0-10_000, and
-    /// `advance1_bps + advance2_bps <= 10_000`.
+    /// Basis points of `total_amount` released at lock-in.
+    // 0-10_000, and `advance1_bps + advance2_bps <= 10_000`.
     pub advance1_bps: u32,
-    /// Basis points released at the mid-season checkpoint. Together with
-    /// `advance1_bps` this defines the deposit `lock` escrows.
+    /// Basis points released at the mid-season checkpoint.
+    // Together with `advance1_bps` this defines the deposit `lock` escrows.
     pub advance2_bps: u32,
     /// How long the cooperative has to claim an advance once it opens.
     pub claim_window_secs: u64,
@@ -1774,13 +1818,15 @@ pub struct CommitmentTerms {
     /// `ready_for_delivery` opens the window.
     pub remainder_window_secs: u64,
     /// How long after `created_at` the cooperative has to reach
-    /// `Delivered`. Must be > 0.
+    /// `Delivered`.
+    // Must be > 0.
     pub delivery_window_secs: u64,
     /// The quantity the buyer is contracting for, in caller-defined units.
     pub contracted_quantity: u32,
-    /// Pre-agreed grade -> price multiplier table, in basis points
-    /// (10_000 = full price). Non-empty, at most `MAX_GRADE_ENTRIES`
-    /// entries, every entry <= 10_000.
+    /// Pre-agreed grade -> price multiplier table, in basis points (10_000
+    /// = full price).
+    // Non-empty, at most `MAX_GRADE_ENTRIES` entries, every entry <=
+    // 10_000.
     pub grade_price_bps: Vec<u32>,
     /// Minimum guaranteed payout per delivered unit in the settlement token's
     /// smallest units, regardless of attested grade (#451). `0` disables the
@@ -1976,6 +2022,66 @@ impl CommitmentView {
             },
         }
     }
+}
+
+/// Why a [`Receivable`] is not yet a fixed amount, or not yet collectable.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RiskReason {
+    /// The commitment is frozen. It can resume where it stopped, or end in a
+    /// split that gives the cooperative anything from none to all of the
+    /// escrow (#443). The bounds cover both.
+    Disputed,
+    /// Still `Draft`: the buyer has not escrowed the deposit.
+    NotFunded,
+    /// At least one advance is neither claimed nor reclaimed. An advance the
+    /// cooperative does not claim in time goes back to the buyer.
+    AdvanceUnresolved,
+    /// The buyer still owes the remainder.
+    RemainderUnfunded,
+    /// The warehouse operator has not attested quantity and grade.
+    DeliveryUnconfirmed,
+    /// `delivery_deadline` has passed without an attestation, so the buyer
+    /// can take back everything still in escrow.
+    DeliveryOverdue,
+    /// An oracle is configured and `resolve_fx_shortfall` has not run.
+    FxUnresolved,
+    /// The FX top-up has been computed and the buyer has not paid it.
+    FxShortfallUnfunded,
+}
+
+/// What the cooperative can still be paid by this commitment (#433), for a
+/// lender pricing that payment stream.
+///
+/// `min` and `max` cover payments **from now on** and are in the settlement
+/// token's smallest unit. They are the extremes over every terminal status
+/// still reachable at the current ledger time, so a commitment that has not
+/// been delivered always has `min == 0`: a cancellation or a forfeiture
+/// returns the escrow to the buyer. They say nothing about *when* a terminal
+/// status is reached.
+///
+/// Computed from this contract's own storage alone. Tokens sent to the
+/// contract outside its entry points are therefore not counted, although a
+/// final sweep would pay them out.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receivable {
+    /// The least the cooperative can still receive.
+    pub min: i128,
+    /// The most the cooperative can still receive. `None` while an
+    /// unresolved FX rate decides the amount: the buyer's top-up has no
+    /// ceiling this contract knows before `resolve_fx_shortfall` runs.
+    pub max: Option<i128>,
+    /// What the cooperative has already been paid.
+    pub settled: i128,
+    /// The lender named by the receivable assignment on record (#432), if
+    /// any. The assignment may be capped below the remaining payments; see
+    /// `get_receivable` for the cap and what has been paid against it.
+    pub assigned_to: Option<Address>,
+    /// Why the payment is uncertain, in the order [`RiskReason`] declares.
+    /// When it is empty, `min == max`. A dispute flagged later can still end in
+    /// a split outside an earlier range; nothing before it can rule that out.
+    pub at_risk_reasons: Vec<RiskReason>,
 }
 
 /// Published once when a commitment is created by `initialize`, carrying
@@ -2269,6 +2375,32 @@ pub struct DeliveryConfirmed {
     pub settlement_bps: u32,
 }
 
+/// The one call the escrow makes on a parametric cover (`contracts/cover`,
+/// #435): it puts the cover in force and takes the premium from `buyer`.
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "CoverClient")]
+trait Cover {
+    fn activate(env: Env, buyer: Address);
+}
+
+/// Emitted by `set_cover` when both parties attach a parametric cover or
+/// detach it (#435).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CoverSet {
+    pub cover: Option<Address>,
+}
+
+/// Emitted by `set_buyer_approval` when the cooperative adds an address to
+/// the list `transfer_buyer` checks, or takes one off it (#434).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BuyerApprovalSet {
+    #[topic]
+    pub candidate: Address,
+    pub approved: bool,
+}
+
 /// Emitted by `set_allocation` after the member entitlement ledger is
 /// recorded (#212). Reports the aggregate shape (member count and total
 /// share basis points) without exposing individual hashes, so an indexer
@@ -2527,6 +2659,19 @@ const LOCKED_THROUGH_DELIVERED: &[Status] = &[
     Status::Delivered,
 ];
 
+/// Every status in which the buyer position can still move, plus `Disputed`:
+/// a freeze ends without the cooperative once it lapses, so the cooperative
+/// must be able to withdraw an approval while it lasts.
+const PRE_DELIVERY_OR_DISPUTED: &[Status] = &[
+    Status::Draft,
+    Status::Locked,
+    Status::Advance1Released,
+    Status::CheckpointPassed,
+    Status::Advance2Released,
+    Status::ReadyForDelivery,
+    Status::Disputed,
+];
+
 /// The terminal statuses: no further lifecycle call is accepted, and a
 /// yield-configured commitment's pool position is fully unwound (#431).
 const TERMINAL: &[Status] = &[
@@ -2569,6 +2714,7 @@ const TERMINAL: &[Status] = &[
 #[derive(Clone, Copy)]
 enum Method {
     SetAllocation,
+    SetCover,
     Lock,
     ExpireDraft,
     ExtendDeliveryDeadline,
@@ -2596,6 +2742,8 @@ enum Method {
     Cancel,
     CancelWithUnwind,
     ReassignBuyer,
+    SetBuyerApproval,
+    TransferBuyer,
     ReassignOperator,
     FlagDispute,
     AddEvidence,
@@ -2627,6 +2775,7 @@ impl Method {
     const fn allowed_from(self) -> Option<&'static [Status]> {
         match self {
             Method::SetAllocation
+            | Method::SetCover
             | Method::Lock
             | Method::ExpireDraft
             | Method::ConfigureArbitration
@@ -2661,8 +2810,10 @@ impl Method {
             Method::Cancel
             | Method::CancelWithUnwind
             | Method::ReassignBuyer
+            | Method::TransferBuyer
             | Method::ReassignOperator => Some(PRE_DELIVERY),
             Method::ConfigureArbiter => Some(DRAFT_THROUGH_DELIVERED),
+            Method::SetBuyerApproval => Some(PRE_DELIVERY_OR_DISPUTED),
             Method::FlagDispute => Some(LOCKED_THROUGH_DELIVERED),
             Method::AddEvidence
             | Method::ResolveDispute
@@ -3182,12 +3333,15 @@ impl EscrowContract {
     /// **Auth**: buyer (`buyer.require_auth()`).
     /// **Precondition**: commitment must be in `Draft`.
     /// **State changes**: transitions to `Locked`; transfers `advance1_bps + advance2_bps`
-    /// of `total_amount` from buyer into the contract.
+    /// of `total_amount` from buyer into the contract. If `set_cover` attached a
+    /// parametric cover, also puts it in force, which transfers the premium from
+    /// the buyer to the cover contract; the lock fails if that does.
     ///
     /// # Errors
     ///
     /// - [`Error::NotInitialized`] — `initialize` has not run yet.
     /// - [`Error::InvalidState`] — commitment is not in `Draft`.
+    /// - [`Error::CoverNotActivated`] — the attached cover refused to come into force.
     pub fn lock(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_lock(&c, env.ledger().timestamp())?;
@@ -3240,6 +3394,14 @@ impl EscrowContract {
                 env.current_contract_address(),
                 &deposit,
             );
+        }
+        if let Some(cover) = Self::attached_cover(&env) {
+            if CoverClient::new(&env, &cover)
+                .try_activate(&c.buyer)
+                .is_err()
+            {
+                return Err(Error::CoverNotActivated);
+            }
         }
         // #429: supply the part of the deposit not needed before the next
         // tranche. Tranche 1 can be released the moment `lock` returns, so it
@@ -3294,6 +3456,43 @@ impl EscrowContract {
         }
         .publish(&env);
         Ok(())
+    }
+
+    // The cover is a separate contract (`contracts/cover`) that holds its
+    // own money under its own terms. Once one is attached, `lock` puts it in
+    // force in the same transaction or fails, so neither party can end up in
+    // a locked deal without the cover both agreed to. Nothing else in this
+    // contract reads it: no payout, deadline or status depends on a cover.
+    //
+    // This contract does not inspect the cover's terms. Both parties sign
+    // its address, so each must check what is deployed there first.
+    /// Attaches a parametric cover to this commitment, replaces it, or
+    /// detaches it with `None` (#435).
+    ///
+    /// **Auth**: buyer and cooperative, deduplicated.
+    /// **Precondition**: commitment must be in `Draft`.
+    /// **State changes**: records the address. Emits [`CoverSet`]. No funds move.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Draft`.
+    pub fn set_cover(env: Env, cover: Option<Address>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_set_cover(&c)?;
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        let storage = env.storage().instance();
+        match &cover {
+            Some(address) => storage.set(&DataKey::Cover, address),
+            None => storage.remove(&DataKey::Cover),
+        }
+        CoverSet { cover }.publish(&env);
+        Ok(())
+    }
+
+    /// No auth required — read-only view: the attached parametric cover, if any.
+    pub fn get_cover(env: Env) -> Option<Address> {
+        Self::attached_cover(&env)
     }
 
     /// Locked -> Advance1Released. Opens tranche 1's claim window — does
@@ -4472,15 +4671,84 @@ impl EscrowContract {
         let mut c = Self::load(&env)?;
         Self::can_reassign_buyer(&c)?;
         Self::require_once_each(&[&c.buyer, &c.cooperative, &new_buyer]);
+        Self::replace_buyer(&env, &mut c, new_buyer);
+        Ok(())
+    }
 
-        let previous = c.buyer.clone();
-        c.buyer = new_buyer.clone();
-        Self::save(&env, &c);
-        BuyerReassigned {
-            previous,
-            new_buyer,
+    // This is where the cooperative's veto over its counterparty lives once
+    // a position can be sold: it approves an address after its own checks on
+    // that party, instead of signing each transfer. An approval stays until
+    // it is revoked, names one address, and applies to this commitment only.
+    /// Adds `candidate` to the list of addresses `transfer_buyer` may move
+    /// the buyer position to, or removes it (#434).
+    ///
+    /// **Auth**: cooperative (`cooperative.require_auth()`).
+    /// **Precondition**: `Draft` through `ReadyForDelivery`, or `Disputed`.
+    /// **State changes**: none to the commitment. Emits [`BuyerApprovalSet`].
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — the position can no longer move.
+    pub fn set_buyer_approval(env: Env, candidate: Address, approved: bool) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_set_buyer_approval(&c)?;
+        c.cooperative.require_auth();
+
+        let key = DataKey::ApprovedBuyer(candidate.clone());
+        let storage = env.storage().persistent();
+        if approved {
+            storage.set(&key, &true);
+            let max_ttl = env.storage().max_ttl();
+            storage.extend_ttl(&key, max_ttl / 2, max_ttl);
+        } else {
+            storage.remove(&key);
+        }
+        BuyerApprovalSet {
+            candidate,
+            approved,
         }
         .publish(&env);
+        Ok(())
+    }
+
+    /// No auth required — read-only view, callable by anyone.
+    ///
+    /// Whether the cooperative currently approves `candidate` as a buyer for
+    /// `transfer_buyer`. The current buyer is not listed unless it was
+    /// approved, and an address `reassign_buyer` installs never is.
+    pub fn is_buyer_approved(env: Env, candidate: Address) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::ApprovedBuyer(candidate))
+    }
+
+    // The incoming buyer still signs, for the reason `reassign_buyer` gives:
+    // the position carries obligations, and being approved by the
+    // cooperative is not the same as agreeing to take them on.
+    /// Transfers the buyer position to an address the cooperative approved
+    /// beforehand (#434). Same effect, statuses and [`BuyerReassigned`] event
+    /// as `reassign_buyer`; the only difference is that the recorded approval
+    /// stands in for the cooperative's live signature. This is the call the
+    /// position token in `contracts/position` makes on every transfer.
+    ///
+    /// **Auth**: current buyer and `new_buyer`, deduplicated.
+    /// **Precondition**: `Draft` through `ReadyForDelivery`.
+    /// **State changes**: rewrites `Commitment::buyer`. No funds move.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — the position can no longer move.
+    /// - [`Error::BuyerNotApproved`] — the cooperative has not approved `new_buyer`.
+    pub fn transfer_buyer(env: Env, new_buyer: Address) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_transfer_buyer(&c)?;
+        if !Self::is_buyer_approved(env.clone(), new_buyer.clone()) {
+            return Err(Error::BuyerNotApproved);
+        }
+        Self::require_once_each(&[&c.buyer, &new_buyer]);
+        Self::replace_buyer(&env, &mut c, new_buyer);
         Ok(())
     }
 
@@ -5574,6 +5842,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_set_cover(&c),
+            "set_cover",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_configure_arbitration(&env, &c),
             "configure_arbitration",
             AuthParty::BuyerAndCooperative,
@@ -5840,6 +6116,22 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_set_buyer_approval(&c),
+            "set_buyer_approval",
+            AuthParty::Cooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_transfer_buyer(&c),
+            "transfer_buyer",
+            AuthParty::BuyerAndNewBuyer,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_reassign_operator(&c),
             "reassign_operator",
             AuthParty::BuyerCooperativeAndNewOperator,
@@ -5998,6 +6290,57 @@ impl EscrowContract {
         let c = Self::load(&env)?;
         let oracle_configured = env.storage().instance().has(&DataKey::OracleConfig);
         Ok(CommitmentView::from_commitment(&c, oracle_configured))
+    }
+
+    /// No auth required — read-only view, callable by anyone.
+    ///
+    /// What the cooperative has been paid and can still be paid, as a range
+    /// (#433). See [`Receivable`] for what the bounds promise. Reads only
+    /// this contract's storage and the ledger clock; it never calls the
+    /// oracle or the token.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    pub fn get_receivable_view(env: Env) -> Result<Receivable, Error> {
+        let c = Self::load(&env)?;
+        let fx_pending = !c.fx_resolved && env.storage().instance().has(&DataKey::OracleConfig);
+        let status = if c.status == Status::Disputed {
+            c.dispute_pre_status
+        } else {
+            c.status
+        };
+        let settled = Self::paid_to_coop(&env, &c, status);
+        let (min, max) = match status {
+            Status::Settled
+            | Status::Cancelled
+            | Status::Defaulted
+            | Status::Forfeited
+            | Status::SettledBySplit => (settled, Some(settled)),
+            Status::Delivered => Self::coop_total_after_delivery(&env, &c, fx_pending),
+            _ => (
+                settled,
+                Self::best_coop_total_before_delivery(&env, &c, status, fx_pending),
+            ),
+        };
+        // A split divides what is in escrow now, in any proportion.
+        let (min, max) = if c.status == Status::Disputed {
+            let all = Self::funded_total(&c) - Self::reclaimed_by_buyer(&c);
+            (settled, max.map(|max| max.max(all)))
+        } else {
+            (min, max)
+        };
+        Ok(Receivable {
+            min: min - settled,
+            max: max.map(|max| max - settled),
+            settled,
+            assigned_to: env
+                .storage()
+                .instance()
+                .get::<_, ReceivableAssignment>(&DataKey::Receivable)
+                .map(|r| r.lender),
+            at_risk_reasons: Self::risk_reasons(&env, &c, status, fx_pending),
+        })
     }
 
     // -- internal --
@@ -6364,6 +6707,22 @@ impl EscrowContract {
         Self::require_status(c, Method::ReassignBuyer)
     }
 
+    fn attached_cover(env: &Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Cover)
+    }
+
+    fn can_set_cover(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::SetCover)
+    }
+
+    fn can_set_buyer_approval(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::SetBuyerApproval)
+    }
+
+    fn can_transfer_buyer(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::TransferBuyer)
+    }
+
     fn can_reassign_operator(c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ReassignOperator)
     }
@@ -6412,6 +6771,19 @@ impl EscrowContract {
             return Err(Error::DisputeWindowNotPassed);
         }
         Ok(())
+    }
+
+    /// The one place `buyer` is assigned after `initialize`, shared by both
+    /// transfer routes so they cannot differ in effect or event.
+    fn replace_buyer(env: &Env, c: &mut Commitment, new_buyer: Address) {
+        let previous = c.buyer.clone();
+        c.buyer = new_buyer.clone();
+        Self::save(env, c);
+        BuyerReassigned {
+            previous,
+            new_buyer,
+        }
+        .publish(env);
     }
 
     fn can_configure_arbiter(env: &Env, c: &Commitment) -> Result<(), Error> {
@@ -6889,6 +7261,9 @@ impl EscrowContract {
             Self::save_arbitration(env, &ArbitrationState::inactive());
         }
         Self::set_status(env, c, Status::SettledBySplit);
+        env.storage()
+            .instance()
+            .set(&DataKey::SplitPaid, &coop_amount);
         Self::save(env, c);
 
         if pay_arbiter {
@@ -7749,6 +8124,219 @@ impl EscrowContract {
         } else {
             0
         })
+    }
+
+    // -- receivable arithmetic (#433) --
+    //
+    // Each helper works in *lifetime* totals — everything the cooperative
+    // ends up with, advances included — because that is the quantity
+    // `settle` and the default sweeps fix. `get_receivable_view` subtracts what
+    // has already been paid.
+
+    /// What the cooperative holds once `settle` pays an entitlement of
+    /// `adjusted_total` out of `pot`, the funds not returned to the buyer.
+    /// Advances are never clawed back, hence the floor.
+    fn coop_total_at_settlement(adjusted_total: i128, claimed: i128, pot: i128) -> i128 {
+        adjusted_total.max(claimed).min(pot)
+    }
+
+    /// What the cooperative has been paid so far.
+    fn paid_to_coop(env: &Env, c: &Commitment, status: Status) -> i128 {
+        let claimed = Self::claimed_by_coop(c);
+        let reclaimed = Self::reclaimed_by_buyer(c);
+        match status {
+            Status::Settled => {
+                let (adjusted_total, top_up) = if c.fx_resolved {
+                    (c.fx_adjusted_total, c.fx_shortfall_amount)
+                } else {
+                    (Self::bps_amount(c.total_amount, c.settlement_bps), 0)
+                };
+                Self::coop_total_at_settlement(
+                    adjusted_total,
+                    claimed,
+                    c.total_amount + top_up - reclaimed,
+                )
+            }
+            // Both default sweeps pay out the whole escrow: the deposit when
+            // the remainder was never funded, everything otherwise.
+            Status::Defaulted if c.remainder_funded => c.total_amount - reclaimed,
+            Status::Defaulted => Self::deposit_amount(c) - reclaimed,
+            // The share is chosen when the split is made, so it is recorded
+            // then rather than derived here.
+            Status::SettledBySplit => {
+                let split: Option<i128> = env.storage().instance().get(&DataKey::SplitPaid);
+                claimed + split.unwrap_or(0)
+            }
+            _ => claimed,
+        }
+    }
+
+    /// What the buyer has escrowed since `lock`, without an FX top-up. Once a
+    /// top-up is funded, settling already pays out the whole escrow, so the
+    /// best case of a resumed commitment includes it.
+    fn funded_total(c: &Commitment) -> i128 {
+        if c.remainder_funded {
+            c.total_amount
+        } else {
+            Self::deposit_amount(c)
+        }
+    }
+
+    /// The advances still unresolved, as `(claimable, lapsed)`: what the
+    /// cooperative can still claim, and what only the buyer can now take.
+    fn open_advances(env: &Env, c: &Commitment) -> (i128, i128) {
+        let now = env.ledger().timestamp();
+        let mut claimable = 0;
+        let mut lapsed = 0;
+        for (bps, deadline, resolved) in [
+            (
+                c.advance1_bps,
+                c.advance1_deadline,
+                c.advance1_claimed || c.advance1_expired,
+            ),
+            (
+                c.advance2_bps,
+                c.advance2_deadline,
+                c.advance2_claimed || c.advance2_expired,
+            ),
+        ] {
+            if resolved {
+                continue;
+            }
+            let amount = Self::bps_amount(c.total_amount, bps);
+            // A deadline of 0 is a window that has not opened yet.
+            if deadline == 0 || now <= deadline {
+                claimable += amount;
+            } else {
+                lapsed += amount;
+            }
+        }
+        (claimable, lapsed)
+    }
+
+    /// The worst and best lifetime totals once delivery is attested.
+    fn coop_total_after_delivery(
+        env: &Env,
+        c: &Commitment,
+        fx_pending: bool,
+    ) -> (i128, Option<i128>) {
+        let claimed = Self::claimed_by_coop(c);
+        let pot = c.total_amount - Self::reclaimed_by_buyer(c);
+
+        if c.fx_resolved {
+            let funded = Self::coop_total_at_settlement(
+                c.fx_adjusted_total,
+                claimed,
+                pot + c.fx_shortfall_amount,
+            );
+            if c.fx_shortfall_funded {
+                return (funded, Some(funded));
+            }
+            // Unpaid, the top-up ends in a default that sweeps the escrow.
+            let best = if env.ledger().timestamp() > c.fx_shortfall_deadline {
+                pot
+            } else {
+                funded
+            };
+            return (pot, Some(best));
+        }
+
+        // Worst case: the cooperative misses every advance it has not
+        // claimed. Best case: it claims every one that has not lapsed.
+        let (claimable, lapsed) = Self::open_advances(env, c);
+        if fx_pending && c.settlement_bps > 0 {
+            return (claimed, None);
+        }
+        let adjusted_total = Self::bps_amount(c.total_amount, c.settlement_bps);
+        (
+            Self::coop_total_at_settlement(adjusted_total, claimed, pot - claimable - lapsed),
+            Some(Self::coop_total_at_settlement(
+                adjusted_total,
+                claimed + claimable,
+                pot - lapsed,
+            )),
+        )
+    }
+
+    /// The best lifetime total while delivery is not attested. The worst is
+    /// always what was already paid, so it needs no helper.
+    fn best_coop_total_before_delivery(
+        env: &Env,
+        c: &Commitment,
+        status: Status,
+        fx_pending: bool,
+    ) -> Option<i128> {
+        let now = env.ledger().timestamp();
+        let overdue = now > c.delivery_deadline;
+        // `lock` refuses from here on, so nothing can ever be escrowed.
+        if status == Status::Draft && overdue {
+            return Some(0);
+        }
+
+        let (claimable, lapsed) = Self::open_advances(env, c);
+        let claimed = Self::claimed_by_coop(c) + claimable;
+        let reclaimed = Self::reclaimed_by_buyer(c);
+        let mut best = claimed;
+
+        // The buyer defaults on the remainder. The sweep includes a lapsed
+        // advance the buyer has not reclaimed.
+        if !c.remainder_funded && Self::remainder_amount(c) > 0 {
+            best = best.max(Self::deposit_amount(c) - reclaimed);
+        }
+
+        // A full delivery at the best agreed grade settles.
+        let remainder_possible =
+            c.remainder_funded || c.remainder_deadline == 0 || now <= c.remainder_deadline;
+        if !overdue && remainder_possible {
+            let best_bps = c.grade_price_bps.iter().max().unwrap_or(0);
+            if fx_pending && best_bps > 0 {
+                return None;
+            }
+            best = best.max(Self::coop_total_at_settlement(
+                Self::bps_amount(c.total_amount, best_bps),
+                claimed,
+                c.total_amount - reclaimed - lapsed,
+            ));
+        }
+        Some(best)
+    }
+
+    fn risk_reasons(
+        env: &Env,
+        c: &Commitment,
+        status: Status,
+        fx_pending: bool,
+    ) -> Vec<RiskReason> {
+        let before_delivery = PRE_DELIVERY.contains(&status);
+        let live = before_delivery || status == Status::Delivered;
+        let mut reasons = Vec::new(env);
+        for (applies, reason) in [
+            (c.status == Status::Disputed, RiskReason::Disputed),
+            (status == Status::Draft, RiskReason::NotFunded),
+            (
+                live && Self::tranches_resolved(c).is_err(),
+                RiskReason::AdvanceUnresolved,
+            ),
+            (
+                before_delivery && !c.remainder_funded && Self::remainder_amount(c) > 0,
+                RiskReason::RemainderUnfunded,
+            ),
+            (before_delivery, RiskReason::DeliveryUnconfirmed),
+            (
+                before_delivery && env.ledger().timestamp() > c.delivery_deadline,
+                RiskReason::DeliveryOverdue,
+            ),
+            (live && fx_pending, RiskReason::FxUnresolved),
+            (
+                live && c.fx_shortfall_amount > 0 && !c.fx_shortfall_funded,
+                RiskReason::FxShortfallUnfunded,
+            ),
+        ] {
+            if applies {
+                reasons.push_back(reason);
+            }
+        }
+        reasons
     }
 
     /// Field accessors for a given tranche, so `claim_tranche`/

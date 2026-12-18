@@ -98,6 +98,8 @@ const PUBLIC_METHODS: &[&str] = &[
     "oracle_rate",
     "set_allocation",
     "get_allocation",
+    "set_cover",
+    "get_cover",
     "lock",
     "expire_draft",
     "release_advance_1",
@@ -127,6 +129,9 @@ const PUBLIC_METHODS: &[&str] = &[
     "cancel_with_unwind",
     "get_unwind_terms",
     "reassign_buyer",
+    "set_buyer_approval",
+    "is_buyer_approved",
+    "transfer_buyer",
     "flag_dispute",
     "flag_dispute_with_reason",
     "get_dispute_context",
@@ -155,6 +160,7 @@ const PUBLIC_METHODS: &[&str] = &[
     "get_commitment",
     "available_actions",
     "get_commitment_view",
+    "get_receivable_view",
 ];
 
 // ---------- the fixed-quote oracle ----------
@@ -943,6 +949,12 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
     }
     {
         let s = scene(false);
+        let cover = Some(s.stranger.clone());
+        rec.measure(&s, "set_cover", || s.contract.set_cover(&cover));
+        rec.measure(&s, "get_cover", || s.contract.get_cover());
+    }
+    {
+        let s = scene(false);
         s.to_locked();
         rec.measure(&s, "cancel_with_unwind", || {
             s.contract
@@ -956,6 +968,20 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let new_buyer = s.stranger.clone();
         rec.measure(&s, "reassign_buyer", || {
             s.contract.reassign_buyer(&new_buyer)
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        let new_buyer = s.stranger.clone();
+        rec.measure(&s, "set_buyer_approval", || {
+            s.contract.set_buyer_approval(&new_buyer, &true)
+        });
+        rec.measure(&s, "is_buyer_approved", || {
+            s.contract.is_buyer_approved(&new_buyer)
+        });
+        rec.measure(&s, "transfer_buyer", || {
+            s.contract.transfer_buyer(&new_buyer)
         });
     }
     {
@@ -1215,6 +1241,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         rec.measure(&s, "available_actions", || s.contract.available_actions());
         rec.measure(&s, "get_commitment_view", || {
             s.contract.get_commitment_view()
+        });
+        rec.measure(&s, "get_receivable_view", || {
+            s.contract.get_receivable_view()
         });
     }
 

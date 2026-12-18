@@ -101,3 +101,5 @@ InvalidBountyRecipient = 82
 DraftExpiryNotSet = 83
 DraftNotExpired = 84
 DraftExpired = 85
+BuyerNotApproved = 86
+CoverNotActivated = 87

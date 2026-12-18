@@ -206,6 +206,35 @@ charges the **new** buyer's wallet, leaves the outgoing buyer's balance
 untouched, refuses the outgoing buyer's signature for `lock`, and pays
 both refund paths (`cancel`, `reclaim_on_nondelivery`) to the new buyer.
 
+`get_receivable_view` (#433, additive) reports what the cooperative has already
+been paid and the least and most it can still receive, with the reasons the
+payment is uncertain, so a lender can price it. The bounds are the extremes
+over every terminal status still reachable: `min` is always zero before
+delivery is attested, and `max` is `None` while an unresolved FX rate decides
+the amount. While a dispute is open the range also covers every split
+`resolve_dispute_split` or the arbiter could make of the escrow. `assigned_to`
+is always `None` until #432 adds assignment.
+`tests/receivable.rs` drives each lifecycle stage to its worst and best real
+outcome and compares the balances with the bounds.
+
+The buyer position can be held and moved as a token (#434, additive). The
+cooperative approves addresses ahead of time with `set_buyer_approval`
+(event `buyer_approval_set`, view `is_buyer_approved`), and `transfer_buyer`
+moves the position to an approved one with the outgoing and incoming buyers'
+signatures only; anyone else is refused with `BuyerNotApproved`. The new
+`contracts/position` crate is a one-token contract per escrow whose owner is
+read from the escrow's `buyer`, so the two cannot disagree. `reassign_buyer`
+is unchanged.
+
+A commitment can carry parametric drought cover (#435, additive). The new
+`contracts/cover` crate is a pre-funded pool per escrow that pays the buyer
+and the cooperative, in an agreed split, when an index oracle reports a final
+season value at or below a threshold; `claim_cover` is permissionless. The
+escrow gains `set_cover` (both parties, `Draft` only, event `cover_set`) and
+`get_cover`. With a cover attached, `lock` also pays its premium from the
+buyer and fails with `CoverNotActivated` if it cannot come into force. Without
+one, nothing changes. Payouts and limits: `docs/parametric-cover.md`.
+
 ### Added — commitment metadata, index-linked band, batch claims, sponsored claims (#455–#458)
 
 - **#456 — commitment metadata:** `initialize` takes a `CommitmentMeta`

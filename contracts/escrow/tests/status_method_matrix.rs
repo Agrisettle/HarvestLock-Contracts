@@ -857,6 +857,7 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
     // Functions with a direct `Error::InvalidState` guard in their body.
     let direct_gated = [
         "fn lock(",
+        "fn set_cover(",
         "fn expire_draft(",
         "fn mark_checkpoint(",
         "fn ready_for_delivery(",
@@ -873,6 +874,8 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         "fn cancel(",
         "fn cancel_with_unwind(",
         "fn reassign_buyer(",
+        "fn set_buyer_approval(",
+        "fn transfer_buyer(",
         "fn flag_dispute(",
         "fn add_evidence(",
         "fn resolve_dispute(",

@@ -366,6 +366,11 @@ enum Method {
     CancelWithUnwind,
     GetUnwindTerms,
     ReassignBuyer,
+    SetBuyerApproval,
+    TransferBuyer,
+    IsBuyerApproved,
+    SetCover,
+    GetCover,
     FlagDispute,
     FlagDisputeWithReason,
     AddEvidence,
@@ -390,6 +395,7 @@ enum Method {
     GetCommitment,
     AvailableActions,
     GetCommitmentView,
+    GetReceivable,
 }
 
 fn arb_method() -> impl Strategy<Value = Method> {
@@ -429,6 +435,11 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::CancelWithUnwind),
         Just(Method::GetUnwindTerms),
         Just(Method::ReassignBuyer),
+        Just(Method::SetBuyerApproval),
+        Just(Method::TransferBuyer),
+        Just(Method::IsBuyerApproved),
+        Just(Method::SetCover),
+        Just(Method::GetCover),
         Just(Method::FlagDispute),
         Just(Method::FlagDisputeWithReason),
         Just(Method::AddEvidence),
@@ -453,6 +464,7 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::GetCommitment),
         Just(Method::AvailableActions),
         Just(Method::GetCommitmentView),
+        Just(Method::GetReceivable),
     ]
 }
 
@@ -647,6 +659,31 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                     .try_reassign_buyer(&new_buyer)
                     .is_ok_and(|inner| inner.is_ok())
             }
+            Method::SetBuyerApproval => {
+                let candidate = Address::generate(&f.env);
+                f.escrow
+                    .try_set_buyer_approval(&candidate, &true)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::TransferBuyer => {
+                let new_buyer = Address::generate(&f.env);
+                f.escrow
+                    .try_transfer_buyer(&new_buyer)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::SetCover => {
+                let cover = Address::generate(&f.env);
+                f.escrow
+                    .try_set_cover(&Some(cover))
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetCover => f.escrow.try_get_cover().is_ok_and(|inner| inner.is_ok()),
+            Method::IsBuyerApproved => {
+                let candidate = Address::generate(&f.env);
+                f.escrow
+                    .try_is_buyer_approved(&candidate)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::FlagDispute => {
                 let flagger = args.flagger(f);
                 f.escrow
@@ -775,6 +812,10 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::GetCommitmentView => f
                 .escrow
                 .try_get_commitment_view()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetReceivable => f
+                .escrow
+                .try_get_receivable()
                 .is_ok_and(|inner| inner.is_ok()),
         }
     }));

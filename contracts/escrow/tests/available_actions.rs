@@ -475,8 +475,18 @@ fn after(t: u64) -> ActionDeadline {
     ActionDeadline::Exclusive(t)
 }
 
-/// `cancel`, `reassign_buyer`, and `reassign_operator` are advertised in every
-/// pre-delivery state, with the same auth and no deadline.
+/// Advertised wherever the buyer position can still move, and while disputed.
+fn push_set_buyer_approval(w: &World, v: &mut Vec<Action>) {
+    v.push_back(act(
+        &w.env,
+        "set_buyer_approval",
+        AuthParty::Cooperative,
+        none(),
+    ));
+}
+
+/// `cancel`, `reassign_buyer`, `transfer_buyer` and `reassign_operator` are
+/// advertised in every pre-delivery state, with the same auth and no deadline.
 fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
     let c = w.contract.get_commitment();
     if c.status != Status::Draft && w.env.ledger().timestamp() <= c.delivery_deadline {
@@ -503,6 +513,13 @@ fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
         &w.env,
         "reassign_buyer",
         AuthParty::BuyerCooperativeAndNewBuyer,
+        none(),
+    ));
+    push_set_buyer_approval(w, v);
+    v.push_back(act(
+        &w.env,
+        "transfer_buyer",
+        AuthParty::BuyerAndNewBuyer,
         none(),
     ));
     v.push_back(act(
@@ -541,6 +558,7 @@ fn push_flag_dispute_pair(w: &World, v: &mut Vec<Action>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     SetAllocation,
+    SetCover,
     Lock,
     Release1,
     Claim1,
@@ -566,6 +584,8 @@ enum Call {
     ExpireFloorTopup,
     Reassign,
     ReassignOperator,
+    SetBuyerApproval,
+    TransferBuyer,
     ConfigureArbiter,
     FlagDispute,
     FlagDisputeWithReason,
@@ -586,6 +606,7 @@ impl Call {
     fn name(self) -> &'static str {
         match self {
             Call::SetAllocation => "set_allocation",
+            Call::SetCover => "set_cover",
             Call::Lock => "lock",
             Call::Release1 => "release_advance_1",
             Call::Claim1 => "claim_advance_1",
@@ -611,6 +632,8 @@ impl Call {
             Call::ExpireFloorTopup => "expire_floor_topup_window",
             Call::Reassign => "reassign_buyer",
             Call::ReassignOperator => "reassign_operator",
+            Call::SetBuyerApproval => "set_buyer_approval",
+            Call::TransferBuyer => "transfer_buyer",
             Call::ConfigureArbiter => "configure_arbiter",
             Call::FlagDispute => "flag_dispute",
             Call::FlagDisputeWithReason => "flag_dispute_with_reason",
@@ -689,6 +712,18 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         Call::ReassignOperator => {
             let new_op = Address::generate(&w.env);
             outcome(w.contract.try_reassign_operator(&new_op))
+        }
+        Call::SetCover => outcome(w.contract.try_set_cover(&None)),
+        Call::SetBuyerApproval => {
+            let candidate = Address::generate(&w.env);
+            outcome(w.contract.try_set_buyer_approval(&candidate, &true))
+        }
+        Call::TransferBuyer => {
+            // An address approved earlier; where approving is no longer
+            // legal the transfer must be refused for the status instead.
+            let new_buyer = Address::generate(&w.env);
+            let _ = w.contract.try_set_buyer_approval(&new_buyer, &true);
+            outcome(w.contract.try_transfer_buyer(&new_buyer))
         }
         Call::ConfigureArbiter => outcome(w.contract.try_configure_arbiter(&EscalationConfig {
             arbiter: Address::generate(&w.env),
@@ -816,6 +851,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 ));
                 v.push_back(act(
                     &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "configure_arbitration",
                     AuthParty::BuyerAndCooperative,
                     none(),
@@ -833,6 +874,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::SetCover,
                 Call::SetAllocation,
                 Call::ConfigureArbitration,
                 Call::ConfigureYield,
@@ -840,6 +882,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::AssignReceivable,
             ],
             absent: vec![
@@ -859,6 +903,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 let mut v = Vec::new(&w.env);
                 v.push_back(act(
                     &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "configure_arbitration",
                     AuthParty::BuyerAndCooperative,
                     none(),
@@ -873,11 +923,14 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::SetCover,
                 Call::ConfigureArbitration,
                 Call::Lock,
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
             ],
             absent: vec![
                 absent(Call::SetAllocation, Error::AllocationAlreadySet),
@@ -898,6 +951,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 ));
                 v.push_back(act(
                     &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "configure_arbitration",
                     AuthParty::BuyerAndCooperative,
                     none(),
@@ -906,6 +965,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::SetCover,
                 Call::SetAllocation,
                 Call::ConfigureArbitration,
                 Call::Cancel,
@@ -931,6 +991,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -938,6 +1000,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::Release2, Error::InvalidState),
                 absent(Call::ReclaimNondelivery, Error::DeliveryDeadlineNotPassed),
+                absent(Call::SetCover, Error::InvalidState),
                 absent(Call::FundRemainder, Error::InvalidState),
             ],
         },
@@ -956,6 +1019,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -987,6 +1052,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1023,6 +1090,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1059,6 +1128,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1096,6 +1167,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1128,6 +1201,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1172,6 +1247,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1217,6 +1294,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1260,6 +1339,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1289,6 +1370,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1318,6 +1401,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1348,6 +1433,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1376,6 +1463,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1419,6 +1508,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 absent(Call::Cancel, Error::InvalidState),
                 absent(Call::Reassign, Error::InvalidState),
                 absent(Call::ReassignOperator, Error::InvalidState),
+                absent(Call::SetBuyerApproval, Error::InvalidState),
+                absent(Call::TransferBuyer, Error::InvalidState),
             ],
         },
         Scenario {
@@ -1531,6 +1622,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1561,6 +1653,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1593,6 +1686,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1629,6 +1723,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1659,6 +1754,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1691,6 +1787,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(

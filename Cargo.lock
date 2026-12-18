@@ -987,6 +987,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "harvestlock-cover"
+version = "0.1.0"
+dependencies = [
+ "harvestlock-escrow",
+ "proptest",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "harvestlock-escrow"
 version = "0.1.0"
 dependencies = [
@@ -1001,6 +1010,15 @@ name = "harvestlock-factory"
 version = "0.1.0"
 dependencies = [
  "harvestlock-escrow",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "harvestlock-position"
+version = "0.1.0"
+dependencies = [
+ "harvestlock-escrow",
+ "proptest",
  "soroban-sdk",
 ]
 
