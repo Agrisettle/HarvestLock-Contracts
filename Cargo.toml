@@ -7,6 +7,12 @@ edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/agrisettle/HarvestLock-Contracts"
 
+# Tests spend most of their time inside the Soroban host, so optimise the
+# dependencies only. Workspace crates stay unoptimised, and release builds (the
+# deployed WASM) don't use this profile.
+[profile.dev.package."*"]
+opt-level = 1
+
 [profile.release]
 opt-level = "z"
 overflow-checks = true
