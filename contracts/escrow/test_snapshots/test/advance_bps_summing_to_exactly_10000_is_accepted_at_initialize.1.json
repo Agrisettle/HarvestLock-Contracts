@@ -125,6 +125,43 @@
                     }
                   ]
                 },
+                {
+                  "map": [
+                    {
+                      "key": {
+                        "symbol": "agreement_hash"
+                      },
+                      "val": {
+                        "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "crop"
+                      },
+                      "val": {
+                        "symbol": "MAIZE"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "region"
+                      },
+                      "val": {
+                        "symbol": "KADUNA"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "season"
+                      },
+                      "val": {
+                        "u32": 2026
+                      }
+                    }
+                  ]
+                },
+                "void",
                 "void"
               ]
             }
@@ -135,7 +172,7 @@
     ]
   ],
   "ledger": {
-    "protocol_version": 29,
+    "protocol_version": 30,
     "sequence_number": 0,
     "timestamp": 0,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -470,6 +507,47 @@
                           },
                           {
                             "key": {
+                              "symbol": "meta"
+                            },
+                            "val": {
+                              "map": [
+                                {
+                                  "key": {
+                                    "symbol": "agreement_hash"
+                                  },
+                                  "val": {
+                                    "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "crop"
+                                  },
+                                  "val": {
+                                    "symbol": "MAIZE"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "region"
+                                  },
+                                  "val": {
+                                    "symbol": "KADUNA"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "season"
+                                  },
+                                  "val": {
+                                    "u32": 2026
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "remainder_deadline"
                             },
                             "val": {
@@ -667,5 +745,68 @@
       }
     ]
   },
-  "events": []
+  "events": [
+    {
+      "event": {
+        "ext": "v0",
+        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+        "type": "contract",
+        "body": {
+          "v0": {
+            "topics": [
+              {
+                "symbol": "commitment_created"
+              }
+            ],
+            "data": {
+              "map": [
+                {
+                  "key": {
+                    "symbol": "meta"
+                  },
+                  "val": {
+                    "map": [
+                      {
+                        "key": {
+                          "symbol": "agreement_hash"
+                        },
+                        "val": {
+                          "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                        }
+                      },
+                      {
+                        "key": {
+                          "symbol": "crop"
+                        },
+                        "val": {
+                          "symbol": "MAIZE"
+                        }
+                      },
+                      {
+                        "key": {
+                          "symbol": "region"
+                        },
+                        "val": {
+                          "symbol": "KADUNA"
+                        }
+                      },
+                      {
+                        "key": {
+                          "symbol": "season"
+                        },
+                        "val": {
+                          "u32": 2026
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "failed_call": false
+    }
+  ]
 }

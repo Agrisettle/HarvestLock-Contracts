@@ -1635,3 +1635,19 @@ advance tranches, a real fairness bug in `settle` caught and fixed
 during self-audit, reentrancy-hardened transfer ordering, 24 passing
 tests at the time. Update the date/context here when you next touch
 this repo.*
+
+
+---
+
+## Session 2026-12-17 — PR #499 conflict resolution (#455–#458)
+
+Rebased the four feature fixes onto upstream `main` (`7633564`) to clear the
+PR #499 merge conflict. `initialize` now takes `meta` and optional
+`price_index_config`; `Commitment`/`CommitmentView` (schema v3) carry `meta`;
+`Error::InvalidPriceIndexConfig=49`; new views `get_metadata`,
+`get_price_index_config`, `get_price_index_base`; new batch claim
+`claim_all_open_tranches`. Unit tests (`cargo test --lib`, 263 passed, 1
+ignored) and static guards (`check_interface_spec.sh`, `check_auth_docs.sh`,
+`check_error_discriminants.sh`) pass. Remaining before merge: full integration
+suite, regenerate `contracts/escrow/interface.snapshot` and TS bindings/XDR
+fixtures with stellar-cli, and capture the #458 zero-XLM testnet transcript.

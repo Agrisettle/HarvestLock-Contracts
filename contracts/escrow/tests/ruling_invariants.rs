@@ -138,6 +138,8 @@ impl RulingFixture {
             &warehouse,
             &token_id,
             &commitment_terms(&env, &terms),
+            &harvestlock_escrow::testutils::test_meta(&env),
+            &None,
             &None,
         );
 

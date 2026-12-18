@@ -60,8 +60,10 @@
 //! the limit itself: the point is headroom for a future field, a larger token
 //! payload or a protocol tweak, not merely "does not abort today".
 
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig, Status,
+    AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig,
+    PriceIndexConfig, Status,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{Limits, WriteXdr};
@@ -309,6 +311,8 @@ impl Scene {
             &self.warehouse,
             &self.token_address,
             &terms,
+            &test_meta(&self.env),
+            &None,
             &None,
         );
         terms
@@ -353,7 +357,9 @@ fn initialize_with_sixteen_grades_stays_well_under_every_limit() {
         s.warehouse.clone(),
         s.token_address.clone(),
         terms.clone(),
+        test_meta(&s.env),
         Option::<OracleConfig>::None,
+        Option::<PriceIndexConfig>::None,
     )
         .into_val(&s.env);
     let args_bytes = invocation_args_size(&s.contract_id, "initialize", args);
@@ -365,6 +371,8 @@ fn initialize_with_sixteen_grades_stays_well_under_every_limit() {
             &s.warehouse,
             &s.token_address,
             &terms,
+            &test_meta(&s.env),
+            &None,
             &None,
         );
     });

@@ -150,3 +150,121 @@ stellar contract invoke --id "$ESCROW_ID" --source-account cooperative --network
 stellar contract invoke --id "$TOKEN" --source-account cooperative --network testnet -- balance --id "$COOP"
 # → "15000000"
 ```
+
+---
+
+## 6. Sponsored member claims: a claim from a zero-XLM account (#458)
+
+A farmer with a phone-provisioned wallet usually holds **no XLM**. A Soroban
+claim needs three things a brand-new Stellar account does not have by default:
+account reserves, a trustline to the settlement asset, and a transaction fee in
+XLM. A sponsor (a relayer account operated by the cooperative or HarvestLock)
+can supply all three without ever holding the member's key or becoming an
+authorizer of the claim.
+
+### 6.1 Contract side: only the member signs the claim
+
+Every claim entry point (`claim_advance_1`, `claim_advance_2`,
+`claim_all_open_tranches`) calls exactly one `require_auth()`: the
+cooperative's. **It never requires the sponsor's, relayer's or fee-bump
+source's auth.** The sponsor can pay reserves and fees without being able to
+redirect the payout.
+
+The strict-`mock_auths` regression test
+`claim_advance_requires_only_the_claimants_auth_never_a_sponsor` in
+`contracts/escrow/src/test.rs` pins this: a sponsor-only auth entry is
+rejected, and the member's (cooperative's) own signature alone succeeds.
+
+### 6.2 Sponsored reserves for the account and trustline
+
+Before the first claim, the sponsor funds the member account's reserves and
+creates the trustline with **sponsored reserves** (CAP-33). The member's
+account pays no XLM for the base reserve or the trustline reserve.
+
+```sh
+# Fresh member key, never funded (balance 0 XLM).
+stellar keys generate --global member-zero --network testnet --fund false
+MEMBER=$(stellar keys address member-zero)
+SPONSOR=$(stellar keys address sponsor)
+
+# Create the trustline on behalf of the member, with the sponsor paying the
+# reserve. The member still signs the trustline operation; the sponsor only
+# pays the reserve and must not hold the member's key.
+stellar tx new set-trustline \
+  --source-account member-zero \
+  --asset "USDC:<issuer>" \
+  --sponsored-by "$SPONSOR" \
+  --network testnet
+```
+
+If the trustline is created without sponsorship, the member account needs the
+base + trustline reserve in XLM before any claim can land.
+
+### 6.3 Relayer fee-bumps the claim
+
+The member signs the claim invocation in their wallet. Their wallet submits,
+or hands to the relayer, the contract call to be wrapped; the relayer runs
+`scripts/fee-bump-submit.mjs`, which builds and submits the fee-bump
+transaction paid by the sponsor account:
+
+```sh
+INNER_SOURCE_SECRET="$MEMBER_SECRET" \
+SPONSOR_SECRET="$SPONSOR_SECRET" \
+  node scripts/fee-bump-submit.mjs "$ESCROW_ID" claim_all_open_tranches
+```
+
+The script allows `claim_advance_1`, `claim_advance_2`,
+`claim_all_open_tranches` and the two-party `cancel`. The inner source signs
+the contract auth entry; the sponsor is a distinct account and only pays the
+fee and Soroban resource fee. The script refuses to run if the sponsor and
+inner source are the same key (or, for `cancel`, if the sponsor is one of the
+cancel parties).
+
+### 6.4 Abuse limits per member
+
+Sponsorship is not free to the operator, so the off-chain sponsor service
+must cap its exposure per member:
+
+- **One claim per open tranche per commitment.** On-chain, a tranche can be
+  claimed once (`AlreadyClaimed`); the service should deduplicate by
+  `(contract_id, tranche)` before paying a fee.
+- **Rate limit per member address**: e.g. at most N sponsored transactions
+  per rolling 24h, and at most one in-flight fee-bump per member wallet.
+- **Allow-list contract calls**: only fee-bump the claim methods above (and
+  `cancel` if the service supports it) on allow-listed contract IDs. Refuse
+  arbitrary invocations.
+- **Fee cap per transaction**: reject inner transactions whose fee or
+  resource footprint exceeds a fixed budget.
+- **Reserve sponsorship cap**: sponsor trustlines only for the settlement
+  asset, never arbitrary assets, with a per-member sponsored-reserve cap.
+- **Revocable sponsorship**: the sponsor can stop sponsoring future claims at
+  any time without affecting the member's existing funds or claim rights.
+
+These limits live in the relayer service (off-chain), not in the escrow
+contract — the contract has no admin surface by design (PRD §4.5).
+
+### 6.5 Testnet transcript — claim from a zero-XLM account
+
+The acceptance criterion for #458 is a testnet transcript of a claim from an
+account holding **zero XLM**. It needs testnet access and a funded sponsor
+key; capture it as follows:
+
+```sh
+# 1. Fresh member key, never funded (balance 0 XLM).
+stellar keys generate --global member-zero --network testnet --fund false
+stellar account balance --account "$(stellar keys address member-zero)" \
+  --network testnet          # expect: account not found / 0 XLM
+
+# 2. Sponsor funds the account reserve and sponsored trustline, then the
+#    member signs the claim invocation (via a staging service or wallet).
+
+# 3. Relayer fee-bumps and submits:
+INNER_SOURCE_SECRET="$MEMBER_SECRET" SPONSOR_SECRET="$SPONSOR_SECRET" \
+  node scripts/fee-bump-submit.mjs "$ESCROW_ID" claim_advance_1
+
+# 4. Record: inner tx hash, fee-bump tx hash, explorer links, member
+#    balance before (0 XLM, 0 USDC) and after (0 XLM, claim amount USDC).
+```
+
+Paste the resulting hashes and stellar.expert links into the PR before
+merging so the criterion is verifiably met.

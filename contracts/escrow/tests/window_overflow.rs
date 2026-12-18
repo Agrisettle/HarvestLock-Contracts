@@ -79,6 +79,7 @@
 mod common;
 
 use common::{mock_oracle, DELIVERY_WINDOW, GRADE_PRICE_BPS, TOTAL_AMOUNT, WINDOW};
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     CommitmentTerms, Error, EscrowContract, EscrowContractClient, OracleConfig, Status,
 };
@@ -266,6 +267,8 @@ impl Case {
                 contracted_quantity: 1_000,
                 grade_price_bps: Vec::from_array(&self.env, GRADE_PRICE_BPS),
             },
+            &test_meta(&self.env),
+            &None,
             &None,
         );
     }
@@ -295,12 +298,14 @@ impl Case {
                 contracted_quantity: 1_000,
                 grade_price_bps: Vec::from_array(&self.env, GRADE_PRICE_BPS),
             },
+            &test_meta(&self.env),
             &Some(OracleConfig {
                 oracle_contract: oracle_id,
                 price_asset: Symbol::new(&self.env, "NGN"),
                 max_age_secs: ORACLE_MAX_AGE,
                 denominated_amount: ORACLE_DENOMINATED,
             }),
+            &None,
         );
         oracle
     }
@@ -368,6 +373,8 @@ proptest! {
                     contracted_quantity: 1_000,
                     grade_price_bps: Vec::from_array(&c.env, GRADE_PRICE_BPS),
                 },
+                &test_meta(&c.env),
+                &None,
                 &None,
             ))
         });
@@ -620,6 +627,8 @@ fn initialize_refuses_every_one_second_overflow() {
                     contracted_quantity: 1_000,
                     grade_price_bps: Vec::from_array(&c.env, GRADE_PRICE_BPS),
                 },
+                &test_meta(&c.env),
+                &None,
                 &None,
             ))
         });

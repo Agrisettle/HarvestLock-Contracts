@@ -499,6 +499,14 @@ For every terminal status, ignoring gas and off-chain transfers:
   `Δbuyer + Δcooperative + Δarbiter + Δcontract = 0` across every ruling,
   no-show forfeiture, and early-settlement combination (pinned in
   `contracts/escrow/tests/arbitration.rs`).
+- **Yield and receivables (#429–#432)** change who receives a leg, never
+  how big the principal legs are. With a yield strategy, conservation becomes
+  `principal in + yield in == payouts out (+ any realized pool loss)`, and each
+  terminal path additionally emits `yield_distributed`. A receivable
+  assignment splits a cooperative leg into a lender part and a cooperative part
+  of the same total. A pool that cannot pay leaves part of a leg queued as a
+  `PendingWithdrawal`, owed but not lost. See `docs/yield-and-receivables.md`
+  and `contracts/escrow/tests/yield_and_receivables.rs`.
 - **A tranche that is neither claimed nor expired blocks `settle`
   forever** (`TrancheUnresolved`) but does **not** block either default
   sweep or `reclaim_on_nondelivery`. That asymmetry is the reason several

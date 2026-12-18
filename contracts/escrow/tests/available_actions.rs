@@ -18,8 +18,8 @@ mod common;
 use common::*;
 use harvestlock_escrow::{
     Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty, CommitmentTerms,
-    DisputeReason, Error, EscalationConfig, EscrowContract, EscrowContractClient, OracleConfig,
-    RulingOutcome, Status,
+    DisputeReason, Error, EscalationConfig, EscrowContract, EscrowContractClient, LossBearer,
+    OracleConfig, RulingOutcome, Status, YieldConfig, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, ConversionError, Env, InvokeError, Symbol, Vec};
@@ -138,12 +138,14 @@ fn oracle_world(denominated_amount: i128) -> World {
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
         },
+        &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
             price_asset: Symbol::new(&env, "NGN"),
             max_age_secs: MAX_QUOTE_AGE,
             denominated_amount,
         }),
+        &None,
     );
 
     World {
@@ -561,6 +563,10 @@ enum Call {
     EscalateDispute,
     ArbiterRule,
     ConfigureArbitration,
+    ConfigureYield,
+    AssignReceivable,
+    RevokeReceivable,
+    RetryWithdrawal,
 }
 
 impl Call {
@@ -598,6 +604,10 @@ impl Call {
             Call::EscalateDispute => "escalate_dispute",
             Call::ArbiterRule => "arbiter_rule",
             Call::ConfigureArbitration => "configure_arbitration",
+            Call::ConfigureYield => "configure_yield",
+            Call::AssignReceivable => "assign_receivable",
+            Call::RevokeReceivable => "revoke_receivable",
+            Call::RetryWithdrawal => "retry_withdrawal",
         }
     }
 }
@@ -684,7 +694,64 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
             };
             outcome(w.contract.try_configure_arbitration(&cfg))
         }
+        Call::ConfigureYield => {
+            let cfg = YieldConfig {
+                pool: Address::generate(&w.env),
+                max_utilisation_bps: 10_000,
+                recipient: YieldRecipient::Buyer,
+                loss_bearer: LossBearer::Buyer,
+            };
+            outcome(w.contract.try_configure_yield(&cfg))
+        }
+        Call::AssignReceivable => outcome(
+            w.contract
+                .try_assign_receivable(&Address::generate(&w.env), &100_000),
+        ),
+        Call::RevokeReceivable => outcome(w.contract.try_revoke_receivable()),
+        Call::RetryWithdrawal => outcome(w.contract.try_retry_withdrawal()),
     }
+}
+
+/// The #429/#432 rows, added on top of each scenario's hand-written list so
+/// the pre-existing rows stay exactly as they were: `configure_yield` sits
+/// right after `configure_arbitration` (both Draft-only, two-party), and
+/// `assign_receivable` closes the list everywhere from `Draft` through
+/// `Delivered`. No fixture here configures yield or assigns a receivable, so
+/// `revoke_receivable` and `retry_withdrawal` are never advertised.
+fn with_yield_and_receivable_rows(w: &World, mut v: Vec<Action>) -> Vec<Action> {
+    let status = w.status();
+    if status == Status::Draft {
+        let at_index = v
+            .iter()
+            .position(|a| a.function == Symbol::new(&w.env, "configure_arbitration"))
+            .expect("Draft always advertises configure_arbitration") as u32;
+        v.insert(
+            at_index + 1,
+            act(
+                &w.env,
+                "configure_yield",
+                AuthParty::BuyerAndCooperative,
+                none(),
+            ),
+        );
+    }
+    if !matches!(
+        status,
+        Status::Settled
+            | Status::Cancelled
+            | Status::Defaulted
+            | Status::Forfeited
+            | Status::SettledBySplit
+            | Status::Disputed
+    ) {
+        v.push_back(act(
+            &w.env,
+            "assign_receivable",
+            AuthParty::CooperativeAndLender,
+            none(),
+        ));
+    }
+    v
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -744,12 +811,16 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             advertised: vec![
                 Call::SetAllocation,
                 Call::ConfigureArbitration,
+                Call::ConfigureYield,
                 Call::Lock,
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::AssignReceivable,
             ],
             absent: vec![
+                absent(Call::RevokeReceivable, Error::ReceivableNotAssigned),
+                absent(Call::RetryWithdrawal, Error::YieldNotConfigured),
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::FlagDispute, Error::InvalidState),
                 absent(Call::FundRemainder, Error::InvalidState),
@@ -1314,8 +1385,9 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     ],
                 )
             },
-            advertised: vec![Call::Settle, Call::FlagDispute],
+            advertised: vec![Call::Settle, Call::FlagDispute, Call::AssignReceivable],
             absent: vec![
+                absent(Call::ConfigureYield, Error::InvalidState),
                 absent(Call::ResolveFx, Error::OracleNotConfigured),
                 absent(Call::RefreshFx, Error::OracleNotConfigured),
                 absent(Call::FundFx, Error::FxNotResolved),
@@ -1375,6 +1447,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             expected: |w| list(w, &[]),
             advertised: vec![],
             absent: vec![
+                absent(Call::AssignReceivable, Error::InvalidState),
+                absent(Call::RetryWithdrawal, Error::YieldNotConfigured),
                 absent(Call::Settle, Error::InvalidState),
                 absent(Call::FlagDispute, Error::InvalidState),
                 absent(Call::Release1, Error::InvalidState),
@@ -1450,6 +1524,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::ResolveDisputeSplit,
             ],
             absent: vec![
+                absent(Call::AssignReceivable, Error::InvalidState),
                 absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
                 absent(Call::Lock, Error::InvalidState),
                 absent(Call::Settle, Error::InvalidState),
@@ -1479,6 +1554,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::ResolveDisputeSplit,
             ],
             absent: vec![
+                absent(Call::AssignReceivable, Error::InvalidState),
                 absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
                 absent(Call::Lock, Error::InvalidState),
                 absent(Call::Settle, Error::InvalidState),
@@ -1800,7 +1876,7 @@ fn available_actions_table_walks_every_status_and_deadline() {
         let w = (scenario.setup)();
         assert_eq!(
             w.contract.available_actions(),
-            (scenario.expected)(&w),
+            with_yield_and_receivable_rows(&w, (scenario.expected)(&w)),
             "wrong action list for {}",
             scenario.name
         );

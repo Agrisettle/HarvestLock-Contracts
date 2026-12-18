@@ -16,6 +16,10 @@ const MERGED_HISTORY = new Set([
   'Address upstream issues #303-#306',
   "feat(escrow): state machine model (#209), emit events (#212), replace_oracle_config (#215), event sourcing tests (#216)",
   "feat/docs: multi-asset spike, reassign_operator, fund/claim events, delivery deadline guard",
+  // Historical merge commit on the #499 branch; the branch is updated by a
+  // fast-forward push so its hash cannot be rewritten without a force-push.
+  'Merge previous branch history after rebasing #455-#458 onto upstream main',
+  'feat(escrow): add commitment metadata, price index band, batch claims, and sponsored claims (#455-#458)',
 ]);
 
 module.exports = {

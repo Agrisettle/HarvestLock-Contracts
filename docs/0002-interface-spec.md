@@ -39,16 +39,18 @@ Each method entry has the following fields:
     { "name": "warehouse_operator", "type": "Address" },
     { "name": "token", "type": "Address" },
     { "name": "terms", "type": "CommitmentTerms" },
-    { "name": "oracle_config", "type": "Option<OracleConfig>" }
+    { "name": "meta", "type": "CommitmentMeta" },
+    { "name": "oracle_config", "type": "Option<OracleConfig>" },
+    { "name": "price_index_config", "type": "Option<PriceIndexConfig>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidOracleConfig"],
+  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidOracleConfig", "InvalidPriceIndexConfig"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
 ```
 
-*Creates the commitment in `Draft`. No funds move yet. Requires the buyer's auth.*
+*Creates the commitment in `Draft`. No funds move yet. Requires the buyer's auth. `meta` is the immutable `CommitmentMeta` (#456), exposed by `get_metadata` and `get_commitment_view` and published in `commitment_created`. `price_index_config` optionally enables an index-linked settlement adjustment within an agreed band (#455).*
 
 `CommitmentTerms` is the one agreed-terms struct (#270), shared with
 `get_commitment_view`'s `terms` field so generated clients, indexers and this
@@ -719,7 +721,117 @@ values it reads without renaming a single field.
 
 *Permissionless no-show penalty callable strictly after `ruling_deadline`: refunds paid arbitration fees to buyer and cooperative, splits the forfeited arbiter bond 50/50 between buyer and cooperative (buyer receives the odd stroop), and clears arbitration state while keeping `Status::Disputed` (#446). Emits `ArbiterBondForfeited`.*
 
-### 43. `get_status`
+### 43. `configure_yield`
+
+```json
+{
+  "name": "configure_yield",
+  "args": [
+    { "name": "config", "type": "YieldConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "YieldAlreadyConfigured", "InvalidYieldConfig"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*One-time, `Draft`-only agreement of the optional yield strategy (#429): the lending-pool adapter `pool`, `max_utilisation_bps` (share of the deposit that may be supplied), the yield distribution policy `recipient` (`Buyer` / `Cooperative` / `Split(bps)`, #430) and the insolvency `loss_bearer` (`Buyer` / `Cooperative` / `ProRata`, #431). Requires buyer and cooperative auth. Off by default — without it nothing is ever supplied. Emits `YieldConfigured`. See `docs/yield-and-receivables.md`.*
+
+### 44. `get_yield_config`
+
+```json
+{
+  "name": "get_yield_config",
+  "args": [],
+  "returns": "Result<Option<YieldConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view returning the agreed `YieldConfig`, if any (#429).*
+
+### 45. `get_yield_state`
+
+```json
+{
+  "name": "get_yield_state",
+  "args": [],
+  "returns": "Result<YieldState, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the yield accounting: `principal_supplied`, `yield_held`, the `pending` withdrawal queue, and running `yield_distributed` / `loss_realized` totals (#429, #431).*
+
+### 46. `retry_withdrawal`
+
+```json
+{
+  "name": "retry_withdrawal",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "YieldNotConfigured", "NoPendingWithdrawal"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless retry of payouts queued because the pool could not return funds (#431). Not status-gated: works in every status, terminal included. On a terminal commitment it also unwinds what is left in the pool, writes an insolvency loss off the owed legs per the `LossBearer` (`YieldLossRealized`), pays pending entries oldest first (`Payout`), and distributes late yield (`YieldDistributed`).*
+
+### 47. `assign_receivable`
+
+```json
+{
+  "name": "assign_receivable",
+  "args": [
+    { "name": "lender", "type": "Address" },
+    { "name": "amount_cap", "type": "i128" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ReceivableAlreadyAssigned", "InvalidReceivable"],
+  "state_transition": null,
+  "auth_requirement": "cooperative_and_lender"
+}
+```
+
+*Assigns the cooperative's terminal payout to `lender` (#432), legal `Draft`..=`Delivered`. Requires cooperative and lender auth; the buyer is notified by the `ReceivableAssigned` event. Every later terminal payout to the cooperative (`coop_pay`, `spl_coop`, `exp_rem`, `exp_fx`) pays the lender first up to `amount_cap` in total (`ReceivablePaid`), the rest to the cooperative. Advance tranches are never assigned.*
+
+### 48. `revoke_receivable`
+
+```json
+{
+  "name": "revoke_receivable",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ReceivableNotAssigned"],
+  "state_transition": null,
+  "auth_requirement": "cooperative_and_lender"
+}
+```
+
+*Releases the receivable assignment, only with the lender's consent (#432): requires cooperative and lender auth, legal `Draft`..=`Delivered`. Emits `ReceivableRevoked`.*
+
+### 49. `get_receivable`
+
+```json
+{
+  "name": "get_receivable",
+  "args": [],
+  "returns": "Result<Option<ReceivableAssignment>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the receivable assignment on record (`lender`, `amount_cap`, `paid`), if any (#432).*
+
+### 50. `get_status`
 
 ```json
 {
@@ -734,7 +846,7 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view, callable by anyone.*
 
-### 44. `get_commitment`
+### 51. `get_commitment`
 
 ```json
 {
@@ -751,7 +863,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 45. `get_commitment_view`
+### 52. `get_commitment_view`
 
 ```json
 {
@@ -764,11 +876,11 @@ values it reads without renaming a single field.
 }
 ```
 
-*No auth required — the versioned read model (#256): `schema_version`, `status`, `created_at`, and the `parties` / `terms` / `tranches` / `funding` / `delivery` / `fx` / `dispute` sub-structs. Storage-layout changes to `Commitment` do not change this shape; only a `schema_version` bump does. `fx.configured` distinguishes a commitment with no oracle from one resolved with zero values.*
+*No auth required — the versioned read model (#256): `schema_version` (currently 3, #456), `status`, `created_at`, `meta` (`CommitmentMeta`), and the `parties` / `terms` / `tranches` / `funding` / `delivery` / `fx` / `dispute` sub-structs. Storage-layout changes to `Commitment` do not change this shape; only a `schema_version` bump does. `fx.configured` distinguishes a commitment with no oracle from one resolved with zero values.*
 
 ---
 
-### 46. `available_actions`
+### 53. `available_actions`
 
 ```json
 {
@@ -785,9 +897,75 @@ values it reads without renaming a single field.
 
 *Every entry is produced by the same private guard predicate (`can_lock`, `can_claim_tranche`, `can_settle`, …) the real method calls, so the view cannot drift from the checks that actually authorize the call. `initialize` is deliberately excluded (there is no commitment to derive actions from before it runs — an empty list is returned), and the read-only getters/`oracle_rate` are excluded (they do not change state and are always callable). Oracle-backed actions are advertised purely from local state (a configured oracle and an unresolved FX step); quote freshness is an external read, so an advertised `resolve_fx_shortfall` can still return `Error::OracleStale` until the oracle publishes a fresh quote — the `fx_quote_stale` flag on `get_commitment` is the companion "waiting on a fresh quote" signal.*
 
+### 54. `claim_all_open_tranches`
+
+```json
+{
+  "name": "claim_all_open_tranches",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "NotYetOpened", "AlreadyClaimed", "AlreadyExpired", "ClaimWindowPassed"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Claims every currently open, unclaimed tranche in one call (#457), reusing the individual claims' guards. Requires cooperative auth — once for the whole batch; never a sponsor or relayer signature (#458). Atomic: a failing tranche reverts the whole call.*
+
 ---
 
-### 47. `initialize_rollover`
+### 55. `get_metadata`
+
+```json
+{
+  "name": "get_metadata",
+  "args": [],
+  "returns": "Result<CommitmentMeta, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — returns the immutable `CommitmentMeta` (`crop`, `region`, `season`, `agreement_hash`) set at `initialize` (#456).*
+
+---
+
+### 56. `get_price_index_config`
+
+```json
+{
+  "name": "get_price_index_config",
+  "args": [],
+  "returns": "Result<Option<PriceIndexConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — returns the optional index-linked price-adjustment config set at `initialize` (#455), or `None` for a fixed-price deal.*
+
+---
+
+### 57. `get_price_index_base`
+
+```json
+{
+  "name": "get_price_index_base",
+  "args": [],
+  "returns": "Result<Option<i128>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — returns the index value snapshotted at `lock` (#455), or `None` when no index is configured or the quote was stale/missing at lock time.*
+
+---
+
+### 58. `initialize_rollover`
 
 ```json
 {
@@ -810,7 +988,7 @@ values it reads without renaming a single field.
 
 *Creates a new season's commitment in `Draft` linked to a settled predecessor escrow (#450). Verifies `previous_escrow` is in `Status::Settled` with matching `buyer` and `cooperative`, records `Commitment::previous_escrow`, requires both `buyer` and `cooperative` auth, and emits `EscrowRolledOver`.*
 
-### 48. `get_previous_escrow`
+### 59. `get_previous_escrow`
 
 ```json
 {
@@ -825,7 +1003,7 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view returning `Commitment::previous_escrow` for walking multi-season rollover history (#450).*
 
-### 49. `configure_arbiter`
+### 60. `configure_arbiter`
 
 ```json
 {
@@ -842,7 +1020,7 @@ values it reads without renaming a single field.
 
 *Configures an optional arbiter and negotiation window (`negotiation_window_secs > 0`) once by mutual buyer + cooperative consent from any active pre-dispute status (`Draft` through `Delivered`) (#444).*
 
-### 50. `get_arbiter_config`
+### 61. `get_arbiter_config`
 
 ```json
 {
@@ -857,7 +1035,7 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view returning the configured `ArbiterConfig`, if any (#444).*
 
-### 51. `flag_dispute_with_reason`
+### 62. `flag_dispute_with_reason`
 
 ```json
 {
@@ -875,7 +1053,7 @@ values it reads without renaming a single field.
 
 *Flags a dispute with an explicit `DisputeReason` (#449). Rejects `DisputeReason::Grade` with `GradeDisputeUseOperatorAppeals` per `docs/dispute-scope.md`. Records `DisputeContext` including `escalation_deadline` when an arbiter is configured.*
 
-### 52. `get_dispute_context`
+### 63. `get_dispute_context`
 
 ```json
 {
@@ -890,7 +1068,7 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view returning the active dispute's `DisputeContext` (`reason`, `escalation_deadline`, `escalated`), or `None` when not disputed (#444, #449).*
 
-### 53. `escalate_dispute`
+### 64. `escalate_dispute`
 
 ```json
 {
@@ -905,7 +1083,7 @@ values it reads without renaming a single field.
 
 *Permissionless — marks an active dispute escalated once `now > escalation_deadline` and emits `DisputeEscalated` (#444). Party resolution via `resolve_dispute` remains allowed afterwards.*
 
-### 54. `arbiter_rule`
+### 65. `arbiter_rule`
 
 ```json
 {
@@ -927,12 +1105,12 @@ values it reads without renaming a single field.
 
 ## Summary
 
-| Total Methods | 54 public methods |
+| Total Methods | 65 public methods |
 |---|---|
-| Auth-gated | 30 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter) |
-| Permissionless | 24 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 22 methods declare a `state_transition`, 13 are read-only views |
-| Error variants | 64 distinct `Error` variants across all methods |
+| Auth-gated | 34 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 31 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 22 methods declare a `state_transition`, 19 are read-only views |
+| Error variants | 72 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

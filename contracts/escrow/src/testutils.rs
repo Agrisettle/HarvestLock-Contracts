@@ -49,9 +49,9 @@
 //! because `src/test.rs`'s thousands of existing assertions predate the
 //! unification and there is no behavior worth changing in renaming them.
 
-use crate::{CommitmentTerms, EscrowContract, EscrowContractClient, Status};
+use crate::{CommitmentMeta, CommitmentTerms, EscrowContract, EscrowContractClient, Status};
 use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuthInvoke, StellarAssetIssuer};
-use soroban_sdk::{token, Address, Env, Val, Vec};
+use soroban_sdk::{token, Address, BytesN, Env, Symbol, Val, Vec};
 
 /// Default claim window: 7 days, arbitrary but realistic.
 pub const WINDOW: u64 = 7 * 24 * 60 * 60;
@@ -261,6 +261,17 @@ pub fn create_token<'a>(
 
 /// A default-terms commitment with the given advance split, at ledger
 /// timestamp 0, with every auth mocked.
+/// Fixed default commitment metadata (#456) used by every fixture unless a
+/// test builds its own.
+pub fn test_meta(env: &Env) -> CommitmentMeta {
+    CommitmentMeta {
+        crop: Symbol::new(env, "MAIZE"),
+        region: Symbol::new(env, "KADUNA"),
+        season: 2026,
+        agreement_hash: BytesN::from_array(env, &[7u8; 32]),
+    }
+}
+
 pub fn world(advance1_bps: u32, advance2_bps: u32) -> World {
     world_with_terms(Terms::default().advances(advance1_bps, advance2_bps))
 }
@@ -341,6 +352,8 @@ pub fn world_in_with_terms(
         &warehouse,
         &token_address,
         &commitment_terms(env, &terms),
+        &test_meta(env),
+        &None,
         &None,
     );
 
