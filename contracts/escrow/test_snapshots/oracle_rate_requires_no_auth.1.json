@@ -242,6 +242,12 @@
                       "val": {
                         "symbol": "GBP"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "stellar_asset"
+                      },
+                      "val": "void"
                     }
                   ]
                 },
@@ -855,6 +861,12 @@
                             "val": {
                               "symbol": "GBP"
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "stellar_asset"
+                            },
+                            "val": "void"
                           }
                         ]
                       }

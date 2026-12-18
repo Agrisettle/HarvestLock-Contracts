@@ -144,7 +144,8 @@ fn oracle_world(denominated_amount: i128) -> World {
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: MAX_QUOTE_AGE,
             denominated_amount,
         }),

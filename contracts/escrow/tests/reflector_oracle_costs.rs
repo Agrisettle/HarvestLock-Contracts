@@ -303,7 +303,8 @@ fn escrow_at_delivered(
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle.id.clone(),
-            price_asset: Symbol::new(env, oracle.price_asset),
+            price_asset: Some(Symbol::new(env, oracle.price_asset)),
+            stellar_asset: None,
             max_age_secs: MAX_AGE_SECS,
             denominated_amount: DENOMINATED,
         }),

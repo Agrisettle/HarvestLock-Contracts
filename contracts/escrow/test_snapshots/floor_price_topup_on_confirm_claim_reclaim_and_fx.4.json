@@ -242,6 +242,12 @@
                       "val": {
                         "symbol": "USD"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "stellar_asset"
+                      },
+                      "val": "void"
                     }
                   ]
                 },
@@ -1156,6 +1162,12 @@
                             "val": {
                               "symbol": "USD"
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "stellar_asset"
+                            },
+                            "val": "void"
                           }
                         ]
                       }

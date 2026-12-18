@@ -671,7 +671,8 @@ fn instance_storage_layout_stays_well_below_the_entry_size_limit() {
 
     let oracle_config = OracleConfig {
         oracle_contract: Address::generate(&s.env),
-        price_asset: Symbol::new(&s.env, "NGN"),
+        price_asset: Some(Symbol::new(&s.env, "NGN")),
+        stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 2_000_000,
     };
@@ -1060,7 +1061,8 @@ fn setup_with_oracle_denomination(
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs,
             denominated_amount,
         }),
@@ -1083,6 +1085,132 @@ fn setup_with_oracle_denomination(
     )
 }
 
+// A strict SEP-40 provider so sending the right feed the wrong asset fails.
+mod selective_oracle {
+    use super::mock_oracle::{Asset, PriceData};
+    use soroban_sdk::{contract, contractimpl, Env};
+
+    #[contract]
+    pub struct Oracle;
+
+    #[contractimpl]
+    impl Oracle {
+        pub fn lastprice(env: Env, asset: Asset) -> Option<PriceData> {
+            let price = match asset {
+                Asset::Other(s) if s == soroban_sdk::symbol_short!("EUR") => 107,
+                Asset::Stellar(a) if a == env.current_contract_address() => 45,
+                _ => return None,
+            };
+            Some(PriceData {
+                price,
+                timestamp: env.ledger().timestamp(),
+            })
+        }
+    }
+}
+
+#[test]
+fn oracle_rate_accepts_legacy_fiat_and_dex_wire_configs() {
+    // Send raw maps so this exercises the pre-#427 four-field input too.
+    let env = Env::default();
+    env.mock_all_auths();
+    let oracle = env.register(selective_oracle::Oracle, ());
+    for (field, asset, expected) in [
+        ("price_asset", symbol_short!("EUR").into_val(&env), 107),
+        ("stellar_asset", oracle.clone().into_val(&env), 45),
+    ] {
+        let mut config = soroban_sdk::Map::<Symbol, soroban_sdk::Val>::new(&env);
+        config.set(
+            Symbol::new(&env, "oracle_contract"),
+            oracle.clone().into_val(&env),
+        );
+        config.set(Symbol::new(&env, "max_age_secs"), 300u64.into_val(&env));
+        config.set(
+            Symbol::new(&env, "denominated_amount"),
+            500_000i128.into_val(&env),
+        );
+        config.set(Symbol::new(&env, field), asset);
+        let id = env.register(EscrowContract, ());
+        env.invoke_contract::<()>(
+            &id,
+            &Symbol::new(&env, "initialize"),
+            (
+                Address::generate(&env),
+                Address::generate(&env),
+                Address::generate(&env),
+                Address::generate(&env),
+                commitment_terms(&env, &Terms::default()),
+                config,
+            )
+                .into_val(&env),
+        );
+        let client = EscrowContractClient::new(&env, &id);
+        assert_eq!(client.oracle_rate().price, expected);
+    }
+}
+
+#[test]
+fn oracle_config_requires_exactly_one_asset() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract = EscrowContractClient::new(&env, &env.register(EscrowContract, ()));
+    let token = Address::generate(&env);
+    for (price_asset, stellar_asset) in [
+        (Some(symbol_short!("EUR")), Some(token.clone())),
+        (None, None),
+    ] {
+        let config = OracleConfig {
+            oracle_contract: Address::generate(&env),
+            price_asset,
+            stellar_asset,
+            max_age_secs: 300,
+            denominated_amount: 500_000,
+        };
+        let result = contract.try_initialize(
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &token,
+            &commitment_terms(&env, &Terms::default()),
+            &crate::testutils::test_meta(&env),
+            &Some(config),
+            &None,
+        );
+        assert_eq!(result, Err(Ok(Error::InvalidOracleConfig)));
+    }
+}
+
+#[test]
+fn switching_to_a_dex_does_not_reuse_the_fiat_delivery_price() {
+    let (s, oracle) = setup_with_oracle(300);
+    s.contract.lock();
+    advance_to_remainder_funded(&s);
+    oracle.set_price(&175_000_000_000_000, &s.env.ledger().timestamp());
+    s.contract
+        .confirm_delivery(&CONTRACTED_QUANTITY, &FULL_PRICE_GRADE);
+    let original = s.contract.get_oracle_config().unwrap();
+    s.contract.replace_oracle_config(&original);
+    assert_eq!(
+        s.contract.get_commitment().fx_recorded_price,
+        175_000_000_000_000
+    );
+
+    let mut dex = original.clone();
+    dex.stellar_asset = Some(Address::generate(&s.env));
+    assert_eq!(
+        s.contract.try_replace_oracle_config(&dex),
+        Err(Ok(Error::InvalidOracleConfig))
+    );
+    assert_eq!(s.contract.get_oracle_config(), Some(original));
+    dex.price_asset = None;
+    s.contract.replace_oracle_config(&dex);
+    assert_eq!(s.contract.get_oracle_config(), Some(dex));
+    assert_eq!(s.contract.get_commitment().fx_recorded_price, 0);
+    oracle.set_price(&150_000_000_000_000, &s.env.ledger().timestamp());
+    s.contract.resolve_fx_shortfall();
+    assert_eq!(s.contract.get_commitment().fx_adjusted_total, 750_000);
+}
+
 #[test]
 fn oracle_rate_returns_the_configured_oracles_fresh_quote() {
     let (s, _oracle) = setup_with_oracle(3_600);
@@ -1096,7 +1224,10 @@ fn get_oracle_config_reflects_what_initialize_set() {
     let (s, _oracle) = setup_with_oracle(3_600);
     let config = s.contract.get_oracle_config();
     assert!(config.is_some());
-    assert_eq!(config.unwrap().price_asset, Symbol::new(&s.env, "NGN"));
+    assert_eq!(
+        config.unwrap().price_asset,
+        Some(Symbol::new(&s.env, "NGN"))
+    );
 }
 
 #[test]
@@ -1151,7 +1282,8 @@ fn oracle_rate_fails_when_the_oracle_has_never_quoted_this_asset() {
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: 500_000,
         }),
@@ -1226,7 +1358,8 @@ fn initialize_rejects_a_zero_max_age_secs_oracle_config() {
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 0,
             denominated_amount: 500_000,
         }),
@@ -1277,7 +1410,8 @@ fn try_initialize_with_denominated_amount(
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(env, "NGN"),
+            price_asset: Some(Symbol::new(env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount,
         }),
@@ -1460,7 +1594,8 @@ fn resolve_fx_with_token_decimals(token_decimals: u32, total_amount: i128) -> Se
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: 4_000_000,
         }),
@@ -7310,7 +7445,8 @@ mod oracle_identity_rate_differential {
             let oracle_id = register_identity_oracle(&env_oracle);
             let oracle_config = OracleConfig {
                 oracle_contract: oracle_id,
-                price_asset: Symbol::new(&env_oracle, "NGN"),
+                price_asset: Some(Symbol::new(&env_oracle, "NGN")),
+                stellar_asset: None,
                 max_age_secs: IDENTITY_MAX_AGE_SECS,
                 denominated_amount: TOTAL_AMOUNT,
             };

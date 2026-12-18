@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "69837"
+                        "u64": "21171"
                       }
                     },
                     {
@@ -116,7 +116,7 @@
                         "symbol": "delivery_window_secs"
                       },
                       "val": {
-                        "u64": "297878"
+                        "u64": "637341"
                       }
                     },
                     {
@@ -158,7 +158,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "84865"
+                        "u64": "75319"
                       }
                     },
                     {
@@ -355,7 +355,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 135818965625,
+    "timestamp": 259557229146,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -609,7 +609,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "135818737584"
+                              "u64": "259556612976"
                             }
                           },
                           {
@@ -641,7 +641,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "135818737584"
+                              "u64": "259556612976"
                             }
                           },
                           {
@@ -673,7 +673,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "69837"
+                              "u64": "21171"
                             }
                           },
                           {
@@ -697,7 +697,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "135818667747"
+                              "u64": "259556591805"
                             }
                           },
                           {
@@ -713,7 +713,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "135818965625"
+                              "u64": "259557229146"
                             }
                           },
                           {
@@ -926,7 +926,7 @@
                               "symbol": "remainder_deadline"
                             },
                             "val": {
-                              "u64": "135818824728"
+                              "u64": "259556766201"
                             }
                           },
                           {
@@ -942,7 +942,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "84865"
+                              "u64": "75319"
                             }
                           },
                           {
