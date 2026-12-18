@@ -64,9 +64,11 @@ diff-coverage base="main":
         --lcov lcov.info --diff "$diff_file" --min {{ coverage_min_diff }}
 
 # CI job "model unit tests" (#475). Runs the independent TypeScript escrow model
-# and its unit tests via Node's built-in type-stripping; needs Node >= 22.6.
+# and its unit tests via Node's built-in type-stripping; needs Node >= 22.18.
+# Quoted glob so Node expands it (a bare directory is imported as a module on
+# some Node versions instead of discovering .ts test files).
 model-test:
-    node --test tools/model-ts/
+    node --test "tools/model-ts/test/**/*.ts"
 
 # CI job "econ-sim tests" (#477). Monte Carlo economic simulation unit tests;
 # pure Python stdlib, no dependencies.

@@ -43,7 +43,9 @@ jobs:
           node-version: "24.x"
 
       - name: Chaos invariant tests
-        run: node --test tools/chaos/
+        # Quoted glob so Node (not the shell) expands it; a bare directory makes
+        # some Node versions import it as a module instead of discovering tests.
+        run: node --test "tools/chaos/**/*.test.ts"
 
       - name: Chaos run + report
         run: |

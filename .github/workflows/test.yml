@@ -183,7 +183,10 @@ jobs:
           node-version: "24.x"
 
       - name: Run the independent escrow model tests
-        run: node --test tools/model-ts/
+        # Explicit glob (quoted so Node, not the shell, expands it): passing the
+        # bare directory makes some Node versions try to import it as a module
+        # instead of discovering .ts test files inside it.
+        run: node --test "tools/model-ts/test/**/*.ts"
 
   # Economic simulation (#477). Pure-stdlib Monte Carlo model of the deal
   # economics and its unit tests; no third-party dependencies.

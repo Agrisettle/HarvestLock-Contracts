@@ -23,7 +23,7 @@ imports are on by default; CI pins **24.x**). No build step, no `tsc`, no
 dependencies. Verified locally on Node 26.
 
 ```bash
-node --test tools/model-ts/
+node --test "tools/model-ts/test/**/*.ts"
 ```
 
 All 12 suites pass locally. These are the authoritative, validated part of #475.

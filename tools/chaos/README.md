@@ -27,7 +27,7 @@ by the weekly `chaos-live` job, which fails loud until that wiring is completed.
 
 ```bash
 # invariant tests across many seeds
-node --test tools/chaos/
+node --test "tools/chaos/**/*.test.ts"
 
 # a single run with a markdown report (exits non-zero if an invariant breaks)
 node tools/chaos/chaos.ts --commitments 500 --seed 1

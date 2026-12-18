@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Independent TypeScript state-machine model of the HarvestLock escrow (issue #475) and a differential harness that cross-checks it against a deployed contract.",
   "scripts": {
-    "test": "node --test test/",
-    "harness": "node --test harness/"
+    "test": "node --test \"test/**/*.ts\"",
+    "harness": "node --test \"harness/**/*.ts\""
   },
   "engines": {
     "node": ">=22.18.0"
