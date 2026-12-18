@@ -21,6 +21,16 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Second oracle source and time-weighted FX rate (#419, #420)** —
+`OracleConfig` gains six optional fields. `secondary_oracle` (with
+`max_divergence_bps` and an optional asset override) adds another SEP-40 source: the rate is the median of both, `OraclePricesDiverged` (106) while they
+differ by more than `max_divergence_bps`, and the surviving source's rate when
+one is stale or down. `twap_records` (up to 12) and `twap_window_secs` average recent prices, weighted by how long each held, with `OracleHistoryTooThin` (107)
+when too little of the window is covered. Both default to off, and configs
+encoded without the new keys still decode. Rust struct literals and typed
+clients must add the fields. Details:
+[`docs/0002-interface-spec.md`](./docs/0002-interface-spec.md#2-get_oracle_config).
+
 **Depeg circuit breaker and FX collar (#417, #421)** — new opt-in entry point
 `configure_depeg_breaker` (buyer + cooperative, `Draft` only), permissionless
 `check_peg`, and views `get_depeg_config`, `get_peg_hold`; `settle` now waits

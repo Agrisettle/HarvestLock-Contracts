@@ -22,7 +22,8 @@ An oracle-configured commitment has:
 - `denominated_amount`: the deal's true value in the selected currency,
   in the 7-decimal convention.
 - optional FX collar (#421): `fx_floor` and `fx_cap`, in the oracle's raw
-  price units. `resolve_fx_shortfall` clamps the quote into
+  price units, or at 14 decimals when a second source is set, since the rate
+  is then normalised (#419). `resolve_fx_shortfall` clamps the quote into
   `[fx_floor, fx_cap]` before converting. See [FX collar](#fx-collar).
 - `total_amount`: the settlement token amount originally escrowed.
 
@@ -65,6 +66,21 @@ oracle_config configured?
 The source selector is per commitment. `price_asset` selects the fiat/CEX
 feed and `stellar_asset` selects the DEX feed. The source and asset are
 checked together; exactly one selector is accepted.
+
+The `read Reflector lastprice` step has two opt-in variants:
+
+- **Second source (#419).** With `secondary_oracle` set, the step runs for each
+  source. Both usable and within `max_divergence_bps`: their midpoint. Both
+  usable but further apart: `OraclePricesDiverged`. One unusable: the other's
+  rate. Neither usable: `OracleStale` if either is stale, otherwise the
+  primary's error. The rate is normalised to 14 decimals, so `read decimals`
+  is not repeated.
+- **Time-weighted rate (#420).** With `twap_records` and `twap_window_secs` set,
+  each source's rate is an average over `prices` instead of `lastprice`. Too
+  little history in the window is `OracleHistoryTooThin`.
+
+Both are proved in `contracts/escrow/tests/oracle_median_twap.rs`, and specified
+in [`0002-interface-spec.md`](./0002-interface-spec.md#2-get_oracle_config).
 
 ## Worked examples
 
@@ -267,15 +283,17 @@ The matrix below is generated from
 `contracts/escrow/tests/oracle_fault_injection.rs`. The test also checks that
 this table is present in this document.
 
-The current contract has two implemented source shapes and a freshness
-check. The peg and collar axes now drive the real contract paths: `active`
-configures a collar that caps the quote, and the test asserts the conversion
-used the capped rate; `depeg` agrees a depeg breaker whose feed is off-peg,
-and the test asserts `resolve_fx_shortfall` is unaffected while `settle`
-refuses with `DepegDetected` (the breaker gates settlement, not FX
-resolution). Neither changes the `resolve_fx_shortfall` error or event, so
-the table below is unchanged. Divergence is still a future axis, pinned as a
-no-op.
+Every axis drives a real contract path:
+
+- **Divergence** (#419): every case has a second source, quoting the same price
+  (aligned) or 10% more (divergent) against a 1% bound.
+- **Collar** (#421): `active` configures a collar that caps the quote, and the
+  test asserts the conversion used the capped rate.
+- **Peg** (#417): `depeg` agrees a depeg breaker whose feed is off-peg, and the
+  test asserts `resolve_fx_shortfall` is unaffected while `settle` refuses with
+  `DepegDetected` (the breaker gates settlement, not FX resolution).
+
+Peg and collar change neither the `resolve_fx_shortfall` error nor its event.
 
 | source | staleness | divergence | peg | collar | status | error | event |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -283,10 +301,10 @@ no-op.
 | fiat | fresh | aligned | healthy | active | Delivered | — | fx_resolved |
 | fiat | fresh | aligned | depeg | none | Delivered | — | fx_resolved |
 | fiat | fresh | aligned | depeg | active | Delivered | — | fx_resolved |
-| fiat | fresh | divergent | healthy | none | Delivered | — | fx_resolved |
-| fiat | fresh | divergent | healthy | active | Delivered | — | fx_resolved |
-| fiat | fresh | divergent | depeg | none | Delivered | — | fx_resolved |
-| fiat | fresh | divergent | depeg | active | Delivered | — | fx_resolved |
+| fiat | fresh | divergent | healthy | none | Delivered | OraclePricesDiverged | — |
+| fiat | fresh | divergent | healthy | active | Delivered | OraclePricesDiverged | — |
+| fiat | fresh | divergent | depeg | none | Delivered | OraclePricesDiverged | — |
+| fiat | fresh | divergent | depeg | active | Delivered | OraclePricesDiverged | — |
 | fiat | stale | aligned | healthy | none | Delivered | OracleStale | — |
 | fiat | stale | aligned | healthy | active | Delivered | OracleStale | — |
 | fiat | stale | aligned | depeg | none | Delivered | OracleStale | — |
@@ -299,10 +317,10 @@ no-op.
 | dex | fresh | aligned | healthy | active | Delivered | — | fx_resolved |
 | dex | fresh | aligned | depeg | none | Delivered | — | fx_resolved |
 | dex | fresh | aligned | depeg | active | Delivered | — | fx_resolved |
-| dex | fresh | divergent | healthy | none | Delivered | — | fx_resolved |
-| dex | fresh | divergent | healthy | active | Delivered | — | fx_resolved |
-| dex | fresh | divergent | depeg | none | Delivered | — | fx_resolved |
-| dex | fresh | divergent | depeg | active | Delivered | — | fx_resolved |
+| dex | fresh | divergent | healthy | none | Delivered | OraclePricesDiverged | — |
+| dex | fresh | divergent | healthy | active | Delivered | OraclePricesDiverged | — |
+| dex | fresh | divergent | depeg | none | Delivered | OraclePricesDiverged | — |
+| dex | fresh | divergent | depeg | active | Delivered | OraclePricesDiverged | — |
 | dex | stale | aligned | healthy | none | Delivered | OracleStale | — |
 | dex | stale | aligned | healthy | active | Delivered | OracleStale | — |
 | dex | stale | aligned | depeg | none | Delivered | OracleStale | — |
@@ -311,11 +329,3 @@ no-op.
 | dex | stale | divergent | healthy | active | Delivered | OracleStale | — |
 | dex | stale | divergent | depeg | none | Delivered | OracleStale | — |
 | dex | stale | divergent | depeg | active | Delivered | OracleStale | — |
-
-## Planned branches
-
-TWAP / divergence behavior is not implemented by the current contract. It is
-intentionally not described as a live guarantee. When it is added, the matrix
-above must change that axis from "no-op" to an exact status/error/event and
-the corresponding test must exercise the real contract path. The collar
-(#421) and depeg breaker (#417) are implemented; see their sections above.

@@ -48,6 +48,12 @@ fn escrow_reads_both_reflector_feeds_offline() {
                     stellar_asset,
                     max_age_secs: 300,
                     denominated_amount: 500_000,
+                    secondary_oracle: None,
+                    secondary_price_asset: None,
+                    secondary_stellar_asset: None,
+                    max_divergence_bps: None,
+                    twap_records: None,
+                    twap_window_secs: None,
                     fx_floor: None,
                     fx_cap: None,
                 };

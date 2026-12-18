@@ -163,6 +163,12 @@ fn structured_oracle_config(u: &mut Unstructured, env: &Env, pool: &Pool) -> Ora
         stellar_asset: None,
         max_age_secs: [0u64, 1, 3_600, u64::MAX][rand(u, 3) as usize],
         denominated_amount: [0i128, 1, 500_000, i128::MAX][rand(u, 3) as usize],
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
         fx_floor: [None, Some(0i128), Some(1), Some(i128::MAX)][rand(u, 3) as usize],
         fx_cap: [None, Some(-1i128), Some(1), Some(i128::MAX)][rand(u, 3) as usize],
     }

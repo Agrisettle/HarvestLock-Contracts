@@ -105,6 +105,8 @@ file explains what the code means, not what it does.
 | 103 | `PanelVotingOpen` | `tally_panel` was called while a vote can still be cast or revealed. |
 | 104 | `PanelNoRuling` | No vote reached the threshold with a strict lead. The dispute ends by agreement or by timeout instead. |
 | 105 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
+| 106 | `OraclePricesDiverged` | Both configured oracle sources are usable but differ by more than `oracle_config.max_divergence_bps`; settlement waits until they agree. |
+| 107 | `OracleHistoryTooThin` | The oracle's records cover less than half of `oracle_config.twap_window_secs`; wait for more rounds to be published. |
 
 ---
 

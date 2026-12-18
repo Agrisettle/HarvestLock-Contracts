@@ -202,7 +202,7 @@ mod reflector;
 #[cfg(any(test, feature = "testutils"))]
 pub mod testutils;
 
-use reflector::{Asset as ReflectorAsset, ReflectorPulseClient};
+use reflector::{Asset as ReflectorAsset, PriceData, ReflectorPulseClient};
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
@@ -262,6 +262,14 @@ pub const MAX_TRANCHES: u32 = 4;
 /// `initialize` cannot know, and is the F4 finding pinned in
 /// `tests/oracle_fault_injection.rs`.
 pub const MAX_DENOMINATED_AMOUNT: i128 = i128::MAX / 10_000;
+
+/// Most records a TWAP may request (#420). Cost at this bound is measured in
+/// `tests/reflector_oracle_costs.rs` and recorded in `docs/gas-costs.md`.
+const MAX_TWAP_RECORDS: u32 = 12;
+
+/// Scale every rate is normalised to when two oracle sources are configured
+/// (#419), so neither source's availability decides how the result is read.
+const DUAL_SOURCE_DECIMALS: u32 = 14;
 
 /// Largest `total_amount` `initialize` accepts.
 ///
@@ -813,6 +821,11 @@ pub enum Error {
     /// `expire_dispute_window` refused because the panel reached a ruling that
     /// `tally_panel` has not applied yet (#442).
     PanelRulingPending = 105,
+    /// The two oracle sources differ by more than `max_divergence_bps` (#419).
+    // Nothing resolves until they agree.
+    OraclePricesDiverged = 106,
+    /// Oracle records cover under half of the TWAP window (#420).
+    OracleHistoryTooThin = 107,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1434,12 +1447,44 @@ pub struct OracleConfig {
     /// trap at settlement. Both mistakes are caught at deploy time instead
     /// of only showing up when the deal settles.
     pub denominated_amount: i128,
+    /// Optional second SEP-40 source for the same pair (#419).
+    // Must differ from `oracle_contract`. `max_age_secs` applies to it too.
+    //
+    // When both sources are usable the rate is their median (for two values,
+    // the midpoint), or `OraclePricesDiverged` beyond the bound. When only one
+    // is usable it answers alone: the point of a second source is that one
+    // outage must not block settlement.
+    //
+    // These are flat `Option`s rather than one `Option<struct>` because the
+    // SDK cannot derive a field of that type. Absent keys decode as `None`, so
+    // configs encoded before #419/#420 stay valid.
+    pub secondary_oracle: Option<Address>,
+    /// Symbol at the second source, if not the primary's asset.
+    // Leaving both `secondary_*_asset` unset reuses the primary's.
+    pub secondary_price_asset: Option<Symbol>,
+    /// Likewise, as a token contract address.
+    pub secondary_stellar_asset: Option<Address>,
+    /// Largest accepted gap, in bps of the lower price (`1..=10_000`).
+    // Required with `secondary_oracle`, refused without it.
+    pub max_divergence_bps: Option<u32>,
+    /// Average this many recent records (`2..=12`) by time (#420).
+    // Applies to every source. Set together with `twap_window_secs`; with both
+    // unset the last price is used.
+    pub twap_records: Option<u32>,
+    /// How far back the average reaches.
+    // Must be > 0, and reachable: no record counts for longer than
+    // `max_age_secs`, so `twap_records * max_age_secs` has to cover at least
+    // the half window `OracleHistoryTooThin` demands.
+    pub twap_window_secs: Option<u64>,
     /// Lowest rate `resolve_fx_shortfall` will convert at — the FX collar's
     /// floor (#421, PRD §4.2). Same units as `OracleRate::price` (the
-    /// oracle's raw price, scaled by the oracle's own `decimals()`). A
+    /// oracle's raw price, scaled by the oracle's own `decimals()`, or
+    /// 14 decimals with a `secondary_oracle`). A
     /// quote below the floor is clamped up to it, which caps the
     /// cooperative's downside. `None` leaves the rate unbounded below.
     /// Must be > 0 when set, and no greater than `fx_cap`.
+    // With a `secondary_oracle` every rate is rescaled to 14 decimals (#419),
+    // so both bounds are at 14 decimals too, whatever either source uses.
     pub fx_floor: Option<i128>,
     /// Highest rate `resolve_fx_shortfall` will convert at — the FX
     /// collar's cap (#421). Same units as `fx_floor`. A quote above the cap
@@ -1448,13 +1493,76 @@ pub struct OracleConfig {
     pub fx_cap: Option<i128>,
 }
 
+/// `OracleConfig`'s second source, with its fields known to be consistent.
+struct SecondSource {
+    oracle_contract: Address,
+    asset: ReflectorAsset,
+    max_divergence_bps: u32,
+}
+
+/// `OracleConfig`'s TWAP terms, with both known to be set.
+struct Twap {
+    records: u32,
+    window_secs: u64,
+}
+
+fn reflector_asset(
+    symbol: &Option<Symbol>,
+    address: &Option<Address>,
+) -> Result<ReflectorAsset, Error> {
+    match (symbol, address) {
+        (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
+        (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+        _ => Err(Error::InvalidOracleConfig),
+    }
+}
+
 impl OracleConfig {
     fn asset(&self) -> Result<ReflectorAsset, Error> {
-        match (&self.price_asset, &self.stellar_asset) {
-            (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
-            (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+        reflector_asset(&self.price_asset, &self.stellar_asset)
+    }
+
+    fn second_source(&self) -> Result<Option<SecondSource>, Error> {
+        let asset_overridden =
+            self.secondary_price_asset.is_some() || self.secondary_stellar_asset.is_some();
+        match (&self.secondary_oracle, self.max_divergence_bps) {
+            (Some(oracle_contract), Some(max_divergence_bps)) => Ok(Some(SecondSource {
+                oracle_contract: oracle_contract.clone(),
+                asset: if asset_overridden {
+                    reflector_asset(&self.secondary_price_asset, &self.secondary_stellar_asset)?
+                } else {
+                    self.asset()?
+                },
+                max_divergence_bps,
+            })),
+            (None, None) if !asset_overridden => Ok(None),
             _ => Err(Error::InvalidOracleConfig),
         }
+    }
+
+    fn twap(&self) -> Result<Option<Twap>, Error> {
+        match (self.twap_records, self.twap_window_secs) {
+            (Some(records), Some(window_secs)) => Ok(Some(Twap {
+                records,
+                window_secs,
+            })),
+            (None, None) => Ok(None),
+            _ => Err(Error::InvalidOracleConfig),
+        }
+    }
+
+    /// Whether a rate read under `self` means the same under `other`: same
+    /// sources, assets and averaging.
+    fn same_rate_terms(&self, other: &Self) -> bool {
+        // Everything but the age bound, the denomination and the collar, none
+        // of which is part of the rate: the recorded price is the raw one, and
+        // `resolve_fx_shortfall` collars it.
+        let mut other = other.clone();
+        other.max_age_secs = self.max_age_secs;
+        other.denominated_amount = self.denominated_amount;
+        other.fx_floor = self.fx_floor;
+        other.fx_cap = self.fx_cap;
+        *self == other
     }
 
     fn validate(&self) -> Result<(), Error> {
@@ -1474,6 +1582,22 @@ impl OracleConfig {
             }
         }
         self.asset()?;
+        if let Some(second) = self.second_source()? {
+            if second.oracle_contract == self.oracle_contract
+                || !(1..=10_000).contains(&second.max_divergence_bps)
+            {
+                return Err(Error::InvalidOracleConfig);
+            }
+        }
+        if let Some(twap) = self.twap()? {
+            let reach = self.max_age_secs.saturating_mul(u64::from(twap.records));
+            if !(2..=MAX_TWAP_RECORDS).contains(&twap.records)
+                || twap.window_secs == 0
+                || reach < twap.window_secs.div_ceil(2)
+            {
+                return Err(Error::InvalidOracleConfig);
+            }
+        }
         Ok(())
     }
 
@@ -1624,7 +1748,7 @@ pub struct OracleRate {
     /// fiat exchange rate oracle as of this writing) — not duplicated
     /// into `OracleConfig`, since it's a property of the oracle, not of
     /// this commitment, and callers can read it directly off the oracle
-    /// contract if they need it.
+    /// contract if they need it. Always 14 with a `secondary_oracle`.
     pub price: i128,
     /// The ledger timestamp the oracle recorded this quote at — already
     /// checked against `max_age_secs` by the time this is returned, but
@@ -3629,8 +3753,9 @@ impl EscrowContract {
     /// Only legal in `Status::Delivered` while `fx_resolved` is false.
     /// The new config is validated the same way `initialize` does
     /// (one asset, positive age and bounded denomination). Requires buyer
-    /// and cooperative to co-sign. Switching provider or asset discards the
-    /// previous delivery quote so it cannot be priced in the new units.
+    /// and cooperative to co-sign. Switching provider, asset, second source or
+    /// TWAP discards the previous delivery quote so it cannot be priced in the
+    /// new units.
     pub fn replace_oracle_config(env: Env, new_config: OracleConfig) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_replace_oracle_config(&env, &c)?;
@@ -3641,9 +3766,7 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::OracleConfig)
             .unwrap();
-        if old.oracle_contract != new_config.oracle_contract
-            || old.asset()? != new_config.asset()?
-        {
+        if !old.same_rate_terms(&new_config) {
             c.fx_recorded_price = 0;
             c.fx_recorded_timestamp = 0;
             c.fx_quote_stale = false;
@@ -3688,12 +3811,177 @@ impl EscrowContract {
     /// as `Option<PriceData>`, comes back as `Error::OracleUnavailable`
     /// instead of aborting the caller's whole invocation.
     fn read_oracle_rate(env: &Env, config: &OracleConfig) -> Result<OracleRate, Error> {
-        Self::read_sep40_rate(
-            env,
-            &config.oracle_contract,
-            &config.asset()?,
-            config.max_age_secs,
-        )
+        let primary = Self::read_fx_source(env, &config.oracle_contract, &config.asset()?, config);
+        let Some(second) = config.second_source()? else {
+            return primary;
+        };
+        let primary = primary.and_then(|r| Self::normalise_rate(env, &config.oracle_contract, r));
+        let secondary = Self::read_fx_source(env, &second.oracle_contract, &second.asset, config)
+            .and_then(|r| Self::normalise_rate(env, &second.oracle_contract, r));
+        match (primary, secondary) {
+            (Ok(a), Ok(b)) => Self::median_rate(a, b, second.max_divergence_bps),
+            (Ok(only), Err(_)) | (Err(_), Ok(only)) => Ok(only),
+            // Neither is usable. Staleness is the failure waiting cures, so
+            // report it if either source has it; otherwise the primary's.
+            (Err(_), Err(Error::OracleStale)) => Err(Error::OracleStale),
+            (Err(e), Err(_)) => Err(e),
+        }
+    }
+
+    /// One source's rate in that source's own decimals: its last price, or
+    /// its time-weighted average when TWAP terms are configured (#420).
+    fn read_fx_source(
+        env: &Env,
+        oracle_contract: &Address,
+        asset: &ReflectorAsset,
+        config: &OracleConfig,
+    ) -> Result<OracleRate, Error> {
+        match config.twap()? {
+            Some(twap) => {
+                Self::read_sep40_twap(env, oracle_contract, asset, config.max_age_secs, &twap)
+            }
+            None => Self::read_sep40_rate(env, oracle_contract, asset, config.max_age_secs),
+        }
+    }
+
+    fn read_oracle_decimals(env: &Env, oracle_contract: &Address) -> Result<u32, Error> {
+        match ReflectorPulseClient::new(env, oracle_contract).try_decimals() {
+            Ok(Ok(decimals)) => Ok(decimals),
+            Ok(Err(_)) | Err(_) => Err(Error::OracleUnavailable),
+        }
+    }
+
+    /// Rescales a source's rate to `DUAL_SOURCE_DECIMALS` (#419).
+    fn normalise_rate(
+        env: &Env,
+        oracle_contract: &Address,
+        rate: OracleRate,
+    ) -> Result<OracleRate, Error> {
+        let decimals = Self::read_oracle_decimals(env, oracle_contract)?;
+        let power = |exponent| {
+            10i128
+                .checked_pow(exponent)
+                .ok_or(Error::OracleConversionOutOfRange)
+        };
+        let price = match decimals.checked_sub(DUAL_SOURCE_DECIMALS) {
+            Some(excess) => rate.price / power(excess)?,
+            None => rate
+                .price
+                .checked_mul(power(DUAL_SOURCE_DECIMALS - decimals)?)
+                .ok_or(Error::OracleConversionOutOfRange)?,
+        };
+        // A price below the common scale's resolution floors to zero.
+        if price == 0 {
+            return Err(Error::OraclePriceInvalid);
+        }
+        Ok(OracleRate { price, ..rate })
+    }
+
+    /// Median of two same-scale rates, refusing if the gap exceeds
+    /// `max_divergence_bps` of the lower one (#419). Measuring against the
+    /// lower price makes the check independent of source order. The result
+    /// carries the older of the two timestamps.
+    fn median_rate(
+        a: OracleRate,
+        b: OracleRate,
+        max_divergence_bps: u32,
+    ) -> Result<OracleRate, Error> {
+        let low = a.price.min(b.price);
+        let gap = a.price.max(b.price) - low;
+        let scaled_gap = gap
+            .checked_mul(10_000)
+            .ok_or(Error::OracleConversionOutOfRange)?;
+        let allowed = low
+            .checked_mul(i128::from(max_divergence_bps))
+            .ok_or(Error::OracleConversionOutOfRange)?;
+        if scaled_gap > allowed {
+            return Err(Error::OraclePricesDiverged);
+        }
+        Ok(OracleRate {
+            price: low + gap / 2,
+            timestamp: a.timestamp.min(b.timestamp),
+        })
+    }
+
+    /// Time-weighted average of a source's recent records (#420).
+    ///
+    /// Each record's price holds from its own timestamp until the next newer
+    /// record (the newest one until now), so it is weighted by that span,
+    /// clipped to the window. Staleness applies per record: no price counts
+    /// for longer than `max_age_secs` after it was published, so a gap in the
+    /// history is left out of the average rather than filled by whichever
+    /// print happened to precede it. The newest record must itself be fresh,
+    /// and the counted spans must add up to at least half the window.
+    ///
+    /// Records must come newest first, as Reflector returns them; any other
+    /// order is refused as `OraclePriceInvalid`.
+    fn read_sep40_twap(
+        env: &Env,
+        oracle_contract: &Address,
+        price_asset: &ReflectorAsset,
+        max_age_secs: u64,
+        twap: &Twap,
+    ) -> Result<OracleRate, Error> {
+        let client = ReflectorPulseClient::new(env, oracle_contract);
+        let quotes = match client.try_prices(price_asset, &twap.records) {
+            Ok(Ok(quotes)) => quotes,
+            Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
+        }
+        .ok_or(Error::OraclePriceUnavailable)?;
+
+        let now = env.ledger().timestamp();
+        let window_start = now.saturating_sub(twap.window_secs);
+        let mut newest = None;
+        let mut held_until = now;
+        let mut weighted_sum = 0i128;
+        let mut covered = 0u64;
+        // `try_iter`: elements decode lazily, and `iter` would trap on one
+        // that isn't a `PriceData`.
+        for quote in quotes.try_iter().take(twap.records as usize) {
+            let quote = quote.map_err(|_| Error::OracleUnavailable)?;
+            if newest.is_none() {
+                Self::check_quote(&quote, now, max_age_secs)?;
+                newest = Some(quote.timestamp);
+            } else if quote.price <= 0 || quote.timestamp >= held_until {
+                return Err(Error::OraclePriceInvalid);
+            }
+            let from = quote.timestamp.max(window_start);
+            let until = held_until.min(quote.timestamp.saturating_add(max_age_secs));
+            // Zero when the price lapsed before the window opened.
+            let weight = until.saturating_sub(from);
+            weighted_sum = quote
+                .price
+                .checked_mul(i128::from(weight))
+                .and_then(|w| weighted_sum.checked_add(w))
+                .ok_or(Error::OracleConversionOutOfRange)?;
+            covered += weight;
+            held_until = quote.timestamp;
+            if held_until <= window_start {
+                break;
+            }
+        }
+        let timestamp = newest.ok_or(Error::OraclePriceUnavailable)?;
+        if covered < twap.window_secs.div_ceil(2) {
+            return Err(Error::OracleHistoryTooThin);
+        }
+        Ok(OracleRate {
+            price: weighted_sum / i128::from(covered),
+            timestamp,
+        })
+    }
+
+    /// The checks every quote used as a current price must pass.
+    fn check_quote(quote: &PriceData, now: u64, max_age_secs: u64) -> Result<(), Error> {
+        if quote.price <= 0 {
+            return Err(Error::OraclePriceInvalid);
+        }
+        if quote.timestamp > now {
+            return Err(Error::OracleTimestampInFuture);
+        }
+        if now - quote.timestamp > max_age_secs {
+            return Err(Error::OracleStale);
+        }
+        Ok(())
     }
 
     /// Shared SEP-40 read with a staleness bound, used both by the FX
@@ -3716,18 +4004,7 @@ impl EscrowContract {
             Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
         }
         .ok_or(Error::OraclePriceUnavailable)?;
-        if quote.price <= 0 {
-            return Err(Error::OraclePriceInvalid);
-        }
-
-        let now = env.ledger().timestamp();
-        if quote.timestamp > now {
-            return Err(Error::OracleTimestampInFuture);
-        }
-        let age = now - quote.timestamp;
-        if age > max_age_secs {
-            return Err(Error::OracleStale);
-        }
+        Self::check_quote(&quote, env.ledger().timestamp(), max_age_secs)?;
 
         Ok(OracleRate {
             price: quote.price,
@@ -4901,11 +5178,13 @@ impl EscrowContract {
         // `try_decimals`, not `decimals` (#245): `lastprice` just succeeded
         // above, but the oracle can still fail on this second call, and
         // that should also be a contract error rather than a host abort.
-        let oracle_decimals =
-            match ReflectorPulseClient::new(&env, &oracle_config.oracle_contract).try_decimals() {
-                Ok(Ok(decimals)) => decimals,
-                Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
-            };
+        // With two sources the rate is already normalised, and asking the
+        // primary here would let its outage block a secondary-only rate (#419).
+        let oracle_decimals = if oracle_config.secondary_oracle.is_some() {
+            DUAL_SOURCE_DECIMALS
+        } else {
+            Self::read_oracle_decimals(&env, &oracle_config.oracle_contract)?
+        };
         let token_decimals = token::Client::new(&env, &c.token).decimals();
 
         let ngn_owed = Self::bps_amount(oracle_config.denominated_amount, c.settlement_bps);
@@ -5000,7 +5279,8 @@ impl EscrowContract {
     /// `Commitment::fx_quote_stale`, which `get_commitment` surfaces to
     /// the API/indexers/UI.
     ///
-    /// Sets the flag when the quote is stale; clears it when a fresh
+    /// Sets the flag when the quote is stale (or two sources diverge, or a
+    /// TWAP window is too thinly covered); clears it when a fresh
     /// quote is read — so the flag self-corrects the moment Reflector
     /// publishes a fresh one, with no reverse transition to learn. A
     /// missing quote (`OraclePriceUnavailable`) propagates as an error
@@ -5058,7 +5338,11 @@ impl EscrowContract {
         let prev_stale = c.fx_quote_stale;
         match Self::read_oracle_rate(&env, &oracle_config) {
             Ok(_) => c.fx_quote_stale = false,
-            Err(Error::OracleStale) => c.fx_quote_stale = true,
+            // All three mean "wait for the oracle", not "misconfigured": the
+            // feeds can converge (#419) and history fills in (#420).
+            Err(Error::OracleStale | Error::OraclePricesDiverged | Error::OracleHistoryTooThin) => {
+                c.fx_quote_stale = true
+            }
             Err(e) => return Err(e),
         }
         let new_stale = c.fx_quote_stale;

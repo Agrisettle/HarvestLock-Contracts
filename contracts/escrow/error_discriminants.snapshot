@@ -121,3 +121,5 @@ PanelCommitmentMismatch = 102
 PanelVotingOpen = 103
 PanelNoRuling = 104
 PanelRulingPending = 105
+OraclePricesDiverged = 106
+OracleHistoryTooThin = 107

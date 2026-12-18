@@ -16,9 +16,9 @@
 # host-model figures for native Rust execution under the test env (hermetic,
 # no network), not testnet fee quotes — see docs/gas-costs.md.
 initialize cpu=235188 mem=126868 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2128
-get_oracle_config cpu=283744 mem=145645 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-oracle_rate cpu=299537 mem=157540 read_entries=4 write_entries=0 read_bytes=0 write_bytes=0
-replace_oracle_config cpu=445071 mem=201978 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2540
+get_oracle_config cpu=313331 mem=157091 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+oracle_rate cpu=320352 mem=168160 read_entries=4 write_entries=0 read_bytes=0 write_bytes=0
+replace_oracle_config cpu=481638 mem=216132 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2724
 set_allocation cpu=313766 mem=154943 read_entries=5 write_entries=2 read_bytes=0 write_bytes=372
 get_allocation cpu=270827 mem=141665 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 lock cpu=601795 mem=244887 read_entries=8 write_entries=4 read_bytes=92 write_bytes=2576
@@ -44,11 +44,11 @@ confirm_delivery cpu=427238 mem=175068 read_entries=5 write_entries=2 read_bytes
 fund_floor_topup cpu=629156 mem=248515 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2628
 expire_floor_topup_window cpu=865526 mem=293377 read_entries=7 write_entries=4 read_bytes=92 write_bytes=2780
 settle cpu=697470 mem=249900 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2552
-resolve_fx_shortfall cpu=579985 mem=250478 read_entries=6 write_entries=1 read_bytes=0 write_bytes=2396
-refresh_fx_quote_status cpu=463836 mem=199122 read_entries=4 write_entries=1 read_bytes=0 write_bytes=2396
-fund_fx_shortfall cpu=667383 mem=271160 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2916
-expire_fx_shortfall_window cpu=720334 mem=270735 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2844
-expire_fx_shortfall_with_bounty cpu=721176 mem=270831 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2844
+resolve_fx_shortfall cpu=607780 mem=263806 read_entries=6 write_entries=1 read_bytes=0 write_bytes=2580
+refresh_fx_quote_status cpu=491631 mem=212450 read_entries=4 write_entries=1 read_bytes=0 write_bytes=2580
+fund_fx_shortfall cpu=694247 mem=284488 read_entries=8 write_entries=4 read_bytes=0 write_bytes=3100
+expire_fx_shortfall_window cpu=747198 mem=284063 read_entries=6 write_entries=3 read_bytes=0 write_bytes=3028
+expire_fx_shortfall_with_bounty cpu=748040 mem=284159 read_entries=6 write_entries=3 read_bytes=0 write_bytes=3028
 cancel cpu=687729 mem=260103 read_entries=10 write_entries=5 read_bytes=0 write_bytes=2652
 set_cover cpu=359609 mem=172967 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2268
 get_cover cpu=182154 mem=111267 read_entries=1 write_entries=0 read_bytes=0 write_bytes=0
@@ -94,6 +94,6 @@ get_receivable cpu=263489 mem=137817 read_entries=3 write_entries=0 read_bytes=0
 revoke_receivable cpu=383816 mem=175696 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2200
 get_status cpu=238702 mem=126805 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 get_commitment cpu=303737 mem=132850 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-available_actions cpu=336759 mem=137736 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+available_actions cpu=339515 mem=137947 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 get_commitment_view cpu=306899 mem=133347 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-get_receivable_view cpu=271016 mem=129798 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+get_receivable_view cpu=269324 mem=129609 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0

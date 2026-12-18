@@ -213,12 +213,16 @@ fn publish_round(env: &Env, oracle: &reflector::Client, asset_indexes: &[u32], t
 
 /// `ROUNDS` identical rounds ending at `NOW`; leaves the ledger clock at `NOW`.
 fn publish_history(env: &Env, oracle: &reflector::Client, asset_indexes: &[u32]) {
-    for i in 0..ROUNDS {
+    publish_rounds(env, oracle, asset_indexes, ROUNDS);
+}
+
+fn publish_rounds(env: &Env, oracle: &reflector::Client, asset_indexes: &[u32], rounds: u64) {
+    for i in 0..rounds {
         publish_round(
             env,
             oracle,
             asset_indexes,
-            NOW - (ROUNDS - 1 - i) * RESOLUTION_SECS,
+            NOW - (rounds - 1 - i) * RESOLUTION_SECS,
         );
     }
     env.ledger().set_timestamp(NOW);
@@ -256,8 +260,13 @@ fn reflector_live(env: &Env) -> OracleUnderTest {
 /// The most expensive successful read: all nine assets in every round, and
 /// the escrow quotes the last one.
 fn reflector_full_round(env: &Env) -> OracleUnderTest {
+    reflector_full_rounds(env, ROUNDS)
+}
+
+/// The same with a history of `rounds` rounds, which `prices` does depend on.
+fn reflector_full_rounds(env: &Env, rounds: u64) -> OracleUnderTest {
     let (id, client) = deploy_reflector(env);
-    publish_history(env, &client, &ALL_ASSETS);
+    publish_rounds(env, &client, &ALL_ASSETS, rounds);
     OracleUnderTest {
         id,
         price_asset: "XAU",
@@ -282,6 +291,32 @@ fn escrow_at_delivered(
     oracle: &OracleUnderTest,
     build: EscrowBuild,
 ) -> EscrowContractClient<'static> {
+    escrow_with(env, &single_source(env, oracle), build)
+}
+
+fn single_source(env: &Env, oracle: &OracleUnderTest) -> OracleConfig {
+    OracleConfig {
+        oracle_contract: oracle.id.clone(),
+        price_asset: Some(Symbol::new(env, oracle.price_asset)),
+        stellar_asset: None,
+        max_age_secs: MAX_AGE_SECS,
+        denominated_amount: DENOMINATED,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
+    }
+}
+
+fn escrow_with(
+    env: &Env,
+    config: &OracleConfig,
+    build: EscrowBuild,
+) -> EscrowContractClient<'static> {
     let buyer = Address::generate(env);
     let terms = Terms::default();
 
@@ -301,15 +336,7 @@ fn escrow_at_delivered(
         &sac.address(),
         &commitment_terms(env, &terms),
         &test_meta(&env),
-        &Some(OracleConfig {
-            oracle_contract: oracle.id.clone(),
-            price_asset: Some(Symbol::new(env, oracle.price_asset)),
-            stellar_asset: None,
-            max_age_secs: MAX_AGE_SECS,
-            denominated_amount: DENOMINATED,
-            fx_floor: None,
-            fx_cap: None,
-        }),
+        &Some(config.clone()),
         &None,
     );
     contract.lock();
@@ -382,13 +409,13 @@ fn direct<R>(
 
 fn print_table(rows: &[Row]) {
     println!(
-        "\n{:<46} {:>11} {:>10} {:>6} {:>7} {:>8}",
+        "\n{:<54} {:>11} {:>10} {:>6} {:>7} {:>8}",
         "call / oracle", "cpu_insns", "mem_bytes", "reads", "writes", "w_bytes"
     );
     for r in rows {
         let s = r.sample;
         println!(
-            "{:<46} {:>11} {:>10} {:>6} {:>7} {:>8}",
+            "{:<54} {:>11} {:>10} {:>6} {:>7} {:>8}",
             r.label, s.cpu, s.mem, s.read_entries, s.write_entries, s.write_bytes
         );
     }
@@ -532,6 +559,123 @@ fn fx_path_cost_real_reflector_vs_mock() {
     assert_headroom(&rows);
 }
 
+/// What the escrow's TWAP assumes about `prices` (#420), checked against the
+/// deployed binary: newest first, seconds, and a skipped round simply absent.
+#[test]
+fn prices_come_newest_first_and_leave_gaps_out() {
+    let env = fresh_env();
+    let (id, oracle) = deploy_reflector(&env);
+    for i in (0..5).rev() {
+        // The round 3 intervals back quotes GBP only.
+        let asset = u32::from(i == 3);
+        publish_round(&env, &oracle, &[asset], NOW - i * RESOLUTION_SECS);
+    }
+    let timestamps = |records: u32| -> std::vec::Vec<u64> {
+        oracle
+            .prices(&asset(&env, "EUR"), &records)
+            .unwrap()
+            .iter()
+            .map(|q| q.timestamp)
+            .collect()
+    };
+    assert_eq!(
+        timestamps(5),
+        [0, 1, 2, 4].map(|i| NOW - i * RESOLUTION_SECS),
+        "newest first, the skipped round missing"
+    );
+    // This binary answers with one record more than it was asked for, which is
+    // why the escrow itself stops at `twap_records`.
+    assert_eq!(timestamps(2).len(), 3);
+
+    let reflector = OracleUnderTest {
+        id,
+        price_asset: "EUR",
+    };
+    let config = OracleConfig {
+        twap_records: Some(5),
+        twap_window_secs: Some(4 * RESOLUTION_SECS),
+        ..single_source(&env, &reflector)
+    };
+    let escrow = escrow_with(&env, &config, EscrowBuild::Native);
+    assert_eq!(escrow.oracle_rate().price, PRICE);
+}
+
+/// Cost of a second source (#419) and of averaging 5 or 12 records (#420),
+/// against the same real binary. `resolve` is measured on its dearest path:
+/// a live read, because no rate was recorded at delivery.
+///
+/// The history length matters. `prices` walks back round by round until it has
+/// enough records, so when the feed has fewer (a new or patchy feed) it keeps
+/// walking through empty rounds. "short history" has exactly 12 rounds, which
+/// is one too few for N=12 here (see `prices_come_newest_first_and_leave_gaps_out`).
+fn fx_extras(build: EscrowBuild) -> std::vec::Vec<Row> {
+    let mut rows = std::vec::Vec::new();
+    for (name, sources, records, rounds) in [
+        ("1 source, last", 1, 0, 2 * ROUNDS),
+        ("2 sources, last", 2, 0, 2 * ROUNDS),
+        ("1 source, N=5", 1, 5, 2 * ROUNDS),
+        ("1 source, N=12", 1, 12, 2 * ROUNDS),
+        ("2 sources, N=5", 2, 5, 2 * ROUNDS),
+        ("2 sources, N=12", 2, 12, 2 * ROUNDS),
+        ("2 sources, N=12, short history", 2, 12, ROUNDS),
+    ] {
+        let env = fresh_env();
+        let oracle = reflector_full_rounds(&env, rounds);
+        let mut config = single_source(&env, &oracle);
+        if sources == 2 {
+            config.secondary_oracle = Some(reflector_full_rounds(&env, rounds).id);
+            config.max_divergence_bps = Some(100);
+        }
+        if records > 0 {
+            config.twap_records = Some(records);
+            // The oldest of N rounds is N - 1 intervals back.
+            config.twap_window_secs = Some(u64::from(records - 1) * RESOLUTION_SECS);
+        }
+        let escrow = escrow_with(&env, &config, build);
+        let (rate, sample) = measure(&env, || escrow.oracle_rate());
+        assert_eq!((rate.price, rate.timestamp), (PRICE, NOW), "{name}");
+        rows.push(Row {
+            label: format!("oracle_rate          / {name}"),
+            sample,
+        });
+
+        // Changing the TWAP discards the rate recorded at delivery; the round
+        // trip leaves the config as measured above.
+        let mut other = config.clone();
+        other.twap_records = Some(2);
+        other.twap_window_secs = Some(1);
+        escrow.replace_oracle_config(&other);
+        escrow.replace_oracle_config(&config);
+        assert_eq!(escrow.get_commitment().fx_recorded_price, 0);
+        let ((), sample) = measure(&env, || escrow.resolve_fx_shortfall());
+        assert!(escrow.get_commitment().fx_resolved);
+        rows.push(Row {
+            label: format!("resolve_fx_shortfall / {name}"),
+            sample,
+        });
+    }
+    rows
+}
+
+#[test]
+fn fx_cost_of_second_source_and_twap() {
+    let mut rows = fx_extras(EscrowBuild::Native);
+    // The oracle's own share.
+    for (records, rounds) in [(5, 2 * ROUNDS), (12, 2 * ROUNDS), (12, ROUNDS)] {
+        let env = fresh_env();
+        let reflector = reflector_full_rounds(&env, rounds);
+        let client = reflector::Client::new(&env, &reflector.id);
+        let asset = asset(&env, reflector.price_asset);
+        let (_, sample) = measure(&env, || client.prices(&asset, &records));
+        rows.push(Row {
+            label: format!("Reflector.prices / N={records}, {rounds} rounds"),
+            sample,
+        });
+    }
+    print_table(&rows);
+    assert_headroom(&rows);
+}
+
 /// Opt-in: the same comparison with the **escrow also running as WASM**, the
 /// closest this suite gets to a production invocation. Skipped unless
 /// `ESCROW_WASM` names a release build, so plain `cargo test` stays hermetic
@@ -564,6 +708,8 @@ fn fx_path_cost_with_escrow_as_wasm() {
         escrow,
         reflector_full_round,
     ));
+
+    rows.extend(fx_extras(escrow));
 
     print_table(&rows);
     assert_headroom(&rows);

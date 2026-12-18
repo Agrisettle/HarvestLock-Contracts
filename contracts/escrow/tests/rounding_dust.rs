@@ -245,6 +245,12 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
             // 200 fiat units x 1.75 = 350 settlement units, well over the
             // 199 escrowed, so resolution finds a real shortfall.
             denominated_amount: 200,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
             fx_floor: None,
             fx_cap: None,
         }),

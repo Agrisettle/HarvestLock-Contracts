@@ -131,6 +131,16 @@ struct MatrixCase {
 }
 
 impl MatrixCase {
+    /// The error `resolve_fx_shortfall` refuses with, if it does. Staleness is
+    /// checked per source, before the two are compared.
+    fn refusal(self) -> Option<Error> {
+        match (self.staleness, self.divergence) {
+            (MatrixStaleness::Stale, _) => Some(Error::OracleStale),
+            (_, MatrixDivergence::Divergent) => Some(Error::OraclePricesDiverged),
+            _ => None,
+        }
+    }
+
     fn row(self) -> String {
         let source = match self.source {
             MatrixSource::Fiat => "fiat",
@@ -152,9 +162,9 @@ impl MatrixCase {
             MatrixCollar::None => "none",
             MatrixCollar::Active => "active",
         };
-        let (error, event) = match self.staleness {
-            MatrixStaleness::Fresh => ("—", "fx_resolved"),
-            MatrixStaleness::Stale => ("OracleStale", "—"),
+        let (error, event) = match self.refusal() {
+            None => ("—".into(), "fx_resolved"),
+            Some(error) => (format!("{error:?}"), "—"),
         };
         format!(
             "| {source} | {staleness} | {divergence} | {peg} | {collar} | Delivered | {error} | {event} |"
@@ -458,6 +468,12 @@ fn build_with_collar(
             },
             max_age_secs,
             denominated_amount,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
             fx_floor: collar.map(|(floor, _)| floor),
             fx_cap: collar.map(|(_, cap)| cap),
         }),
@@ -624,22 +640,32 @@ fn oracle_fault_matrix_covers_sources_staleness_and_exact_outcomes() {
             oracle_addr: oracle_id,
             oracle: Some(oracle),
         };
+        // Divergence axis (#419): a second source, on a 1% bound.
+        let second_id = s.env().register(faulty_oracle::FaultyOracle, ());
+        faulty_oracle::FaultyOracleClient::new(s.env(), &second_id).set_quote(
+            &match case.divergence {
+                MatrixDivergence::Aligned => FRESH_PRICE,
+                MatrixDivergence::Divergent => FRESH_PRICE * 11 / 10,
+            },
+            &s.w.now(),
+        );
         if matches!(case.staleness, MatrixStaleness::Stale) {
             s.w.advance(MAX_AGE + 1);
         }
         peg_oracle.set_quote(&peg_quote, &s.w.env.ledger().timestamp());
         s.w.drive_to_delivered();
+        // Adding the second source (#419) discards the rate recorded at
+        // delivery, so resolution reads both sources live.
+        let mut config = s.w.contract.get_oracle_config().unwrap();
+        config.secondary_oracle = Some(second_id);
+        config.max_divergence_bps = Some(100);
+        s.w.contract.replace_oracle_config(&config);
 
-        match case.staleness {
-            MatrixStaleness::Fresh => s.w.contract.resolve_fx_shortfall(),
-            MatrixStaleness::Stale => {
-                assert_eq!(
-                    s.w.contract.try_resolve_fx_shortfall(),
-                    Err(Ok(Error::OracleStale)),
-                    "{case:?}"
-                )
-            }
-        }
+        let outcome = match s.w.contract.try_resolve_fx_shortfall() {
+            Ok(_) => None,
+            Err(e) => Some(e.expect("a contract error, not a host abort")),
+        };
+        assert_eq!(outcome, case.refusal(), "{case:?}");
 
         let events =
             s.w.env
@@ -648,23 +674,12 @@ fn oracle_fault_matrix_covers_sources_staleness_and_exact_outcomes() {
                 .filter_by_contract(&s.w.contract.address)
                 .events()
                 .len();
-        assert_eq!(
-            events,
-            match case.staleness {
-                MatrixStaleness::Fresh => 1,
-                MatrixStaleness::Stale => 0,
-            },
-            "{case:?}"
-        );
+        assert_eq!(events, usize::from(case.refusal().is_none()), "{case:?}");
 
         let c = s.w.contract.get_commitment();
         assert_eq!(c.status, Status::Delivered, "{case:?}");
-        assert_eq!(
-            c.fx_resolved,
-            matches!(case.staleness, MatrixStaleness::Fresh),
-            "{case:?}"
-        );
-        if matches!(case.staleness, MatrixStaleness::Fresh) {
+        assert_eq!(c.fx_resolved, case.refusal().is_none(), "{case:?}");
+        if case.refusal().is_none() {
             // 500_000 at 1.75 = 875_000; capped at 0.875 = 437_500. Either
             // way the 700_000 remainder covers what is still owed.
             let expected = match case.collar {
@@ -688,7 +703,9 @@ fn oracle_fault_matrix_covers_sources_staleness_and_exact_outcomes() {
 #[test]
 fn oracle_fault_matrix_is_documented() {
     let path = format!("{}/../../docs/fx.md", env!("CARGO_MANIFEST_DIR"));
-    let docs = std::fs::read_to_string(path).expect("read docs/fx.md");
+    let docs = std::fs::read_to_string(path)
+        .expect("read docs/fx.md")
+        .replace("\r\n", "\n");
     assert!(
         docs.contains(&matrix_table()),
         "docs/fx.md must contain the generated oracle fault matrix"
