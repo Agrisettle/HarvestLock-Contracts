@@ -87,6 +87,8 @@ file explains what the code means, not what it does.
 | 54 | `DisallowedDisputeOutcome` | `arbiter_rule` requested a `RulingOutcome` that is not in the allowed outcome set for the active dispute's `DisputeReason`. |
 | 55 | `PredecessorNotSettled` | `initialize_rollover` (or factory `rollover`) was given a `previous_escrow` that is self-referential, uninitialized, unreachable, or not in terminal `Status::Settled`. |
 | 56 | `RolloverPartyMismatch` | `initialize_rollover` (or factory `rollover`) was called with a `buyer` or `cooperative` address that does not match the settled predecessor commitment. |
+| 88 | `OraclePricesDiverged` | Both configured oracle sources are usable but differ by more than `oracle_config.max_divergence_bps`; settlement waits until they agree. |
+| 89 | `OracleHistoryTooThin` | The oracle's records cover less than half of `oracle_config.twap_window_secs`; wait for more rounds to be published. |
 
 ---
 

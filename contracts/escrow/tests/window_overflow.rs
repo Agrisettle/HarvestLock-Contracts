@@ -311,6 +311,12 @@ impl Case {
                 stellar_asset: None,
                 max_age_secs: ORACLE_MAX_AGE,
                 denominated_amount: ORACLE_DENOMINATED,
+                secondary_oracle: None,
+                secondary_price_asset: None,
+                secondary_stellar_asset: None,
+                max_divergence_bps: None,
+                twap_records: None,
+                twap_window_secs: None,
             }),
             &None,
         );

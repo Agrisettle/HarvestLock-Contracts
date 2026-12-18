@@ -107,6 +107,51 @@ clients before using the new interface. Older contracts still require
 their original encoders. Choose a provider whose base matches the intended
 settlement units. Selecting the feed does not convert between bases.
 
+#### Second source (#419)
+
+| Field | Meaning |
+| --- | --- |
+| `secondary_oracle` | Another SEP-40 contract quoting the same currency pair. Must differ from `oracle_contract`. |
+| `max_divergence_bps` | `1..=10_000`. Required with `secondary_oracle`, refused without it. |
+| `secondary_price_asset` / `secondary_stellar_asset` | At most one, only if the second source names the asset differently. With neither, the primary's asset is used. |
+
+`max_age_secs` applies to both sources. Both must quote in the same base; the
+contract cannot check that.
+
+| Sources | Rate |
+| --- | --- |
+| Both usable, gap within `max_divergence_bps` of the lower price | Median of the two, i.e. their midpoint, with the older timestamp |
+| Both usable, gap larger | `OraclePricesDiverged`; nothing resolves until they agree |
+| One usable (the other stale, down, unquoted or returning nonsense) | The usable one, alone |
+| Neither usable | `OracleStale` if either is stale, otherwise the primary's error |
+
+In the third row no divergence check is possible, so the protection is only as
+good as the surviving source. The alternative, refusing, would let either
+oracle's outage block settlement.
+
+Each price is rescaled from its own oracle's `decimals()` to 14 decimals before
+comparison, so `oracle_rate`, `fx_recorded_price` and the `FxResolved` rate are
+always at 14 decimals when `secondary_oracle` is set.
+
+#### Time-weighted rate (#420)
+
+Setting both `twap_records` (`2..=12`) and `twap_window_secs` (> 0) replaces
+each source's `lastprice` with an average over `prices(asset, twap_records)`.
+Each record's price is weighted by the time it was in force inside the window,
+up to the next record and for at most `max_age_secs`. A gap in the history
+therefore drops out instead of adding weight to the print before it.
+
+- The newest record must be no older than `max_age_secs` (`OracleStale`).
+- Less than half of `twap_window_secs` covered is `OracleHistoryTooThin`.
+- A non-positive price, or records not ordered newest first, is
+  `OraclePriceInvalid`.
+- Choose them so that `(twap_records - 1) * oracle resolution` is about
+  `twap_window_secs`. Terms that could never cover half the window
+  (`twap_records * max_age_secs`) are refused as `InvalidOracleConfig`.
+
+With both options set, each source is averaged first and the averages compared.
+All six fields may be absent on input, which means single source and last price.
+
 ### 3. `replace_oracle_config`
 
 ```json
@@ -122,7 +167,7 @@ settlement units. Selecting the feed does not convert between bases.
 }
 ```
 
-*Replaces a broken oracle configuration (#215), e.g. an unreachable oracle contract. Only legal in `Delivered` while `fx_resolved` is false, and only on a commitment that already has an oracle configured. The new config must specify exactly one asset, a positive quote age limit and a denomination in `1..=MAX_DENOMINATED_AMOUNT`. A change of provider or asset clears the old delivery quote and staleness flag. Resolution then reads the new feed. Keeping both preserves the recorded rate. Requires both the buyer's and the cooperative's auth. Emits `OracleConfigReplaced`.*
+*Replaces a broken oracle configuration (#215), e.g. an unreachable oracle contract. Only legal in `Delivered` while `fx_resolved` is false, and only on a commitment that already has an oracle configured. The new config must specify exactly one asset, a positive quote age limit and a denomination in `1..=MAX_DENOMINATED_AMOUNT`. A change of provider, asset, second-source or TWAP terms clears the old delivery quote and staleness flag. Resolution then reads the new configuration. Changing only `max_age_secs` or `denominated_amount` preserves the recorded rate. Requires both the buyer's and the cooperative's auth. Emits `OracleConfigReplaced`.*
 
 ### 4. `oracle_rate`
 
@@ -131,7 +176,7 @@ settlement units. Selecting the feed does not convert between bases.
   "name": "oracle_rate",
   "args": [],
   "returns": "Result<OracleRate, Error>",
-  "errors": ["OracleNotConfigured", "OraclePriceUnavailable", "OracleStale", "OracleTimestampInFuture"],
+  "errors": ["OracleNotConfigured", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleStale", "OracleTimestampInFuture", "OracleConversionOutOfRange", "OraclePricesDiverged", "OracleHistoryTooThin"],
   "state_transition": null,
   "auth_requirement": "permissionless"
 }
@@ -426,7 +471,7 @@ settlement units. Selecting the feed does not convert between bases.
   "name": "resolve_fx_shortfall",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxAlreadyResolved", "OracleNotConfigured", "OracleTimestampInFuture"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxAlreadyResolved", "OracleNotConfigured", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleStale", "OracleTimestampInFuture", "OracleConversionOutOfRange", "OraclePricesDiverged", "OracleHistoryTooThin"],
   "state_transition": null,
   "auth_requirement": "permissionless"
 }
@@ -447,7 +492,7 @@ settlement units. Selecting the feed does not convert between bases.
 }
 ```
 
-*Stale-quote probe (#1). Runs the same oracle read `resolve_fx_shortfall` would and records the result in `Commitment::fx_quote_stale`: `true` when the quote is too old (`OracleStale` is recorded, not returned), `false` when it is fresh. Emits `FxQuoteStaleChanged` only when the flag changes. Other oracle failures are returned as errors so callers can see why settlement is stuck.*
+*Stale-quote probe (#1). Runs the same oracle read `resolve_fx_shortfall` would and records the result in `Commitment::fx_quote_stale`: `true` when the quote is too old, two sources diverge (#419) or a TWAP window is too thinly covered (#420) (`OracleStale` is recorded, not returned), `false` when it is fresh. Emits `FxQuoteStaleChanged` only when the flag changes. Other oracle failures are returned as errors so callers can see why settlement is stuck.*
 
 *Informational only: no guard reads the flag, and `resolve_fx_shortfall` still checks staleness itself. Only legal in `Delivered` on an oracle-configured commitment whose FX step hasn't been resolved yet. Permissionless: it moves no funds, grants nothing and takes no outcome parameter.*
 
@@ -1396,7 +1441,7 @@ settlement units. Selecting the feed does not convert between bases.
 | Auth-gated | 39 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
 | Permissionless | 40 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
-| Error variants | 85 distinct `Error` variants across all methods |
+| Error variants | 88 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

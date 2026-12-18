@@ -297,6 +297,12 @@ fn build_with(
             stellar_asset: None,
             max_age_secs,
             denominated_amount,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
         }),
         &None,
     );

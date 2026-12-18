@@ -105,6 +105,12 @@ impl Fixture {
             // Big enough to create an FX shortfall after a full delivery, so
             // the fund/expire-shortfall states are reachable.
             denominated_amount: 2_000_000_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
         };
 
         let escrow_id = env.register(EscrowContract, ());
@@ -533,6 +539,12 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                     stellar_asset: None,
                     max_age_secs: args.max_age_secs,
                     denominated_amount: args.denominated_amount,
+                    secondary_oracle: None,
+                    secondary_price_asset: None,
+                    secondary_stellar_asset: None,
+                    max_divergence_bps: None,
+                    twap_records: None,
+                    twap_window_secs: None,
                 };
                 f.escrow
                     .try_replace_oracle_config(&new_config)

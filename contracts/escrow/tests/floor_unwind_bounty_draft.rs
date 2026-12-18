@@ -412,6 +412,12 @@ fn floor_price_topup_on_confirm_claim_reclaim_and_fx() {
         stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: TOTAL_AMOUNT,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
     };
     contract.initialize(
         &buyer,

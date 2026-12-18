@@ -178,6 +178,12 @@ pub struct OracleConfig {
     pub stellar_asset: Option<Address>,
     pub max_age_secs: u64,
     pub denominated_amount: i128,
+    pub secondary_oracle: Option<Address>,
+    pub secondary_price_asset: Option<Symbol>,
+    pub secondary_stellar_asset: Option<Address>,
+    pub max_divergence_bps: Option<u32>,
+    pub twap_records: Option<u32>,
+    pub twap_window_secs: Option<u64>,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::CommitmentMeta`.
@@ -546,6 +552,12 @@ mod test {
             stellar_asset: None,
             max_age_secs: 300,
             denominated_amount: 500_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
         };
         let theirs = harvestlock_escrow::OracleConfig {
             oracle_contract,
@@ -553,6 +565,12 @@ mod test {
             stellar_asset: None,
             max_age_secs: 300,
             denominated_amount: 500_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
         };
         assert_eq!(xdr(&env, &Some(ours)), xdr(&env, &Some(theirs)));
     }

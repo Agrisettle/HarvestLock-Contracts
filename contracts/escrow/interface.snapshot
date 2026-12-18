@@ -81,9 +81,11 @@ error Error::NotAParty = 35
 error Error::NotInitialized = 2
 error Error::NotYetOpened = 7
 error Error::OracleConversionOutOfRange = 44
+error Error::OracleHistoryTooThin = 89
 error Error::OracleNotConfigured = 25
 error Error::OraclePriceInvalid = 40
 error Error::OraclePriceUnavailable = 26
+error Error::OraclePricesDiverged = 88
 error Error::OracleStale = 27
 error Error::OracleTimestampInFuture = 45
 error Error::OracleUnavailable = 46
@@ -337,9 +339,15 @@ struct EscalationConfig.arbiter: Address
 struct EscalationConfig.negotiation_window_secs: u64
 struct OracleConfig.denominated_amount: i128
 struct OracleConfig.max_age_secs: u64
+struct OracleConfig.max_divergence_bps: Option<u32>
 struct OracleConfig.oracle_contract: Address
 struct OracleConfig.price_asset: Option<Symbol>
+struct OracleConfig.secondary_oracle: Option<Address>
+struct OracleConfig.secondary_price_asset: Option<Symbol>
+struct OracleConfig.secondary_stellar_asset: Option<Address>
 struct OracleConfig.stellar_asset: Option<Address>
+struct OracleConfig.twap_records: Option<u32>
+struct OracleConfig.twap_window_secs: Option<u64>
 struct OracleRate.price: i128
 struct OracleRate.timestamp: u64
 struct PendingWithdrawal.amount: i128

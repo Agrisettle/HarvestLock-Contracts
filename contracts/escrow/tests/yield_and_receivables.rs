@@ -752,6 +752,12 @@ fn yielding_with_oracle(recipient: YieldRecipient) -> Y {
             stellar_asset: None,
             max_age_secs: u64::MAX / 4,
             denominated_amount: 1_000_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
         }),
         &None,
     );
