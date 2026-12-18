@@ -89,6 +89,9 @@ pub struct CommitmentTerms {
     pub delivery_window_secs: u64,
     pub contracted_quantity: u32,
     pub grade_price_bps: Vec<u32>,
+    pub floor_price_per_unit: i128,
+    pub caller_bounty_bps: u32,
+    pub draft_expiry_secs: u64,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::TrancheView`.
@@ -114,6 +117,9 @@ pub struct CommitmentTranches {
 pub struct CommitmentFunding {
     pub remainder_deadline: u64,
     pub remainder_funded: bool,
+    pub floor_topup_amount: i128,
+    pub floor_topup_funded: bool,
+    pub floor_topup_deadline: u64,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::CommitmentDelivery`.
@@ -467,6 +473,9 @@ mod test {
             delivery_window_secs: 120 * 24 * 60 * 60,
             contracted_quantity: 1_000,
             grade_price_bps: Vec::from_array(env, [10_000u32, 9_000, 7_500]),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         }
     }
 
@@ -500,6 +509,9 @@ mod test {
             delivery_window_secs: t.delivery_window_secs,
             contracted_quantity: t.contracted_quantity,
             grade_price_bps: t.grade_price_bps,
+            floor_price_per_unit: t.floor_price_per_unit,
+            caller_bounty_bps: t.caller_bounty_bps,
+            draft_expiry_secs: t.draft_expiry_secs,
         }
     }
 

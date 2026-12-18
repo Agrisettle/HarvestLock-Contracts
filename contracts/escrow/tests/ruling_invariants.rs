@@ -128,6 +128,7 @@ impl RulingFixture {
             delivery_window_secs: 120 * 24 * 60 * 60,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: common::GRADE_PRICE_BPS,
+            ..Terms::default()
         };
 
         let escrow_id = env.register(EscrowContract, ());

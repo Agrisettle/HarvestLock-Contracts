@@ -42,3 +42,8 @@ commitment_created topics=[Symbol(commitment_created)] data=Map({Symbol(meta): M
 dispute_escalated topics=[Symbol(dispute_escalated), Address, Vec([Symbol(NonDelivery)])] data=Map({Symbol(escalated_at): U64(3601)})
 dispute_ruled topics=[Symbol(dispute_ruled), Address, Vec([Symbol(Payment)])] data=Map({Symbol(buyer_amount): I128(0,400000), Symbol(coop_amount): I128(0,600000), Symbol(outcome): Vec([Symbol(SplitFunds)]), Symbol(target_status): Vec([Symbol(Settled)])})
 escrow_rolled_over topics=[Symbol(escrow_rolled_over), Address, Address] data=Map({Symbol(buyer): Address, Symbol(cooperative): Address})
+floor_topup_required topics=[Symbol(floor_topup_required)] data=Map({Symbol(amount): I128(0,50000), Symbol(deadline): U64(604800)})
+floor_topup_funded topics=[Symbol(floor_topup_funded)] data=Map({Symbol(amount): I128(0,50000), Symbol(from): Address})
+cancelled_with_unwind topics=[Symbol(cancelled_with_unwind)] data=Map({Symbol(claimed_advances): I128(0,150000), Symbol(returned_escrow): I128(0,200000), Symbol(unwind): Vec([Symbol(RepaidByDate), U64(1700000000)])})
+caller_bounty_paid topics=[Symbol(caller_bounty_paid), Symbol(exp_rem)] data=Map({Symbol(amount): I128(0,1000), Symbol(caller): Address})
+draft_expired topics=[Symbol(draft_expired)] data=Map({Symbol(allocation_released): Bool(true), Symbol(draft_deadline): U64(86400)})

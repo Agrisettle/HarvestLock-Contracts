@@ -44,7 +44,7 @@ Each method entry has the following fields:
     { "name": "price_index_config", "type": "Option<PriceIndexConfig>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidOracleConfig", "InvalidPriceIndexConfig"],
+  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -66,6 +66,9 @@ document all use the same field names:
 | `delivery_window_secs` | `u64` | how long after creation the cooperative has to reach `Delivered`; `> 0` |
 | `contracted_quantity` | `u32` | contracted quantity in caller-defined units; `> 0` |
 | `grade_price_bps` | `Vec<u32>` | grade -> price multiplier schedule; non-empty, at most `MAX_GRADE_ENTRIES` entries, every entry `<= 10_000` |
+| `floor_price_per_unit` | `i128` | minimum guaranteed payout per delivered unit in settlement-token units regardless of grade (#451); `0` = disabled, must be in `0..=total_amount` |
+| `caller_bounty_bps` | `u32` | caller bounty in basis points paid out of swept balances on permissionless terminal expiry calls (#453); `0` = disabled, capped at `MAX_CALLER_BOUNTY_BPS` (`100`) |
+| `draft_expiry_secs` | `u64` | optional lifetime in seconds for an unlocked `Draft` commitment (#454); `0` = no expiry |
 
 Before #270 these eight terms were positional arguments. Three adjacent
 `u64` windows and two adjacent `u32` bps values meant a swap type-checked and
@@ -177,7 +180,7 @@ values it reads without renaming a single field.
   "name": "lock",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "LockAfterDeliveryDeadline"],
+  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -392,7 +395,7 @@ values it reads without renaming a single field.
   "name": "settle",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded"],
   "state_transition": { "from": "Delivered", "to": "Settled" },
   "auth_requirement": "permissionless"
 }
@@ -980,7 +983,7 @@ values it reads without renaming a single field.
     { "name": "oracle_config", "type": "Option<OracleConfig>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["AlreadyInitialized", "ZeroAmount", "AmountTooLarge", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidOracleConfig", "PredecessorNotSettled", "RolloverPartyMismatch"],
+  "errors": ["AlreadyInitialized", "ZeroAmount", "AmountTooLarge", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "PredecessorNotSettled", "RolloverPartyMismatch"],
   "state_transition": { "from": "Draft", "to": "Draft" },
   "auth_requirement": "buyer_and_cooperative"
 }
@@ -1103,14 +1106,160 @@ values it reads without renaming a single field.
 
 ---
 
+### 66. `expire_draft`
+
+```json
+{
+  "name": "expire_draft",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "DraftExpiryNotSet", "DraftNotExpired"],
+  "state_transition": { "from": "Draft", "to": "Cancelled" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless Draft expiry (#454): closes an unlocked `Draft` strictly after `draft_deadline` (`now > draft_deadline`), removes any pre-lock `DataKey::Allocation` persistent entry, transitions `Draft -> Cancelled`, and emits `StatusChanged` and `DraftExpired`. No funds move.*
+
+---
+
+### 67. `expire_remainder_with_bounty`
+
+```json
+{
+  "name": "expire_remainder_with_bounty",
+  "args": [
+    { "name": "caller", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "RemainderAlreadyFunded", "RemainderWindowNotPassed", "InvalidBountyRecipient"],
+  "state_transition": { "from": "ReadyForDelivery", "to": "Defaulted" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless buyer-default expiry with optional caller bounty (#453): identical guard and transition to `expire_remainder_window`, paying `caller_bounty_bps` (<= 100 bps) of the swept balance to `caller` and the rest to the cooperative.*
+
+---
+
+### 68. `expire_delivery_with_bounty`
+
+```json
+{
+  "name": "expire_delivery_with_bounty",
+  "args": [
+    { "name": "caller", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "DeliveryGraceWindowNotPassed", "InvalidBountyRecipient"],
+  "state_transition": { "from": "Locked|Advance1Released|CheckpointPassed|Advance2Released|ReadyForDelivery", "to": "Forfeited" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless forfeiture fallback with optional caller bounty (#453): identical guard (`now > delivery_deadline + remainder_window_secs`) and transition to `expire_delivery_window`, paying `caller_bounty_bps` of the swept balance to `caller` and the rest to the buyer.*
+
+---
+
+### 69. `fund_floor_topup`
+
+```json
+{
+  "name": "fund_floor_topup",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "NoFloorTopup", "FloorTopupAlreadyFunded", "FloorTopupWindowPassed"],
+  "state_transition": null,
+  "auth_requirement": "buyer"
+}
+```
+
+*Buyer funds the floor-price top-up owed at settlement (#451). Deadline-inclusive (`now <= floor_topup_deadline`). Emits `FloorTopupFunded`.*
+
+---
+
+### 70. `expire_floor_topup_window`
+
+```json
+{
+  "name": "expire_floor_topup_window",
+  "args": [
+    { "name": "caller", "type": "Option<Address>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "NoFloorTopup", "FloorTopupAlreadyFunded", "FloorTopupWindowNotPassed", "InvalidBountyRecipient"],
+  "state_transition": { "from": "Delivered", "to": "Defaulted" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless buyer-default expiry when a floor-price top-up goes unfunded strictly past `floor_topup_deadline` (#451, #453). Sweeps escrow to the cooperative (paying optional `caller_bounty_bps` to `caller` when `Some`) and transitions `Delivered -> Defaulted`.*
+
+---
+
+### 71. `expire_fx_shortfall_with_bounty`
+
+```json
+{
+  "name": "expire_fx_shortfall_with_bounty",
+  "args": [
+    { "name": "caller", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "FxNotResolved", "NoFxShortfall", "FxShortfallAlreadyFunded", "FxShortfallWindowNotPassed", "InvalidBountyRecipient"],
+  "state_transition": { "from": "Delivered", "to": "Defaulted" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless FX-shortfall buyer-default expiry with optional caller bounty (#453): identical guard and transition to `expire_fx_shortfall_window`, paying `caller_bounty_bps` of the swept balance to `caller` and the rest to the cooperative.*
+
+---
+
+### 72. `cancel_with_unwind`
+
+```json
+{
+  "name": "cancel_with_unwind",
+  "args": [
+    { "name": "unwind", "type": "UnwindTerms" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "InvalidUnwindTerms"],
+  "state_transition": { "from": "Draft|Locked|Advance1Released|CheckpointPassed|Advance2Released|ReadyForDelivery", "to": "Cancelled" },
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Mutual cancellation with the PRD §7 defined unwind schedule (#452): requires buyer and cooperative auth, records `UnwindTerms` (`Forgiven`, `OffsetAgainstSuccessor(Address)`, or `RepaidByDate(u64)`), returns remaining escrow to the buyer, sets `Cancelled` (no reputation penalty), and emits `CancelledWithUnwind`.*
+
+---
+
+### 73. `get_unwind_terms`
+
+```json
+{
+  "name": "get_unwind_terms",
+  "args": [],
+  "returns": "Result<Option<UnwindTerms>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view returning the `UnwindTerms` recorded by `cancel_with_unwind`, or `None` if not cancelled with unwind terms (#452).*
+
+---
+
 ## Summary
 
-| Total Methods | 65 public methods |
+| Total Methods | 73 public methods |
 |---|---|
-| Auth-gated | 34 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 31 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 22 methods declare a `state_transition`, 19 are read-only views |
-| Error variants | 72 distinct `Error` variants across all methods |
+| Auth-gated | 36 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 37 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
+| Error variants | 84 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

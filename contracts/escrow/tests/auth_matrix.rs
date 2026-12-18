@@ -287,6 +287,9 @@ fn initialize_requires_exactly_buyer() {
             delivery_window_secs: 120 * 24 * 60 * 60,
             contracted_quantity: 1_000,
             grade_price_bps: soroban_sdk::Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -580,6 +583,9 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             delivery_window_secs: 120 * 24 * 60 * 60,
             contracted_quantity: 1_000,
             grade_price_bps: soroban_sdk::Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &test_meta(&env),
         &Some(oracle_config),
@@ -797,6 +803,9 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: soroban_sdk::Vec::from_array(&w.env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &None,
     );
@@ -820,4 +829,124 @@ fn new_views_require_no_auth() {
     let _ = w.env.auths();
     let _ = w.contract.get_dispute_context();
     assert_exact_signers(&w.env, &w.contract.address, &[], "get_dispute_context");
+}
+
+#[test]
+fn cancel_with_unwind_requires_exactly_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    drive_to_locked(&w);
+    let _ = w.env.auths();
+    w.contract
+        .cancel_with_unwind(&harvestlock_escrow::UnwindTerms::Forgiven);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "cancel_with_unwind",
+    );
+}
+
+#[test]
+fn get_unwind_terms_requires_no_auth() {
+    let w = world(1_500, 2_000);
+    let _ = w.env.auths();
+    let _ = w.contract.get_unwind_terms();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_unwind_terms");
+}
+
+#[test]
+fn expire_draft_is_permissionless() {
+    let w = common::world_with_terms(common::Terms::default().draft_expiry_secs(100));
+    let deadline = w.contract.get_commitment().draft_deadline;
+    w.set_time(deadline + 1);
+    let _ = w.env.auths();
+    w.contract.expire_draft();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "expire_draft");
+}
+
+#[test]
+fn bounty_expiry_methods_are_permissionless() {
+    // expire_remainder_with_bounty
+    let w = common::world_with_terms(common::Terms::default().caller_bounty_bps(50));
+    drive_to_ready_for_delivery(&w);
+    w.advance(WINDOW + 1);
+    let keeper = Address::generate(&w.env);
+    let _ = w.env.auths();
+    w.contract.expire_remainder_with_bounty(&keeper);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[],
+        "expire_remainder_with_bounty",
+    );
+
+    // expire_delivery_with_bounty
+    let w2 = common::world_with_terms(common::Terms::default().caller_bounty_bps(50));
+    drive_to_locked(&w2);
+    w2.advance(DELIVERY_WINDOW + WINDOW + 1);
+    let keeper2 = Address::generate(&w2.env);
+    let _ = w2.env.auths();
+    w2.contract.expire_delivery_with_bounty(&keeper2);
+    assert_exact_signers(
+        &w2.env,
+        &w2.contract.address,
+        &[],
+        "expire_delivery_with_bounty",
+    );
+}
+
+#[test]
+fn fund_floor_topup_requires_buyer_and_expire_floor_topup_window_is_permissionless() {
+    // Reclaim tranche 1 (150k), claim tranche 2 (150k), fund remainder (700k).
+    // Floor = 900/unit * 1000 = 900k => floor_owed = 750k vs 700k balance => 50k topup.
+    let w = common::world_with_terms(
+        common::Terms::default()
+            .advances(1_500, 1_500)
+            .floor_price_per_unit(900),
+    );
+    w.token_admin.mint(&w.buyer, &100_000);
+    w.contract.lock();
+    w.contract.release_advance_1();
+    let d1 = w.contract.get_commitment().advance1_deadline;
+    w.set_time(d1 + 1);
+    w.contract.reclaim_advance_1();
+    w.contract.mark_checkpoint();
+    w.contract.release_advance_2();
+    w.contract.claim_advance_2();
+    w.contract.ready_for_delivery();
+    w.contract.fund_remainder();
+    w.contract.confirm_delivery(&CONTRACTED_QUANTITY, &2);
+    let _ = w.env.auths();
+    w.contract.fund_floor_topup();
+    assert_exact_signers(&w.env, &w.contract.address, &[&w.buyer], "fund_floor_topup");
+
+    // Permissionless expiry of floor topup window
+    let w2 = common::world_with_terms(
+        common::Terms::default()
+            .advances(1_500, 1_500)
+            .floor_price_per_unit(900)
+            .caller_bounty_bps(50),
+    );
+    w2.contract.lock();
+    w2.contract.release_advance_1();
+    let d1 = w2.contract.get_commitment().advance1_deadline;
+    w2.set_time(d1 + 1);
+    w2.contract.reclaim_advance_1();
+    w2.contract.mark_checkpoint();
+    w2.contract.release_advance_2();
+    w2.contract.claim_advance_2();
+    w2.contract.ready_for_delivery();
+    w2.contract.fund_remainder();
+    w2.contract.confirm_delivery(&CONTRACTED_QUANTITY, &2);
+    let dl = w2.contract.get_commitment().floor_topup_deadline;
+    w2.set_time(dl + 1);
+    let keeper = Address::generate(&w2.env);
+    let _ = w2.env.auths();
+    w2.contract.expire_floor_topup_window(&Some(keeper));
+    assert_exact_signers(
+        &w2.env,
+        &w2.contract.address,
+        &[],
+        "expire_floor_topup_window",
+    );
 }

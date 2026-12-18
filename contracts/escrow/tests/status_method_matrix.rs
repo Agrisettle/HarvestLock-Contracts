@@ -674,6 +674,20 @@ fn assert_all_mutators_blocked(w: &World) {
         w.contract.try_reassign_buyer(&nb),
         Err(Ok(Error::InvalidState))
     );
+    assert_eq!(w.contract.try_expire_draft(), Err(Ok(Error::InvalidState)));
+    assert_eq!(
+        w.contract.try_fund_floor_topup(),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract.try_expire_floor_topup_window(&None),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract
+            .try_cancel_with_unwind(&harvestlock_escrow::UnwindTerms::Forgiven),
+        Err(Ok(Error::InvalidState))
+    );
     assert_eq!(
         w.contract
             .try_configure_arbiter(&harvestlock_escrow::EscalationConfig {
@@ -843,17 +857,21 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
     // Functions with a direct `Error::InvalidState` guard in their body.
     let direct_gated = [
         "fn lock(",
+        "fn expire_draft(",
         "fn mark_checkpoint(",
         "fn ready_for_delivery(",
         "fn fund_remainder(",
         "fn expire_remainder_window(",
         "fn reclaim_on_nondelivery(",
         "fn confirm_delivery(",
+        "fn fund_floor_topup(",
+        "fn expire_floor_topup_window(",
         "fn settle(",
         "fn resolve_fx_shortfall(",
         "fn fund_fx_shortfall(",
         "fn expire_fx_shortfall_window(",
         "fn cancel(",
+        "fn cancel_with_unwind(",
         "fn reassign_buyer(",
         "fn flag_dispute(",
         "fn add_evidence(",

@@ -99,6 +99,7 @@ const PUBLIC_METHODS: &[&str] = &[
     "set_allocation",
     "get_allocation",
     "lock",
+    "expire_draft",
     "release_advance_1",
     "claim_advance_1",
     "reclaim_advance_1",
@@ -109,15 +110,22 @@ const PUBLIC_METHODS: &[&str] = &[
     "ready_for_delivery",
     "fund_remainder",
     "expire_remainder_window",
+    "expire_remainder_with_bounty",
     "reclaim_on_nondelivery",
     "expire_delivery_window",
+    "expire_delivery_with_bounty",
     "confirm_delivery",
+    "fund_floor_topup",
+    "expire_floor_topup_window",
     "settle",
     "resolve_fx_shortfall",
     "refresh_fx_quote_status",
     "fund_fx_shortfall",
     "expire_fx_shortfall_window",
+    "expire_fx_shortfall_with_bounty",
     "cancel",
+    "cancel_with_unwind",
+    "get_unwind_terms",
     "reassign_buyer",
     "flag_dispute",
     "flag_dispute_with_reason",
@@ -455,6 +463,9 @@ fn scene(with_oracle: bool) -> Scene {
         delivery_window_secs: DELIVERY_WINDOW,
         contracted_quantity: CONTRACTED_QUANTITY,
         grade_price_bps: OnChainVec::from_array(&env, GRADE_PRICE_BPS),
+        floor_price_per_unit: 0,
+        caller_bounty_bps: 0,
+        draft_expiry_secs: 0,
     };
     contract.initialize(
         &buyer,
@@ -554,6 +565,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: OnChainVec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -602,6 +616,54 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
     {
         let s = scene(false);
         rec.measure(&s, "lock", || s.contract.lock());
+    }
+    {
+        let env = fresh_env();
+        env.mock_all_auths();
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let warehouse = Address::generate(&env);
+        let token_admin = Address::generate(&env);
+        let token_address = env
+            .register_stellar_asset_contract_v2(token_admin)
+            .address();
+        let contract_id = env.register(EscrowContract, ());
+        let contract = EscrowContractClient::new(&env, &contract_id);
+        let terms = CommitmentTerms {
+            total_amount: TOTAL_AMOUNT,
+            advance1_bps: ADVANCE1_BPS,
+            advance2_bps: ADVANCE2_BPS,
+            claim_window_secs: WINDOW,
+            remainder_window_secs: REMAINDER_WINDOW,
+            delivery_window_secs: DELIVERY_WINDOW,
+            contracted_quantity: CONTRACTED_QUANTITY,
+            grade_price_bps: OnChainVec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 100,
+        };
+        contract.initialize(
+            &buyer,
+            &cooperative,
+            &warehouse,
+            &token_address,
+            &terms,
+            &test_meta(&env),
+            &None,
+            &None,
+        );
+        env.ledger().set_timestamp(101);
+        let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
+        let s = Scene {
+            env: env.clone(),
+            contract,
+            token_admin: token_admin_client,
+            buyer: buyer.clone(),
+            cooperative: cooperative.clone(),
+            stranger: cooperative,
+            oracle: None,
+        };
+        rec.measure(&s, "expire_draft", || s.contract.expire_draft());
     }
     {
         let s = scene(false);
@@ -664,6 +726,15 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
     }
     {
         let s = scene(false);
+        s.to_ready_for_delivery();
+        s.advance(REMAINDER_WINDOW + 1);
+        let caller = s.stranger.clone();
+        rec.measure(&s, "expire_remainder_with_bounty", || {
+            s.contract.expire_remainder_with_bounty(&caller)
+        });
+    }
+    {
+        let s = scene(false);
         s.to_locked();
         s.advance(DELIVERY_WINDOW + 1);
         rec.measure(&s, "reclaim_on_nondelivery", || {
@@ -678,6 +749,15 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             s.contract.expire_delivery_window()
         });
     }
+    {
+        let s = scene(false);
+        s.to_locked();
+        s.advance(DELIVERY_WINDOW + REMAINDER_WINDOW + 1);
+        let caller = s.stranger.clone();
+        rec.measure(&s, "expire_delivery_with_bounty", || {
+            s.contract.expire_delivery_with_bounty(&caller)
+        });
+    }
 
     // --- delivery and settlement -------------------------------------------
     {
@@ -685,6 +765,127 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         s.to_remainder_funded();
         rec.measure(&s, "confirm_delivery", || {
             s.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0)
+        });
+    }
+    {
+        let env = fresh_env();
+        env.mock_all_auths();
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let warehouse = Address::generate(&env);
+        let token_admin = Address::generate(&env);
+        let token_address = env
+            .register_stellar_asset_contract_v2(token_admin)
+            .address();
+        token::StellarAssetClient::new(&env, &token_address).mint(&buyer, &(TOTAL_AMOUNT * 2));
+        let contract_id = env.register(EscrowContract, ());
+        let contract = EscrowContractClient::new(&env, &contract_id);
+        let terms = CommitmentTerms {
+            total_amount: TOTAL_AMOUNT,
+            advance1_bps: ADVANCE1_BPS,
+            advance2_bps: ADVANCE2_BPS,
+            claim_window_secs: WINDOW,
+            remainder_window_secs: REMAINDER_WINDOW,
+            delivery_window_secs: DELIVERY_WINDOW,
+            contracted_quantity: CONTRACTED_QUANTITY,
+            grade_price_bps: OnChainVec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 900,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
+        };
+        contract.initialize(
+            &buyer,
+            &cooperative,
+            &warehouse,
+            &token_address,
+            &terms,
+            &test_meta(&env),
+            &None,
+            &None,
+        );
+        contract.lock();
+        contract.release_advance_1();
+        env.ledger().set_timestamp(WINDOW + 1);
+        contract.reclaim_advance_1();
+        contract.mark_checkpoint();
+        contract.release_advance_2();
+        contract.claim_advance_2();
+        contract.ready_for_delivery();
+        contract.fund_remainder();
+        contract.confirm_delivery(&CONTRACTED_QUANTITY, &2);
+        let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
+        let s = Scene {
+            env: env.clone(),
+            contract,
+            token_admin: token_admin_client,
+            buyer: buyer.clone(),
+            cooperative: cooperative.clone(),
+            stranger: cooperative,
+            oracle: None,
+        };
+        rec.measure(&s, "fund_floor_topup", || s.contract.fund_floor_topup());
+    }
+    {
+        let env = fresh_env();
+        env.mock_all_auths();
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let warehouse = Address::generate(&env);
+        let token_admin = Address::generate(&env);
+        let token_address = env
+            .register_stellar_asset_contract_v2(token_admin)
+            .address();
+        token::StellarAssetClient::new(&env, &token_address).mint(&buyer, &(TOTAL_AMOUNT * 2));
+        let contract_id = env.register(EscrowContract, ());
+        let contract = EscrowContractClient::new(&env, &contract_id);
+        let terms = CommitmentTerms {
+            total_amount: TOTAL_AMOUNT,
+            advance1_bps: ADVANCE1_BPS,
+            advance2_bps: ADVANCE2_BPS,
+            claim_window_secs: WINDOW,
+            remainder_window_secs: REMAINDER_WINDOW,
+            delivery_window_secs: DELIVERY_WINDOW,
+            contracted_quantity: CONTRACTED_QUANTITY,
+            grade_price_bps: OnChainVec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 900,
+            caller_bounty_bps: 50,
+            draft_expiry_secs: 0,
+        };
+        contract.initialize(
+            &buyer,
+            &cooperative,
+            &warehouse,
+            &token_address,
+            &terms,
+            &test_meta(&env),
+            &None,
+            &None,
+        );
+        contract.lock();
+        contract.release_advance_1();
+        env.ledger().set_timestamp(WINDOW + 1);
+        contract.reclaim_advance_1();
+        contract.mark_checkpoint();
+        contract.release_advance_2();
+        contract.claim_advance_2();
+        contract.ready_for_delivery();
+        contract.fund_remainder();
+        contract.confirm_delivery(&CONTRACTED_QUANTITY, &2);
+        let dl = contract.get_commitment().floor_topup_deadline;
+        env.ledger().set_timestamp(dl + 1);
+        let caller = Address::generate(&env);
+        let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
+        let s = Scene {
+            env: env.clone(),
+            contract,
+            token_admin: token_admin_client,
+            buyer: buyer.clone(),
+            cooperative: cooperative.clone(),
+            stranger: caller.clone(),
+            oracle: None,
+        };
+        rec.measure(&s, "expire_floor_topup_window", || {
+            s.contract.expire_floor_topup_window(&Some(caller))
         });
     }
     {
@@ -723,12 +924,31 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             s.contract.expire_fx_shortfall_window()
         });
     }
+    {
+        let s = scene(true);
+        s.to_delivered();
+        s.contract.resolve_fx_shortfall();
+        s.advance(REMAINDER_WINDOW + 1);
+        let caller = s.stranger.clone();
+        rec.measure(&s, "expire_fx_shortfall_with_bounty", || {
+            s.contract.expire_fx_shortfall_with_bounty(&caller)
+        });
+    }
 
     // --- mutual unwind, novation, and the dispute freeze --------------------
     {
         let s = scene(false);
         s.to_locked();
         rec.measure(&s, "cancel", || s.contract.cancel());
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        rec.measure(&s, "cancel_with_unwind", || {
+            s.contract
+                .cancel_with_unwind(&harvestlock_escrow::UnwindTerms::Forgiven)
+        });
+        rec.measure(&s, "get_unwind_terms", || s.contract.get_unwind_terms());
     }
     {
         let s = scene(false);
@@ -805,6 +1025,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: OnChainVec::from_array(&s.env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(

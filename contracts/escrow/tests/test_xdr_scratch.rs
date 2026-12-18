@@ -88,6 +88,9 @@ fn test_generate_xdr_fixtures() {
         delivery_window_secs: 10368000,
         contracted_quantity: 1000,
         grade_price_bps: grade_prices.clone(),
+        floor_price_per_unit: 0,
+        caller_bounty_bps: 0,
+        draft_expiry_secs: 0,
     };
 
     let args_with_oracle: [Val; 8] = [
@@ -225,6 +228,12 @@ fn test_generate_xdr_fixtures() {
             agreement_hash: soroban_sdk::BytesN::from_array(&env, &[7u8; 32]),
         },
         previous_escrow: None,
+        floor_price_per_unit: 0,
+        floor_topup_amount: 0,
+        floor_topup_funded: false,
+        floor_topup_deadline: 0,
+        caller_bounty_bps: 0,
+        draft_deadline: 0,
     };
     let scval_commitment = ScVal::try_from_val(
         &env,

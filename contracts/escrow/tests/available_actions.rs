@@ -137,6 +137,9 @@ fn oracle_world(denominated_amount: i128) -> World {
             delivery_window_secs: DELIVERY_WINDOW,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -492,6 +495,12 @@ fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
     ));
     v.push_back(act(
         &w.env,
+        "cancel_with_unwind",
+        AuthParty::BuyerAndCooperative,
+        none(),
+    ));
+    v.push_back(act(
+        &w.env,
         "reassign_buyer",
         AuthParty::BuyerCooperativeAndNewBuyer,
         none(),
@@ -551,6 +560,10 @@ enum Call {
     FundFx,
     ExpireFx,
     Cancel,
+    CancelWithUnwind,
+    ExpireDraft,
+    FundFloorTopup,
+    ExpireFloorTopup,
     Reassign,
     ReassignOperator,
     ConfigureArbiter,
@@ -592,6 +605,10 @@ impl Call {
             Call::FundFx => "fund_fx_shortfall",
             Call::ExpireFx => "expire_fx_shortfall_window",
             Call::Cancel => "cancel",
+            Call::CancelWithUnwind => "cancel_with_unwind",
+            Call::ExpireDraft => "expire_draft",
+            Call::FundFloorTopup => "fund_floor_topup",
+            Call::ExpireFloorTopup => "expire_floor_topup_window",
             Call::Reassign => "reassign_buyer",
             Call::ReassignOperator => "reassign_operator",
             Call::ConfigureArbiter => "configure_arbiter",
@@ -658,6 +675,13 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         Call::FundFx => outcome(w.contract.try_fund_fx_shortfall()),
         Call::ExpireFx => outcome(w.contract.try_expire_fx_shortfall_window()),
         Call::Cancel => outcome(w.contract.try_cancel()),
+        Call::CancelWithUnwind => outcome(
+            w.contract
+                .try_cancel_with_unwind(&harvestlock_escrow::UnwindTerms::Forgiven),
+        ),
+        Call::ExpireDraft => outcome(w.contract.try_expire_draft()),
+        Call::FundFloorTopup => outcome(w.contract.try_fund_floor_topup()),
+        Call::ExpireFloorTopup => outcome(w.contract.try_expire_floor_topup_window(&None)),
         Call::Reassign => {
             let new_buyer = Address::generate(&w.env);
             outcome(w.contract.try_reassign_buyer(&new_buyer))

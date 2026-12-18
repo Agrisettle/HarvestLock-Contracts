@@ -32,13 +32,14 @@
 
 use harvestlock_escrow::{
     AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
-    BuyerReassigned, CommitmentCreated, CommitmentMeta, DeliveryConfirmed, DisputeEnded,
-    DisputeEscalated, DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled,
-    DisputeSplitSettled, EscrowContract, EscrowRolledOver, EvidenceAdded, FxQuoteStaleChanged,
+    BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta,
+    DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged, DisputeOutcome,
+    DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
+    EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
     FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
     ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed,
-    TrancheReclaimed, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
-    YieldRecipient,
+    TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
+    YieldLossRealized, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -387,7 +388,49 @@ fn every_event_matches_the_committed_snapshot() {
                 previous_escrow: party.clone(),
                 new_escrow: new_party.clone(),
                 buyer: party.clone(),
-                cooperative: new_party,
+                cooperative: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            FloorTopupRequired {
+                amount: 50_000,
+                deadline: 604_800,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            FloorTopupFunded {
+                from: party.clone(),
+                amount: 50_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CancelledWithUnwind {
+                unwind: UnwindTerms::RepaidByDate(1_700_000_000),
+                claimed_advances: 150_000,
+                returned_escrow: 200_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CallerBountyPaid {
+                reason: symbol_short!("exp_rem"),
+                caller: new_party,
+                amount: 1_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DraftExpired {
+                draft_deadline: 86_400,
+                allocation_released: true,
             },
         ),
     ];
