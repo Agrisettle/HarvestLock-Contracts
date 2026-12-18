@@ -38,3 +38,4 @@ withdrawal_pending topics=[Symbol(withdrawal_pending), Symbol(adv_claim)] data=M
 yield_loss_realized topics=[Symbol(yield_loss_realized)] data=Map({Symbol(bearer): Vec([Symbol(Cooperative)]), Symbol(loss): I128(0,20000), Symbol(unabsorbed): I128(0,0)})
 receivable_assigned topics=[Symbol(receivable_assigned), Address, Address] data=Map({Symbol(amount_cap): I128(0,400000)})
 receivable_revoked topics=[Symbol(receivable_revoked), Address, Address] data=Map({Symbol(paid): I128(0,0)})
+commitment_created topics=[Symbol(commitment_created)] data=Map({Symbol(meta): Map({Symbol(agreement_hash): Bytes(<32 bytes>), Symbol(crop): Symbol(MAIZE), Symbol(region): Symbol(KADUNA), Symbol(season): U32(2026)})})

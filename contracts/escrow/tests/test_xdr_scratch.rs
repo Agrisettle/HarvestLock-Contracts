@@ -1,4 +1,6 @@
-use harvestlock_escrow::{AllocationMember, CommitmentTerms, OracleConfig, Status};
+use harvestlock_escrow::{
+    AllocationMember, CommitmentMeta, CommitmentTerms, OracleConfig, PriceIndexConfig, Status,
+};
 use soroban_sdk::xdr::{Limits, ScVal, WriteXdr};
 use soroban_sdk::{
     testutils::Ledger as _, Address, Env, IntoVal, String, Symbol, TryFromVal, Val, Vec as SdkVec,
@@ -65,6 +67,12 @@ fn test_generate_xdr_fixtures() {
         max_age_secs: 300,
         denominated_amount: 500000,
     };
+    let meta = CommitmentMeta {
+        crop: Symbol::new(&env, "MAIZE"),
+        region: Symbol::new(&env, "KADUNA"),
+        season: 2026,
+        agreement_hash: soroban_sdk::BytesN::from_array(&env, &[7u8; 32]),
+    };
 
     let grade_prices = SdkVec::from_array(&env, [10000u32, 9000u32, 7500u32]);
 
@@ -82,13 +90,15 @@ fn test_generate_xdr_fixtures() {
         grade_price_bps: grade_prices.clone(),
     };
 
-    let args_with_oracle: [Val; 6] = [
+    let args_with_oracle: [Val; 8] = [
         buyer.clone().into_val(&env),
         cooperative.clone().into_val(&env),
         warehouse.clone().into_val(&env),
         token.clone().into_val(&env),
         terms.clone().into_val(&env),
+        meta.clone().into_val(&env),
         Some(oracle_config.clone()).into_val(&env),
+        Option::<PriceIndexConfig>::None.into_val(&env),
     ];
     let b64_with: std::vec::Vec<std::string::String> = args_with_oracle
         .iter()
@@ -110,13 +120,15 @@ fn test_generate_xdr_fixtures() {
     // ------------------------------------------------------------------
     // 2. Full initialize argument vector, WITHOUT oracle_config.
     // ------------------------------------------------------------------
-    let args_without: [Val; 6] = [
+    let args_without: [Val; 8] = [
         buyer.clone().into_val(&env),
         cooperative.clone().into_val(&env),
         warehouse.clone().into_val(&env),
         token.clone().into_val(&env),
         terms.clone().into_val(&env),
+        meta.clone().into_val(&env),
         Option::<OracleConfig>::None.into_val(&env),
+        Option::<PriceIndexConfig>::None.into_val(&env),
     ];
     let b64_without: std::vec::Vec<std::string::String> = args_without
         .iter()
@@ -206,6 +218,12 @@ fn test_generate_xdr_fixtures() {
         dispute_pre_status: Status::Draft,
         dispute_deadline: 0,
         dispute_count: 0,
+        meta: CommitmentMeta {
+            crop: Symbol::new(&env, "MAIZE"),
+            region: Symbol::new(&env, "KADUNA"),
+            season: 2026,
+            agreement_hash: soroban_sdk::BytesN::from_array(&env, &[7u8; 32]),
+        },
     };
     let scval_commitment = ScVal::try_from_val(
         &env,

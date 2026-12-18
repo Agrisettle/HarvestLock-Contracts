@@ -92,7 +92,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "53752"
+                        "u64": "39405"
                       }
                     },
                     {
@@ -134,7 +134,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "33789"
+                        "u64": "99674"
                       }
                     },
                     {
@@ -147,6 +147,43 @@
                     }
                   ]
                 },
+                {
+                  "map": [
+                    {
+                      "key": {
+                        "symbol": "agreement_hash"
+                      },
+                      "val": {
+                        "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "crop"
+                      },
+                      "val": {
+                        "symbol": "MAIZE"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "region"
+                      },
+                      "val": {
+                        "symbol": "KADUNA"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "season"
+                      },
+                      "val": {
+                        "u32": 2026
+                      }
+                    }
+                  ]
+                },
+                "void",
                 "void"
               ]
             }
@@ -211,9 +248,9 @@
     []
   ],
   "ledger": {
-    "protocol_version": 29,
+    "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 613356449983,
+    "timestamp": 377842204591,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -387,7 +424,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "613356449983"
+                              "u64": "377842204592"
                             }
                           },
                           {
@@ -419,7 +456,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "613356449983"
+                              "u64": "377842204592"
                             }
                           },
                           {
@@ -443,7 +480,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "53752"
+                              "u64": "39405"
                             }
                           },
                           {
@@ -467,7 +504,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "613356388448"
+                              "u64": "377842122637"
                             }
                           },
                           {
@@ -483,7 +520,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "613356588448"
+                              "u64": "377842322637"
                             }
                           },
                           {
@@ -606,6 +643,47 @@
                           },
                           {
                             "key": {
+                              "symbol": "meta"
+                            },
+                            "val": {
+                              "map": [
+                                {
+                                  "key": {
+                                    "symbol": "agreement_hash"
+                                  },
+                                  "val": {
+                                    "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "crop"
+                                  },
+                                  "val": {
+                                    "symbol": "MAIZE"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "region"
+                                  },
+                                  "val": {
+                                    "symbol": "KADUNA"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "season"
+                                  },
+                                  "val": {
+                                    "u32": 2026
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "remainder_deadline"
                             },
                             "val": {
@@ -625,7 +703,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "33789"
+                              "u64": "99674"
                             }
                           },
                           {

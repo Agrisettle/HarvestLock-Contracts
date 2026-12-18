@@ -21,6 +21,7 @@
 mod common;
 
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW, GRADE_PRICE_BPS, WINDOW};
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig,
 };
@@ -286,6 +287,8 @@ fn initialize_requires_exactly_buyer() {
             contracted_quantity: 1_000,
             grade_price_bps: soroban_sdk::Vec::from_array(&env, GRADE_PRICE_BPS),
         },
+        &test_meta(&env),
+        &None,
         &None,
     );
     assert_exact_signers(&env, &contract_id, &[&buyer], "initialize");
@@ -577,7 +580,9 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             contracted_quantity: 1_000,
             grade_price_bps: soroban_sdk::Vec::from_array(&env, GRADE_PRICE_BPS),
         },
+        &test_meta(&env),
         &Some(oracle_config),
+        &None,
     );
 
     let w = World {

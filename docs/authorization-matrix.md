@@ -18,10 +18,9 @@ full matrix.
 
 ## TL;DR
 
-- 33 public functions, 5 authorization shapes, **zero un-gated
-  fund-moving paths**: 13 single-party gates, 8 permissionless state
-  changes, 4 multi-party mutual actions, 1 caller-authenticated flag,
-  7 no-auth views.
+- 40 public functions, 5 authorization shapes, **zero un-gated
+  fund-moving paths**: 21 auth-gated calls and 19 permissionless calls
+  (9 permissionless state changes + 10 no-auth views).
 - **Permissionless is deliberate, and safe by construction** — a
   permissionless call can only complete a check the deal already fixed at
   lock-in (a deadline lapsed, both tranches resolved, FX comparison
@@ -49,6 +48,7 @@ calls no `require_auth()` at all.
 | `lock` | **Buyer** | §8 — deposit of the advance tranches happens "on lock-in". |
 | `release_advance_1` | **Permissionless** | §8 tranche 1 — merely opens the claim window; can't move funds. |
 | `claim_advance_1` | **Cooperative** | §8 — the tranche-1 entitlement holder claims it. |
+| `claim_all_open_tranches` | **Cooperative** | #457 batch helper — same cooperative auth as the individual claims, asked once for the whole batch. Never requires a sponsor or relayer signature (#458). |
 | `reclaim_advance_1` | **Buyer** | §8 — "expiring back to the buyer if unclaimed within N days". |
 | `mark_checkpoint` | **Warehouse operator** | §8 tranche 2 — "on mid-season checkpoint attestation". |
 | `release_advance_2` | **Permissionless** | §8 tranche 2 — opens the claim window; can't move funds. |
@@ -83,10 +83,12 @@ calls no `require_auth()` at all.
 | `assign_receivable` | **Cooperative + lender** | Assigns the cooperative's terminal payouts to `lender` up to `amount_cap` (#432). The buyer is notified by event, not asked: its own payouts are untouched. |
 | `revoke_receivable` | **Cooperative + lender** | Revocation only with the lender's consent (#432). |
 | `get_yield_config`, `get_yield_state`, `get_receivable` | **None (views)** | Read-only (#429–#432). |
-| `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
+| `claim_all_open_tranches` | **Cooperative** | #457 — claims every open, unclaimed tranche in one call; once, for the whole batch. |
+| `get_oracle_config`, `get_metadata`, `get_price_index_config`, `get_price_index_base`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256, schema version 3 since #456); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. `get_metadata` (#456), `get_price_index_config` and `get_price_index_base` (#455) expose the new stored config and snapshot. |
 
 Auth internals worth knowing when reading the code: `claim_advance_1/2`
-route through the private `claim_tranche` (cooperative auth) and
+and `claim_all_open_tranches` route through the private `claim_tranche` /
+`claim_tranche_inner` path (cooperative auth) and
 `reclaim_advance_1/2` through `reclaim_tranche` (buyer auth), so the
 matrix reads the site of enforcement, not the public wrapper.
 `require_once_each` deduplicates — if two named roles share one address,

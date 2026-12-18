@@ -39,16 +39,18 @@ Each method entry has the following fields:
     { "name": "warehouse_operator", "type": "Address" },
     { "name": "token", "type": "Address" },
     { "name": "terms", "type": "CommitmentTerms" },
-    { "name": "oracle_config", "type": "Option<OracleConfig>" }
+    { "name": "meta", "type": "CommitmentMeta" },
+    { "name": "oracle_config", "type": "Option<OracleConfig>" },
+    { "name": "price_index_config", "type": "Option<PriceIndexConfig>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidOracleConfig"],
+  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidOracleConfig", "InvalidPriceIndexConfig"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
 ```
 
-*Creates the commitment in `Draft`. No funds move yet. Requires the buyer's auth.*
+*Creates the commitment in `Draft`. No funds move yet. Requires the buyer's auth. `meta` is the immutable `CommitmentMeta` (#456), exposed by `get_metadata` and `get_commitment_view` and published in `commitment_created`. `price_index_config` optionally enables an index-linked settlement adjustment within an agreed band (#455).*
 
 `CommitmentTerms` is the one agreed-terms struct (#270), shared with
 `get_commitment_view`'s `terms` field so generated clients, indexers and this
@@ -874,7 +876,7 @@ values it reads without renaming a single field.
 }
 ```
 
-*No auth required — the versioned read model (#256): `schema_version`, `status`, `created_at`, and the `parties` / `terms` / `tranches` / `funding` / `delivery` / `fx` / `dispute` sub-structs. Storage-layout changes to `Commitment` do not change this shape; only a `schema_version` bump does. `fx.configured` distinguishes a commitment with no oracle from one resolved with zero values.*
+*No auth required — the versioned read model (#256): `schema_version` (currently 3, #456), `status`, `created_at`, `meta` (`CommitmentMeta`), and the `parties` / `terms` / `tranches` / `funding` / `delivery` / `fx` / `dispute` sub-structs. Storage-layout changes to `Commitment` do not change this shape; only a `schema_version` bump does. `fx.configured` distinguishes a commitment with no oracle from one resolved with zero values.*
 
 ---
 
@@ -895,16 +897,82 @@ values it reads without renaming a single field.
 
 *Every entry is produced by the same private guard predicate (`can_lock`, `can_claim_tranche`, `can_settle`, …) the real method calls, so the view cannot drift from the checks that actually authorize the call. `initialize` is deliberately excluded (there is no commitment to derive actions from before it runs — an empty list is returned), and the read-only getters/`oracle_rate` are excluded (they do not change state and are always callable). Oracle-backed actions are advertised purely from local state (a configured oracle and an unresolved FX step); quote freshness is an external read, so an advertised `resolve_fx_shortfall` can still return `Error::OracleStale` until the oracle publishes a fresh quote — the `fx_quote_stale` flag on `get_commitment` is the companion "waiting on a fresh quote" signal.*
 
+### 54. `claim_all_open_tranches`
+
+```json
+{
+  "name": "claim_all_open_tranches",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "NotYetOpened", "AlreadyClaimed", "AlreadyExpired", "ClaimWindowPassed"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Claims every currently open, unclaimed tranche in one call (#457), reusing the individual claims' guards. Requires cooperative auth — once for the whole batch; never a sponsor or relayer signature (#458). Atomic: a failing tranche reverts the whole call.*
+
+---
+
+### 55. `get_metadata`
+
+```json
+{
+  "name": "get_metadata",
+  "args": [],
+  "returns": "Result<CommitmentMeta, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — returns the immutable `CommitmentMeta` (`crop`, `region`, `season`, `agreement_hash`) set at `initialize` (#456).*
+
+---
+
+### 56. `get_price_index_config`
+
+```json
+{
+  "name": "get_price_index_config",
+  "args": [],
+  "returns": "Result<Option<PriceIndexConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — returns the optional index-linked price-adjustment config set at `initialize` (#455), or `None` for a fixed-price deal.*
+
+---
+
+### 57. `get_price_index_base`
+
+```json
+{
+  "name": "get_price_index_base",
+  "args": [],
+  "returns": "Result<Option<i128>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — returns the index value snapshotted at `lock` (#455), or `None` when no index is configured or the quote was stale/missing at lock time.*
+
 ---
 
 ## Summary
 
-| Total Methods | 53 public methods |
+| Total Methods | 57 public methods |
 |---|---|
-| Auth-gated | 29 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter/lender) |
-| Permissionless | 24 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 19 methods declare a `state_transition`, 13 are read-only views |
-| Error variants | 64 distinct `Error` variants across all methods |
+| Auth-gated | 30 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter/lender) |
+| Permissionless | 27 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 19 methods declare a `state_transition`, 16 are read-only views |
+| Error variants | 65 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

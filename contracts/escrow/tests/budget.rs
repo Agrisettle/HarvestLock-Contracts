@@ -41,6 +41,7 @@
 //! this is a *relative* regression guard against the same build harness, not a
 //! fee quote. Absolute testnet charges stay in `docs/gas-costs.md`.
 
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     AllocationMember, ArbiterConfig, CommitmentTerms, EscrowContract, EscrowContractClient,
     LossBearer, OracleConfig, YieldConfig, YieldRecipient,
@@ -452,7 +453,9 @@ fn scene(with_oracle: bool) -> Scene {
         &warehouse,
         &token_address,
         &terms,
+        &test_meta(&env),
         &config,
+        &None,
     );
 
     Scene {
@@ -550,6 +553,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
                 &warehouse,
                 &token_address,
                 &terms,
+                &test_meta(&env),
+                &None,
                 &None,
             )
         });

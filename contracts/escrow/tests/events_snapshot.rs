@@ -32,15 +32,16 @@
 
 use harvestlock_escrow::{
     AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
-    BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeFlagged, DisputeOutcome,
-    DisputeSplitSettled, EscrowContract, EvidenceAdded, FxQuoteStaleChanged, FxResolved,
-    FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
-    ReceivableRevoked, RemainderFunded, Status, StatusChanged, TrancheClaimed, TrancheReclaimed,
-    WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized, YieldRecipient,
+    BuyerReassigned, CommitmentCreated, CommitmentMeta, DeliveryConfirmed, DisputeEnded,
+    DisputeFlagged, DisputeOutcome, DisputeSplitSettled, EscrowContract, EvidenceAdded,
+    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout,
+    ReceivableAssigned, ReceivableRevoked, RemainderFunded, Status, StatusChanged, TrancheClaimed,
+    TrancheReclaimed, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
+    YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
-use soroban_sdk::{symbol_short, Address, BytesN, Env, Event};
+use soroban_sdk::{symbol_short, Address, BytesN, Env, Event, Symbol};
 
 const SNAPSHOT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/events.snapshot");
 
@@ -343,6 +344,18 @@ fn every_event_matches_the_committed_snapshot() {
                 cooperative: party.clone(),
                 lender: new_party,
                 paid: 0,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CommitmentCreated {
+                meta: CommitmentMeta {
+                    crop: Symbol::new(&env, "MAIZE"),
+                    region: Symbol::new(&env, "KADUNA"),
+                    season: 2026,
+                    agreement_hash: BytesN::from_array(&env, &[7u8; 32]),
+                },
             },
         ),
     ];

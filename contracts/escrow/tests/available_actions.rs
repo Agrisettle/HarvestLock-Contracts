@@ -138,12 +138,14 @@ fn oracle_world(denominated_amount: i128) -> World {
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
         },
+        &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
             price_asset: Symbol::new(&env, "NGN"),
             max_age_secs: MAX_QUOTE_AGE,
             denominated_amount,
         }),
+        &None,
     );
 
     World {

@@ -172,6 +172,18 @@
 //! state things like "0 = not yet opened" or "`Draft` whenever `status`
 //! isn't `Disputed`" are checked by every test that writes state, not only
 //! by whoever rereads them. It compiles out of the release WASM entirely.
+//!
+//! **#455–#458 batch**: `initialize` also takes an immutable
+//! `CommitmentMeta` (#456, stored on `Commitment.meta`, returned by
+//! `get_metadata` and in `get_commitment_view`, and published in the
+//! `CommitmentCreated` event; `COMMITMENT_VIEW_SCHEMA_VERSION` is 3) and an
+//! optional `PriceIndexConfig` (#455, index-linked adjustment within an
+//! agreed band: `lock` snapshots the index base, `settle` applies the
+//! participated move clamped to `band_bps`, and a stale/missing quote falls
+//! back to the fixed price). `claim_all_open_tranches` (#457) claims every
+//! open tranche in one cooperative-auth call. `settle_and_distribute` from
+//! #457 is not built: Rung 1's allocation ledger holds salted hashes, not
+//! payable addresses.
 
 #![no_std]
 #![warn(missing_docs)]
@@ -632,6 +644,10 @@ pub enum Error {
     /// `assign_receivable` received an `amount_cap` outside
     /// `1..=MAX_TOTAL_AMOUNT`, or a `lender` equal to the cooperative (#432).
     InvalidReceivable = 66,
+    /// `initialize`'s `price_index_config` was `Some` with
+    /// `max_age_secs == 0` or a `participation_bps`/`band_bps` over
+    /// 10_000.
+    InvalidPriceIndexConfig = 67,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -670,6 +686,14 @@ pub enum DataKey {
     /// The cooperative's receivable assignment (`ReceivableAssignment`), if
     /// any (#432).
     Receivable,
+    /// Present only when `initialize`'s `price_index_config` was `Some` —
+    /// absence means settlement uses a fixed price.
+    PriceIndexConfig,
+    /// The index value captured when `lock` ran — the base an
+    /// index-linked adjustment is measured against. Absent if no index is
+    /// configured or the feed was stale/missing at lock time, in which
+    /// case `settle` falls back to the fixed price.
+    PriceIndexBase,
 }
 
 /// One on-chain anchored dispute evidence digest (#445).
@@ -965,6 +989,43 @@ pub struct OracleConfig {
     /// trap at settlement. Both mistakes are caught at deploy time instead
     /// of only showing up when the deal settles.
     pub denominated_amount: i128,
+}
+
+/// Commitment metadata set once at `initialize` and never changed:
+/// what the deal is about (crop, region, season) and the hash of the
+/// signed off-chain agreement the on-chain terms must match (#456).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitmentMeta {
+    pub crop: Symbol,
+    pub region: Symbol,
+    pub season: u32,
+    /// SHA-256 of the signed legal agreement, so either party can prove the
+    /// paper document matches the on-chain terms.
+    pub agreement_hash: BytesN<32>,
+}
+
+/// Optional index-linked price adjustment (#455, PRD §4.4). When set,
+/// `lock` snapshots the current index value as the base, and `settle`
+/// adjusts the contract total by the index's move since then — limited
+/// to `participation_bps` of the move and clamped to ±`band_bps`. A stale
+/// or missing quote at either point falls back to the fixed price.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PriceIndexConfig {
+    /// SEP-40 oracle contract to read the index from.
+    pub oracle_contract: Address,
+    /// Index symbol to quote via `ReflectorAsset::Other`.
+    pub price_asset: Symbol,
+    /// Maximum age, in seconds, a quote may have and still be used. Must
+    /// be > 0.
+    pub max_age_secs: u64,
+    /// Share of the index move passed through to the contract total, in
+    /// basis points (10_000 = full pass-through, 0 = no adjustment).
+    pub participation_bps: u32,
+    /// Maximum absolute adjustment, in bps of the contract total. Must be
+    /// <= 10_000.
+    pub band_bps: u32,
 }
 
 /// A live rate read from the configured Reflector oracle, returned by
@@ -1274,6 +1335,12 @@ pub struct Commitment {
     /// (unanimous consent) does not — good-faith resolution should not
     /// shorten the window for future disputes.
     pub dispute_count: u32,
+
+    /// Immutable descriptor of what the commitment is about, set at
+    /// `initialize` (#456). Also returned by `get_metadata`, included in
+    /// `get_commitment_view`, and published in the `CommitmentCreated`
+    /// creation event.
+    pub meta: CommitmentMeta,
 }
 
 /// The invariants the state machine is allowed to rely on (#225), every one
@@ -1386,7 +1453,11 @@ impl Commitment {
 /// must recompute the absolute deadline as `created_at +
 /// terms.delivery_window_secs`; that is the only field whose meaning
 /// moved, and every other field kept its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 2;
+///
+/// **Version 3 (#456)**: adds the top-level `meta` field carrying the
+/// immutable [`CommitmentMeta`] set at `initialize`. Every existing field
+/// keeps its name and meaning.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 3;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -1518,14 +1589,16 @@ pub struct CommitmentDispute {
 /// The grouping is semantic, not storage order: `parties` (who), `terms`
 /// (agreed before funding), `tranches` (advance claim state), `funding`
 /// (two-phase payment), `delivery` (the operator's attestation), `fx` (oracle
-/// conversion), and `dispute` (the bounded freeze). `status` and `created_at`
-/// stay top-level because they describe the commitment as a whole.
+/// conversion), and `dispute` (the bounded freeze). `status`, `created_at`
+/// and `meta` stay top-level because they describe the commitment as a
+/// whole.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitmentView {
     pub schema_version: u32,
     pub status: Status,
     pub created_at: u64,
+    pub meta: CommitmentMeta,
     pub parties: CommitmentParties,
     pub terms: CommitmentTerms,
     pub tranches: CommitmentTranches,
@@ -1548,6 +1621,7 @@ impl CommitmentView {
             schema_version: COMMITMENT_VIEW_SCHEMA_VERSION,
             status: c.status,
             created_at: c.created_at,
+            meta: c.meta.clone(),
             parties: CommitmentParties {
                 buyer: c.buyer.clone(),
                 cooperative: c.cooperative.clone(),
@@ -1607,6 +1681,16 @@ impl CommitmentView {
     }
 }
 
+/// Published once when a commitment is created by `initialize`, carrying
+/// the immutable `CommitmentMeta` (#456). This is deliberately separate
+/// from `StatusChanged` — creation is not a status transition, but it is
+/// still worth an off-chain consumer's attention.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommitmentCreated {
+    pub meta: CommitmentMeta,
+}
+
 /// Published on every real status transition — `lock`, both advance
 /// releases, checkpoint, delivery confirmation, settlement, cancellation,
 /// both default paths, and the dispute freeze/resume pair. Every emission
@@ -1618,8 +1702,9 @@ impl CommitmentView {
 /// (indexed dimensions first, payload second): an off-chain consumer can
 /// topic-filter for a specific transition — e.g. everything that just
 /// became `Defaulted` — instead of fetching every event and decoding data.
-/// `initialize` deliberately doesn't emit: a commitment being created in
-/// `Draft` is an initial state, not a transition into one.
+/// `initialize` deliberately doesn't emit a `StatusChanged`: a commitment
+/// being created in `Draft` is an initial state, not a transition into one
+/// (it publishes the separate `CommitmentCreated` event instead).
 ///
 /// Added for #69, which asked whether an indexer would benefit: none
 /// exists yet, but the API's cache is read-triggered precisely because
@@ -2242,6 +2327,7 @@ impl EscrowContract {
     /// - [`Error::InvalidGradeSchedule`] — `grade_price_bps` is empty or contains an entry exceeding 10_000.
     /// - [`Error::GradeScheduleTooLong`] — `grade_price_bps` has more than `MAX_GRADE_ENTRIES` entries.
     /// - [`Error::InvalidOracleConfig`] — `oracle_config` is `Some` with `max_age_secs == 0`.
+    /// - [`Error::InvalidPriceIndexConfig`] — `price_index_config` is `Some` with `max_age_secs == 0` or a bps value over 10_000.
     /// **Signature (#270)**: the eight numeric/list terms travel as one
     /// named [`CommitmentTerms`] struct rather than eight positional
     /// parameters, so a swapped `advance1_bps`/`advance2_bps` — or
@@ -2261,9 +2347,14 @@ impl EscrowContract {
         warehouse_operator: Address,
         token: Address,
         terms: CommitmentTerms,
+        // Immutable metadata stored on the commitment (#456).
+        meta: CommitmentMeta,
         // Some if this deal needs the oracle_rate conversion path — see
         // the module doc. None for a plain deal.
         oracle_config: Option<OracleConfig>,
+        // Some for an index-linked price adjustment within a band (#455).
+        // None for a fixed-price deal.
+        price_index_config: Option<PriceIndexConfig>,
     ) -> Result<(), Error> {
         // Destructured once, so every guard and the stored struct below
         // read exactly the names the positional parameters used to have.
@@ -2322,6 +2413,11 @@ impl EscrowContract {
                 return Err(Error::InvalidOracleConfig);
             }
         }
+        if let Some(pc) = &price_index_config {
+            if pc.max_age_secs == 0 || pc.participation_bps > 10_000 || pc.band_bps > 10_000 {
+                return Err(Error::InvalidPriceIndexConfig);
+            }
+        }
         buyer.require_auth();
 
         let created_at = env.ledger().timestamp();
@@ -2362,6 +2458,7 @@ impl EscrowContract {
             dispute_pre_status: Status::Draft,
             dispute_deadline: 0,
             dispute_count: 0,
+            meta,
         };
         // Through `save` like every other write, so the initial state is
         // covered by the same test-build invariant checker (#225) — the
@@ -2371,6 +2468,15 @@ impl EscrowContract {
         if let Some(oc) = oracle_config {
             env.storage().instance().set(&DataKey::OracleConfig, &oc);
         }
+        if let Some(pc) = price_index_config {
+            env.storage()
+                .instance()
+                .set(&DataKey::PriceIndexConfig, &pc);
+        }
+        CommitmentCreated {
+            meta: commitment.meta.clone(),
+        }
+        .publish(&env);
         // `initialize` is the only public entry point that doesn't read
         // through `load` (there's nothing to load yet), so it extends the
         // instance's TTL directly — the entry otherwise carries only
@@ -2385,6 +2491,33 @@ impl EscrowContract {
     pub fn get_oracle_config(env: Env) -> Result<Option<OracleConfig>, Error> {
         let _ = Self::load(&env)?; // NotInitialized if the commitment itself doesn't exist
         Ok(env.storage().instance().get(&DataKey::OracleConfig))
+    }
+
+    /// The commitment's immutable metadata (crop, region, season, agreement
+    /// hash), set at `initialize` (#456).
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_metadata(env: Env) -> Result<CommitmentMeta, Error> {
+        Ok(Self::load(&env)?.meta)
+    }
+
+    /// The configured index-linked price adjustment, if `initialize` set one
+    /// (#455).
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_price_index_config(env: Env) -> Result<Option<PriceIndexConfig>, Error> {
+        let _ = Self::load(&env)?; // NotInitialized if the commitment itself doesn't exist
+        Ok(env.storage().instance().get(&DataKey::PriceIndexConfig))
+    }
+
+    /// The index value snapshotted at `lock`, if any (#455). `None` when no
+    /// price index is configured or the feed was stale/missing at lock time —
+    /// in which case `settle` falls back to the fixed price.
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_price_index_base(env: Env) -> Result<Option<i128>, Error> {
+        let _ = Self::load(&env)?; // NotInitialized if the commitment itself doesn't exist
+        Ok(env.storage().instance().get(&DataKey::PriceIndexBase))
     }
 
     /// Replaces a broken oracle configuration with a new one, with two-party
@@ -2449,16 +2582,34 @@ impl EscrowContract {
     /// as `Option<PriceData>`, comes back as `Error::OracleUnavailable`
     /// instead of aborting the caller's whole invocation.
     fn read_oracle_rate(env: &Env, config: &OracleConfig) -> Result<OracleRate, Error> {
-        let client = ReflectorPulseClient::new(env, &config.oracle_contract);
-        let quote =
-            match client.try_lastprice(&ReflectorAsset::Other(config.price_asset.clone())) {
-                Ok(Ok(quote)) => quote,
-                // Outer `Err`: the call itself failed (no contract there, the
-                // callee panicked or returned an error). Inner `Err`: it
-                // answered, but not with a value of the expected type.
-                Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
-            }
-            .ok_or(Error::OraclePriceUnavailable)?;
+        Self::read_sep40_rate(
+            env,
+            &config.oracle_contract,
+            &config.price_asset,
+            config.max_age_secs,
+        )
+    }
+
+    /// Shared SEP-40 read with a staleness bound, used both by the FX
+    /// `oracle_config` path and by the index-linked `price_index_config`
+    /// path (#455). Preserves every validation `read_oracle_rate` had:
+    /// missing/crashing oracle, missing asset quote, non-positive price,
+    /// future timestamp, and stale quote.
+    fn read_sep40_rate(
+        env: &Env,
+        oracle_contract: &Address,
+        price_asset: &Symbol,
+        max_age_secs: u64,
+    ) -> Result<OracleRate, Error> {
+        let client = ReflectorPulseClient::new(env, oracle_contract);
+        let quote = match client.try_lastprice(&ReflectorAsset::Other(price_asset.clone())) {
+            Ok(Ok(quote)) => quote,
+            // Outer `Err`: the call itself failed (no contract there, the
+            // callee panicked or returned an error). Inner `Err`: it
+            // answered, but not with a value of the expected type.
+            Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
+        }
+        .ok_or(Error::OraclePriceUnavailable)?;
         if quote.price <= 0 {
             return Err(Error::OraclePriceInvalid);
         }
@@ -2468,7 +2619,7 @@ impl EscrowContract {
             return Err(Error::OracleTimestampInFuture);
         }
         let age = now - quote.timestamp;
-        if age > config.max_age_secs {
+        if age > max_age_secs {
             return Err(Error::OracleStale);
         }
 
@@ -2607,6 +2758,23 @@ impl EscrowContract {
         Self::can_lock(&c, env.ledger().timestamp())?;
         c.buyer.require_auth();
 
+        // Snapshot the price-index base at lock time (#455). A stale or
+        // missing quote leaves the base unset, so settlement falls back to
+        // the fixed price instead of refusing to lock.
+        if let Some(pc) = env
+            .storage()
+            .instance()
+            .get::<_, PriceIndexConfig>(&DataKey::PriceIndexConfig)
+        {
+            if let Ok(rate) =
+                Self::read_sep40_rate(&env, &pc.oracle_contract, &pc.price_asset, pc.max_age_secs)
+            {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::PriceIndexBase, &rate.price);
+            }
+        }
+
         let deposit = Self::deposit_amount(&c);
 
         // State is updated and saved *before* the external transfer
@@ -2710,6 +2878,56 @@ impl EscrowContract {
     /// - `ClaimWindowPassed` — `now > advance1_deadline`; the window has closed.
     pub fn claim_advance_1(env: Env) -> Result<(), Error> {
         Self::claim_tranche(&env, Tranche::One)
+    }
+
+    /// Claims every currently open, unclaimed tranche in one call (#457).
+    /// Requires cooperative auth — once, for the whole batch.
+    ///
+    /// Reuses `claim_tranche`'s own guards for each tranche: a tranche that
+    /// was never opened is skipped, an already claimed/expired tranche is
+    /// skipped, and a tranche whose claim window has passed fails the whole
+    /// call (`ClaimWindowPassed`) — atomic by Soroban transaction revert.
+    /// Returns `NotYetOpened` if neither tranche was ever opened, and
+    /// `AlreadyClaimed` if every opened tranche was already resolved.
+    ///
+    /// # Errors
+    ///
+    /// - `NotInitialized` — `initialize` has not run yet.
+    /// - `InvalidState` — the commitment is Cancelled, Forfeited or Defaulted.
+    /// - `NotYetOpened` — neither tranche window has ever opened.
+    /// - `AlreadyClaimed` — every opened tranche is already claimed or expired.
+    /// - `AlreadyExpired`, `ClaimWindowPassed` — per-tranche guard from
+    ///   `claim_advance_1`/`claim_advance_2`, aborting the whole batch.
+    pub fn claim_all_open_tranches(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::ensure_claim_status(&c)?;
+        c.cooperative.require_auth();
+
+        let mut any_opened = false;
+        let mut claimed_any = false;
+        for t in [Tranche::One, Tranche::Two] {
+            let (deadline, claimed, expired) = match t {
+                Tranche::One => (c.advance1_deadline, c.advance1_claimed, c.advance1_expired),
+                Tranche::Two => (c.advance2_deadline, c.advance2_claimed, c.advance2_expired),
+            };
+            if deadline == 0 {
+                continue;
+            }
+            any_opened = true;
+            if claimed || expired {
+                continue;
+            }
+            Self::claim_tranche_inner(&env, &mut c, t)?;
+            claimed_any = true;
+        }
+
+        if !any_opened {
+            return Err(Error::NotYetOpened);
+        }
+        if !claimed_any {
+            return Err(Error::AlreadyClaimed);
+        }
+        Ok(())
     }
 
     /// Buyer reclaims tranche 1, if the window has passed unclaimed.
@@ -3182,11 +3400,15 @@ impl EscrowContract {
         Self::can_settle(&env, &c)?;
         let has_oracle = env.storage().instance().has(&DataKey::OracleConfig);
 
-        let adjusted_total = if has_oracle {
+        let base_adjusted_total = if has_oracle {
             c.fx_adjusted_total
         } else {
             Self::bps_amount(c.total_amount, c.settlement_bps)
         };
+        // Index-linked adjustment within the agreed band (#455). Falls back
+        // to the fixed total when no index is configured, no base was
+        // captured at lock, or the current quote is stale/missing.
+        let adjusted_total = Self::adjust_for_price_index(&env, base_adjusted_total);
         let claimed_by_coop = Self::claimed_by_coop(&c);
         let owed_from_remainder = (adjusted_total - claimed_by_coop).max(0);
 
@@ -5946,6 +6168,58 @@ impl EscrowContract {
         total * i128::from(bps) / 10_000
     }
 
+    /// Applies the optional index-linked adjustment to the settlement total
+    /// (#455): measures the index's move since the base captured at `lock`,
+    /// scales it by `participation_bps`, clamps it to ±`band_bps`, and
+    /// applies it to `total`. Any missing/stale/malformed input returns
+    /// `total` unchanged — the fixed-price fallback.
+    fn adjust_for_price_index(env: &Env, total: i128) -> i128 {
+        let Some(pc) = env
+            .storage()
+            .instance()
+            .get::<_, PriceIndexConfig>(&DataKey::PriceIndexConfig)
+        else {
+            return total;
+        };
+        let Some(base) = env
+            .storage()
+            .instance()
+            .get::<_, i128>(&DataKey::PriceIndexBase)
+        else {
+            return total;
+        };
+        if base <= 0 || total <= 0 {
+            return total;
+        }
+        let Ok(current) =
+            Self::read_sep40_rate(env, &pc.oracle_contract, &pc.price_asset, pc.max_age_secs)
+        else {
+            return total;
+        };
+        if current.price <= 0 {
+            return total;
+        }
+
+        let Some(delta) = current.price.checked_sub(base) else {
+            return total;
+        };
+        let Some(raw_move_bps) = delta.checked_mul(10_000).map(|v| v / base) else {
+            return total;
+        };
+        let Some(participated) = raw_move_bps
+            .checked_mul(i128::from(pc.participation_bps))
+            .map(|v| v / 10_000)
+        else {
+            return total;
+        };
+        let band = i128::from(pc.band_bps);
+        let clamped = participated.clamp(-band, band);
+        let Some(adjusted) = total.checked_mul(10_000 + clamped).map(|v| v / 10_000) else {
+            return total;
+        };
+        adjusted
+    }
+
     fn checked_fx_conversion(ngn_owed: i128, price: i128, decimals: u32) -> Result<i128, Error> {
         let numerator = ngn_owed
             .checked_mul(price)
@@ -6152,28 +6426,39 @@ impl EscrowContract {
         Ok(())
     }
 
-    fn claim_tranche(env: &Env, t: Tranche) -> Result<(), Error> {
-        let mut c = Self::load(env)?;
-        // After terminal statuses the balance has already been swept;
-        // a claim/reclaim would reach token.transfer and trap on insufficient
-        // balance. Reject with a clean contract error rather than a token-level
-        // trap. Disputed is deliberately excluded — see dispute-stalling.md §2.
+    /// After terminal statuses the balance has already been swept; a claim
+    /// would reach token.transfer and trap on insufficient balance. Reject
+    /// with a clean contract error rather than a token-level trap. Disputed
+    /// is deliberately excluded — see dispute-stalling.md §2.
+    fn ensure_claim_status(c: &Commitment) -> Result<(), Error> {
         match c.status {
             Status::Cancelled | Status::Forfeited | Status::Defaulted | Status::SettledBySplit => {
-                return Err(Error::InvalidState);
+                Err(Error::InvalidState)
             }
-            _ => {}
+            _ => Ok(()),
         }
+    }
+
+    fn claim_tranche(env: &Env, t: Tranche) -> Result<(), Error> {
+        let mut c = Self::load(env)?;
+        Self::ensure_claim_status(&c)?;
         c.cooperative.require_auth();
-        Self::can_claim_tranche(&mut c, t, env.ledger().timestamp())?;
+        Self::claim_tranche_inner(env, &mut c, t)
+    }
+
+    /// Shared claim logic, with status and auth already checked by the
+    /// caller, so `claim_advance_1`/`claim_advance_2` and
+    /// `claim_all_open_tranches` cannot drift apart.
+    fn claim_tranche_inner(env: &Env, c: &mut Commitment, t: Tranche) -> Result<(), Error> {
+        Self::can_claim_tranche(c, t, env.ledger().timestamp())?;
 
         let tranche_num = match t {
             Tranche::One => 1u32,
             Tranche::Two => 2u32,
         };
-        let amount = Self::bps_amount(c.total_amount, *Self::tranche_bps(&c, t));
+        let amount = Self::bps_amount(c.total_amount, *Self::tranche_bps(c, t));
         // Effects before interaction — see `lock`'s comment for why.
-        *Self::tranche_mut(&mut c, t).claimed = true;
+        *Self::tranche_mut(c, t).claimed = true;
         Self::save(env, &c);
         Self::pay_tranche(
             env,

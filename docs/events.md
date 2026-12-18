@@ -122,6 +122,7 @@ indexed topic you want to narrow.
 
 | Event | Emitted by | When |
 | --- | --- | --- |
+| `commitment_created` | `initialize` | once, carrying the immutable `CommitmentMeta` (#456) |
 | `status_changed` | every status transition via `set_status` | `lock`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `flag_dispute`, `resolve_dispute`, `resolve_dispute_split`, `arbiter_rule_split`, `expire_dispute_window` |
 | `payout` | `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `resolve_dispute`, `resolve_dispute_split`, `expire_dispute_window`, `arbiter_rule_split`, `forfeit_arbiter_bond` | after each non-zero transfer to a party or arbiter |
 | `tranche_claimed` | `claim_advance_1`, `claim_advance_2` | after the tranche transfer |
@@ -149,10 +150,18 @@ indexed topic you want to narrow.
 | `receivable_assigned` | `assign_receivable` | the buyer's notice of the assignment (#432) |
 | `receivable_revoked` | `revoke_receivable` | after the assignment is released (#432) |
 
-`initialize` deliberately emits nothing: a commitment created in `Draft` is an
+`initialize` emits `commitment_created` (carrying `CommitmentMeta`, #456) and
+deliberately emits no `status_changed`: a commitment created in `Draft` is an
 initial state, not a transition into one. A transfer that moves zero tokens
 (the #275 fully-prepaid remainder case) also emits no payout/funding event —
 there was no funding.
+
+### `commitment_created`
+
+Published once by `initialize`. `meta` is the immutable `CommitmentMeta`
+(`crop`, `region`, `season`, `agreement_hash`) fixed when the commitment is
+created. The event name is `commitment_created`; the single data field is
+`meta` in the event's data map.
 
 ---
 

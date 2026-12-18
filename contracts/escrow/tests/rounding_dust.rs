@@ -16,6 +16,7 @@
 //! which party receives it on each path, rather than leaving the behavior to
 //! be inferred from the balance-based sweeps.
 
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     CommitmentTerms, Error, EscrowContract, EscrowContractClient, OracleConfig, Status,
 };
@@ -70,6 +71,8 @@ fn world() -> World {
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
         },
+        &test_meta(&env),
+        &None,
         &None,
     );
 
@@ -227,6 +230,7 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
         },
+        &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
             price_asset: Symbol::new(&env, "NGN"),
@@ -235,6 +239,7 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
             // 199 escrowed, so resolution finds a real shortfall.
             denominated_amount: 200,
         }),
+        &None,
     );
 
     contract.lock();

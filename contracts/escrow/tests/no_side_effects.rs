@@ -51,6 +51,7 @@
 mod common;
 
 use common::{commitment_terms, mock_oracle, Terms};
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{AllocationMember, EscrowContract, EscrowContractClient, OracleConfig};
 use proptest::prelude::*;
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Events as _, Ledger as _};
@@ -110,7 +111,9 @@ impl Fixture {
             &warehouse,
             &token_id,
             &commitment_terms(&env, &terms),
+            &test_meta(&env),
             &Some(oracle),
+            &None,
         );
 
         Fixture {
@@ -468,6 +471,8 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                     &f.warehouse,
                     &f.token_id,
                     &commitment_terms(&f.env, &Terms::default()),
+                    &test_meta(&f.env),
+                    &None,
                     &None,
                 )
                 .is_ok_and(|inner| inner.is_ok()),

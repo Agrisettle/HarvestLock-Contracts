@@ -206,6 +206,34 @@ charges the **new** buyer's wallet, leaves the outgoing buyer's balance
 untouched, refuses the outgoing buyer's signature for `lock`, and pays
 both refund paths (`cancel`, `reclaim_on_nondelivery`) to the new buyer.
 
+### Added — commitment metadata, index-linked band, batch claims, sponsored claims (#455–#458)
+
+- **#456 — commitment metadata:** `initialize` takes a `CommitmentMeta`
+  (`crop`, `region`, `season`, `agreement_hash`) stored on `Commitment` and
+  exposed as top-level `meta` in `CommitmentView` (schema version `2` → `3`),
+  through the new `get_metadata` view, and in the new `commitment_created`
+  event. `initialize` now emits that event instead of emitting no event.
+- **#455 — index-linked settlement band:** `initialize` accepts an optional
+  `PriceIndexConfig` (`oracle_contract`, `price_asset`, `max_age_secs`,
+  `participation_bps`, `band_bps`), validated at creation and rejected with the
+  new `Error::InvalidPriceIndexConfig=49`. `lock` snapshots the index base
+  (`get_price_index_base` / `get_price_index_config` views); `settle` applies a
+  checked, band-clamped adjustment and falls back to the fixed price when the
+  index quote is stale or missing.
+- **#457 — `claim_all_open_tranches`:** cooperative-gated batch claim for every
+  open, unclaimed tranche, reusing the individual claim guards. Atomic: a bad
+  tranche reverts the batch.
+- **#458 — sponsored member claims:** `scripts/fee-bump-submit.mjs` allows
+  `claim_advance_2` and `claim_all_open_tranches`; `docs/trustline-prerequisites.md`
+  documents sponsored reserves, relayer fee-bumping, per-member abuse limits,
+  and the zero-XLM testnet transcript procedure. The claim methods require only
+  the cooperative's auth, never a sponsor's.
+
+The public interface grows from 36 to 40 methods. The `interface.snapshot`,
+TypeScript bindings and XDR fixtures still need regeneration with a fresh
+`stellar contract build` / `stellar contract bindings`; no live testnet
+transcript for #458 was captured in this environment.
+
 ## [Deployment 11] — 2026-10-20
 
 ### Added

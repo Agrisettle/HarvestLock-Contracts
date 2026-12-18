@@ -82,3 +82,4 @@ NoPendingWithdrawal = 63
 ReceivableAlreadyAssigned = 64
 ReceivableNotAssigned = 65
 InvalidReceivable = 66
+InvalidPriceIndexConfig = 67
