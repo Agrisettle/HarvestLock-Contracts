@@ -109,6 +109,17 @@ pub struct TrancheView {
 pub struct CommitmentTranches {
     pub advance1: TrancheView,
     pub advance2: TrancheView,
+    pub extra: Vec<ExtraTrancheView>,
+}
+
+/// Same fields, order and types as `harvestlock_escrow::ExtraTrancheView`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraTrancheView {
+    pub bps: u32,
+    pub deadline: u64,
+    pub claimed: bool,
+    pub expired: bool,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::CommitmentFunding`.

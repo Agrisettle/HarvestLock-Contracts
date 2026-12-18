@@ -531,8 +531,10 @@ fn twap_clips_the_record_straddling_the_window_and_ignores_older_ones() {
     feed.publish(&[(100, 500), (200, 1_500), (9_999, 1_600)]);
     assert_eq!(price(&w), Ok(150));
     // Neither does a bad record back there matter.
-    feed.publish(&[(100, 500), (200, 1_000), (-1, 1_600)]);
-    assert_eq!(price(&w), Ok(150));
+    for opened in [1_000, 1_500] {
+        feed.publish(&[(100, 500), (200, opened), (-1, 1_600)]);
+        assert_eq!(price(&w), Ok(150));
+    }
 }
 
 /// Staleness per record: a price counts for at most `max_age_secs`, so the
@@ -547,6 +549,14 @@ fn a_gap_is_left_out_instead_of_stretching_the_record_before_it() {
         price(&w),
         Ok((200 * 100 + 300 * 700 + 300 * 100 + 200 * 100) / 1_000)
     );
+}
+
+/// A price that lapsed before the window opened contributes nothing.
+#[test]
+fn a_record_that_expired_before_the_window_does_not_count() {
+    let (w, feed) = twap_world(5, 1_000, 600);
+    feed.publish(&[(100, 600), (9_999, 1_700)]);
+    assert_eq!(price(&w), Ok(100));
 }
 
 #[test]

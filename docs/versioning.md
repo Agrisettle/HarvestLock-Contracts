@@ -119,6 +119,9 @@ silently an ABI change for every indexer. `get_commitment_view` returns
   `terms.delivery_deadline` became the agreed `terms.delivery_window_secs`,
   making `terms` the very same `CommitmentTerms` type `initialize` accepts;
   version-1 readers recompute the absolute deadline as
+  `created_at + terms.delivery_window_secs`. Version `3` is #440: added
+  `tranches.extra`, empty when no mid-season tranche was added; version-2
+  fields keep their meanings;
   `created_at + terms.delivery_window_secs`. No other field moved. Version
   `3` is #456: adds the top-level `meta` (`CommitmentMeta`) field, the
   immutable crop/region/season/agreement-hash descriptor. Every existing

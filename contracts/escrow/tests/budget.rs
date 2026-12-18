@@ -109,6 +109,9 @@ const PUBLIC_METHODS: &[&str] = &[
     "release_advance_2",
     "claim_advance_2",
     "reclaim_advance_2",
+    "add_tranche",
+    "claim_advance",
+    "reclaim_advance",
     "ready_for_delivery",
     "fund_remainder",
     "expire_remainder_window",
@@ -723,6 +726,24 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         s.contract.release_advance_2();
         s.advance(WINDOW + 1);
         rec.measure(&s, "reclaim_advance_2", || s.contract.reclaim_advance_2());
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        rec.measure(&s, "add_tranche", || s.contract.add_tranche(&500, &WINDOW));
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        s.contract.add_tranche(&500, &WINDOW);
+        rec.measure(&s, "claim_advance", || s.contract.claim_advance(&3));
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        s.contract.add_tranche(&500, &WINDOW);
+        s.advance(WINDOW + 1);
+        rec.measure(&s, "reclaim_advance", || s.contract.reclaim_advance(&3));
     }
     {
         let s = scene(false);

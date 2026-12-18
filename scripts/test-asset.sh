@@ -14,6 +14,9 @@
 #   5. Mints the asset to the buyer via payment from the issuer.
 #   6. Prints the SAC contract id for use as initialize's `--token`.
 #
+#   The asset code is configurable, so `--asset-code NGN` produces the
+#   test NGN stablecoin used by the NGN-denominated E2E transcript.
+#
 # See docs/trustline-prerequisites.md for the per-role trustline prerequisites.
 
 set -euo pipefail
@@ -55,6 +58,9 @@ Examples:
 
   # Custom asset code with issuer flags enabled:
   scripts/test-asset.sh --asset-code USDC --all-flags --amount 500000000
+
+  # Issue the test NGN stablecoin used by the NGN E2E run:
+  scripts/test-asset.sh --asset-code NGN --amount 300000000
 USAGE
 }
 

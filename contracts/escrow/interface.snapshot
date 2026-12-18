@@ -69,6 +69,7 @@ error Error::InvalidPriceIndexConfig = 67
 error Error::InvalidQuantity = 18
 error Error::InvalidReceivable = 66
 error Error::InvalidState = 3
+error Error::InvalidTranche = 89
 error Error::InvalidUnwindTerms = 80
 error Error::InvalidWindow = 6
 error Error::InvalidYieldConfig = 62
@@ -81,11 +82,11 @@ error Error::NotAParty = 35
 error Error::NotInitialized = 2
 error Error::NotYetOpened = 7
 error Error::OracleConversionOutOfRange = 44
-error Error::OracleHistoryTooThin = 89
+error Error::OracleHistoryTooThin = 91
 error Error::OracleNotConfigured = 25
 error Error::OraclePriceInvalid = 40
 error Error::OraclePriceUnavailable = 26
-error Error::OraclePricesDiverged = 88
+error Error::OraclePricesDiverged = 90
 error Error::OracleStale = 27
 error Error::OracleTimestampInFuture = 45
 error Error::OracleUnavailable = 46
@@ -99,6 +100,7 @@ error Error::RemainderWindowPassed = 14
 error Error::RolloverPartyMismatch = 73
 error Error::RulingWindowNotPassed = 58
 error Error::RulingWindowPassed = 57
+error Error::TrancheCapReached = 88
 error Error::TrancheUnresolved = 12
 error Error::YieldAlreadyConfigured = 60
 error Error::YieldNotConfigured = 61
@@ -134,6 +136,7 @@ event ReceivableAssigned(topics: [receivable_assigned]; cooperative: Address @to
 event ReceivableRevoked(topics: [receivable_revoked]; cooperative: Address @topic, lender: Address @topic, paid: i128 @data; data: map)
 event RemainderFunded(topics: [remainder_funded]; from: Address @data, amount: i128 @data; data: map)
 event StatusChanged(topics: [status_changed]; from: Status @topic, to: Status @topic; data: single)
+event TrancheAdded(topics: [tranche_added]; tranche: u32 @topic, bps: u32 @data, amount: i128 @data, deadline: u64 @data; data: map)
 event TrancheClaimed(topics: [tranche_claimed]; tranche: u32 @topic, to: Address @data, amount: i128 @data; data: map)
 event TrancheReclaimed(topics: [tranche_reclaimed]; tranche: u32 @topic, to: Address @data, amount: i128 @data; data: map)
 event WithdrawalPending(topics: [withdrawal_pending]; reason: Symbol @topic, to: Address @data, amount: i128 @data; data: map)
@@ -142,12 +145,14 @@ event YieldDistributed(topics: [yield_distributed]; recipient: YieldRecipient @d
 event YieldLossRealized(topics: [yield_loss_realized]; loss: i128 @data, bearer: LossBearer @data, unabsorbed: i128 @data; data: map)
 fn accept_arbitration() -> Result<(), Error>
 fn add_evidence(caller: Address, evidence_hash: BytesN<32>) -> Result<(), Error>
+fn add_tranche(bps: u32, claim_window_secs: u64) -> Result<u32, Error>
 fn arbiter_rule(outcome: RulingOutcome, coop_bps: u32) -> Result<(), Error>
 fn arbiter_rule_split(cooperative_bps: u32) -> Result<(), Error>
 fn assign_receivable(lender: Address, amount_cap: i128) -> Result<(), Error>
 fn available_actions() -> Vec<Action>
 fn cancel() -> Result<(), Error>
 fn cancel_with_unwind(unwind: UnwindTerms) -> Result<(), Error>
+fn claim_advance(tranche: u32) -> Result<(), Error>
 fn claim_advance_1() -> Result<(), Error>
 fn claim_advance_2() -> Result<(), Error>
 fn claim_all_open_tranches() -> Result<(), Error>
@@ -202,6 +207,7 @@ fn oracle_rate() -> Result<OracleRate, Error>
 fn ready_for_delivery() -> Result<(), Error>
 fn reassign_buyer(new_buyer: Address) -> Result<(), Error>
 fn reassign_operator(new_operator: Address) -> Result<(), Error>
+fn reclaim_advance(tranche: u32) -> Result<(), Error>
 fn reclaim_advance_1() -> Result<(), Error>
 fn reclaim_advance_2() -> Result<(), Error>
 fn reclaim_on_nondelivery() -> Result<(), Error>
@@ -318,6 +324,7 @@ struct CommitmentTerms.remainder_window_secs: u64
 struct CommitmentTerms.total_amount: i128
 struct CommitmentTranches.advance1: TrancheView
 struct CommitmentTranches.advance2: TrancheView
+struct CommitmentTranches.extra: Vec<ExtraTrancheView>
 struct CommitmentView.created_at: u64
 struct CommitmentView.delivery: CommitmentDelivery
 struct CommitmentView.dispute: CommitmentDispute
@@ -337,6 +344,10 @@ struct DisputeEvidence.submitted_at: u64
 struct DisputeEvidence.submitter: Address
 struct EscalationConfig.arbiter: Address
 struct EscalationConfig.negotiation_window_secs: u64
+struct ExtraTrancheView.bps: u32
+struct ExtraTrancheView.claimed: bool
+struct ExtraTrancheView.deadline: u64
+struct ExtraTrancheView.expired: bool
 struct OracleConfig.denominated_amount: i128
 struct OracleConfig.max_age_secs: u64
 struct OracleConfig.max_divergence_bps: Option<u32>
