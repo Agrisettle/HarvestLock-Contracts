@@ -79,11 +79,12 @@ mod common;
 use common::{world, World};
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    CommitmentTerms, DepegConfig, DepegLossAllocated, Error, EscrowContract, EscrowContractClient,
-    OracleConfig, PegHold, PegHoldEntered, PegHoldRecovered, Status, MAX_PEG_HOLD_SECS,
+    panel_commitment, CommitmentTerms, DepegConfig, DepegLossAllocated, Error, EscalationConfig,
+    EscrowContract, EscrowContractClient, OracleConfig, PanelConfig, PanelVote, PegHold,
+    PegHoldEntered, PegHoldRecovered, RulingOutcome, Status, MAX_PEG_HOLD_SECS,
 };
 use soroban_sdk::testutils::{Address as _, Events as _};
-use soroban_sdk::{token, Address, Env, Symbol, Vec};
+use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const FRESH_PRICE: i128 = 175_000_000_000_000; // 1.75 at 14 decimals
@@ -1101,7 +1102,13 @@ fn depeg_config(env: &Env, oracle: &Address, buyer_loss_share_bps: u32) -> Depeg
 /// refunds the buyer: the cooperative is owed 500_000 - 300_000 = 200_000
 /// of the 700_000 remainder, and the buyer gets 500_000 back.
 fn peg_world(buyer_loss_share_bps: u32) -> PegWorld {
+    peg_world_with(buyer_loss_share_bps, |_| {})
+}
+
+/// [`peg_world`] with extra `Draft` configuration.
+fn peg_world_with(buyer_loss_share_bps: u32, configure: impl FnOnce(&World)) -> PegWorld {
     let w = common::world(1_500, 1_500);
+    configure(&w);
     let id = w.env.register(faulty_oracle::FaultyOracle, ());
     let peg_oracle = faulty_oracle::FaultyOracleClient::new(&w.env, &id);
     peg_oracle.set_quote(&PEG, &w.env.ledger().timestamp());
@@ -1240,6 +1247,102 @@ fn prolonged_depeg_applies_the_agreed_loss_allocation_when_the_hold_expires() {
     assert_eq!(coop_received(&p), adjusted);
     // Nothing is created or lost: the remainder is split, no more.
     assert_eq!(p.w.token.balance(&p.w.contract.address), 0);
+}
+
+/// `SettleAsAttested` promises what `settle` would do (#441), so the breaker
+/// refuses it and prices it exactly as it does `settle`.
+#[test]
+fn an_attested_ruling_obeys_the_depeg_breaker_like_settle() {
+    const NEGOTIATION: u64 = 100;
+    let arbitrated = || {
+        peg_world_with(5_000, |w| {
+            w.contract.configure_arbiter(&EscalationConfig {
+                arbiter: Address::generate(&w.env),
+                negotiation_window_secs: NEGOTIATION,
+            });
+        })
+    };
+    let rule = |p: &PegWorld| {
+        p.w.contract
+            .try_arbiter_rule(&RulingOutcome::SettleAsAttested, &0)
+    };
+
+    // Off peg with no hold on record: refused, and a recovery clears it.
+    let p = arbitrated();
+    p.w.contract.flag_dispute(&p.w.buyer, &None, &None);
+    p.w.set_time(p.w.env.ledger().timestamp() + NEGOTIATION + 1);
+    p.quote(OFF_PEG);
+    assert_eq!(rule(&p), Err(Ok(Error::DepegDetected)));
+    assert_eq!(p.w.status(), Status::Disputed);
+    p.quote(PEG);
+    assert_eq!(rule(&p), Ok(Ok(())));
+    assert_eq!(coop_received(&p), COOP_FACE);
+
+    // A hold opened before the dispute: refused while open, then the agreed
+    // loss allocation applies, to the same amount `settle` pays.
+    let p = arbitrated();
+    p.quote(OFF_PEG);
+    p.w.contract.check_peg();
+    p.w.contract.flag_dispute(&p.w.buyer, &None, &None);
+    p.w.set_time(p.w.env.ledger().timestamp() + NEGOTIATION + 1);
+    assert_eq!(rule(&p), Err(Ok(Error::PegHoldActive)));
+    p.w.set_time(p.hold().unwrap().expires_at + 1);
+    p.quote(OFF_PEG);
+    assert_eq!(rule(&p), Ok(Ok(())));
+    assert!(emitted(
+        &p,
+        DepegLossAllocated {
+            price: OFF_PEG,
+            unadjusted: COOP_FACE,
+            adjusted: 205_263,
+        }
+    ));
+    assert_eq!(p.w.status(), Status::Settled);
+    assert_eq!(coop_received(&p), 205_263);
+    assert_eq!(p.w.token.balance(&p.w.contract.address), 0);
+}
+
+/// A panel cannot win with an attested settlement the breaker would refuse, so
+/// the dispute can still time out and `check_peg` can open the hold.
+#[test]
+fn an_attested_panel_ruling_waits_for_the_peg() {
+    let p = peg_world_with(5_000, |w| {
+        w.contract.configure_arbiter_panel(&PanelConfig {
+            arbiters: Vec::from_array(&w.env, [Address::generate(&w.env)]),
+            threshold: 1,
+            negotiation_window_secs: 3_600,
+            commit_window_secs: 3_600,
+            reveal_window_secs: 3_600,
+        });
+    });
+    let c = &p.w.contract;
+    let arbiter = c.get_panel_config().unwrap().arbiters.get_unchecked(0);
+    let vote = PanelVote {
+        outcome: RulingOutcome::SettleAsAttested,
+        coop_bps: 0,
+    };
+    let salt = BytesN::from_array(&p.w.env, &[9u8; 32]);
+    c.flag_dispute(&p.w.buyer, &None, &None);
+    let panel = c.get_panel_state().unwrap();
+    p.w.set_time(panel.commit_opens + 1);
+    let hash = panel_commitment(
+        &p.w.env,
+        &c.address,
+        &arbiter,
+        panel.commit_deadline,
+        vote,
+        &salt,
+    );
+    c.commit_panel_vote(&arbiter, &hash);
+    p.w.set_time(panel.commit_deadline + 1);
+    c.reveal_panel_vote(&arbiter, &vote, &salt);
+
+    p.quote(OFF_PEG);
+    assert_eq!(c.try_tally_panel(), Err(Ok(Error::PanelNoRuling)));
+    p.quote(PEG);
+    c.tally_panel();
+    assert_eq!(p.w.status(), Status::Settled);
+    assert_eq!(coop_received(&p), COOP_FACE);
 }
 
 #[test]

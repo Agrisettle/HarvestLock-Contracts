@@ -43,9 +43,9 @@
 
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason, EscalationConfig,
-    EscrowContract, EscrowContractClient, LossBearer, OracleConfig, RulingOutcome, YieldConfig,
-    YieldRecipient,
+    panel_commitment, AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason,
+    EscalationConfig, EscrowContract, EscrowContractClient, LossBearer, OracleConfig, PanelConfig,
+    PanelVote, RulingOutcome, YieldConfig, YieldRecipient, MAX_PANEL_ARBITERS,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
@@ -140,6 +140,12 @@ const PUBLIC_METHODS: &[&str] = &[
     "get_dispute_context",
     "escalate_dispute",
     "arbiter_rule",
+    "configure_arbiter_panel",
+    "get_panel_config",
+    "get_panel_state",
+    "commit_panel_vote",
+    "reveal_panel_vote",
+    "tally_panel",
     "add_evidence",
     "get_dispute_evidence",
     "resolve_dispute",
@@ -1061,6 +1067,52 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         rec.measure(&s, "arbiter_rule", || {
             s.contract.arbiter_rule(&RulingOutcome::CancelAndRefund, &0)
         });
+    }
+    {
+        // #442: the largest panel, unanimous, measured on its last vote.
+        let s = scene(false);
+        let arbiters: std::vec::Vec<_> = (0..MAX_PANEL_ARBITERS)
+            .map(|_| Address::generate(&s.env))
+            .collect();
+        let cfg = PanelConfig {
+            arbiters: soroban_sdk::Vec::from_slice(&s.env, &arbiters),
+            threshold: MAX_PANEL_ARBITERS,
+            negotiation_window_secs: 3_600,
+            commit_window_secs: 3_600,
+            reveal_window_secs: 3_600,
+        };
+        rec.measure(&s, "configure_arbiter_panel", || {
+            s.contract.configure_arbiter_panel(&cfg)
+        });
+        rec.measure(&s, "get_panel_config", || s.contract.get_panel_config());
+        s.to_locked();
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
+        s.advance(3_601);
+        let deadline = s.contract.get_panel_state().unwrap().commit_deadline;
+        let vote = PanelVote {
+            outcome: RulingOutcome::CancelAndRefund,
+            coop_bps: 0,
+        };
+        let salt = BytesN::from_array(&s.env, &[7; 32]);
+        let (last, rest) = arbiters.split_last().unwrap();
+        let hash =
+            |a: &Address| panel_commitment(&s.env, &s.contract.address, a, deadline, vote, &salt);
+        for a in rest {
+            s.contract.commit_panel_vote(a, &hash(a));
+        }
+        let last_hash = hash(last);
+        rec.measure(&s, "commit_panel_vote", || {
+            s.contract.commit_panel_vote(last, &last_hash)
+        });
+        s.advance(3_600);
+        for a in rest {
+            s.contract.reveal_panel_vote(a, &vote, &salt);
+        }
+        rec.measure(&s, "reveal_panel_vote", || {
+            s.contract.reveal_panel_vote(last, &vote, &salt)
+        });
+        rec.measure(&s, "get_panel_state", || s.contract.get_panel_state());
+        rec.measure(&s, "tally_panel", || s.contract.tally_panel());
     }
     {
         let s = scene(false);

@@ -252,7 +252,8 @@ Example: 200,000 owed, token at $0.95, buyer bears half → whole = 210,526,
 payment = 205,263. `0` leaves the cooperative bearing the depeg; `10_000`
 grosses it up fully. The rule is symmetric: a token trading *above* its peg
 scales the payment down the same way. `settle` emits `DepegLossAllocated`
-with the payment before and after.
+with the payment before and after. A `SettleAsAttested` ruling goes through the
+same check and the same rule.
 
 Proved by the `depeg_*`, `prolonged_depeg_*`, `a_dead_peg_oracle_*`,
 `a_stale_peg_quote_*`, `an_oracle_that_dies_mid_hold_*` and
