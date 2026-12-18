@@ -1,0 +1,17 @@
+{
+  "name": "harvestlock-model-ts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent TypeScript state-machine model of the HarvestLock escrow (issue #475) and a differential harness that cross-checks it against a deployed contract.",
+  "scripts": {
+    "test": "node --test \"test/**/*.ts\"",
+    "harness": "node --test \"harness/**/*.ts\""
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^13.0.0"
+  }
+}

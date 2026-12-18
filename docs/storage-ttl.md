@@ -82,11 +82,12 @@ framing.
 
 | Ledger entry / key | Durability | Written at (all sites) | Read at | TTL before #98 | TTL now |
 |---|---|---|---|---|---|
-| Contract instance entry — holds `DataKey::Commitment` | instance (Persistent durability, entry-scoped TTL) | `initialize` (first `set`), `save()` from `lock`, `release_advance_*`, `mark_checkpoint`, `claim_*`/`reclaim_*` (via `claim_tranche`/`reclaim_tranche`/`open_tranche`), `ready_for_delivery`, `fund_remainder`, `expire_remainder_window`, `reclaim_on_nondelivery`, `confirm_delivery`, `settle`, `resolve_fx_shortfall`, `fund_fx_shortfall`, `expire_fx_shortfall_window`, `cancel`, `reassign_buyer`, `flag_dispute`, `resolve_dispute`, `expire_dispute_window` | `load()` — every public function except `initialize`; `initialize`'s duplicate-guard `has` | deploy-time `min_persistent_entry_ttl`, **never extended** — archived if not touched within that window, escrow stranded | re-rented to network `max_ttl` whenever below `max_ttl/2` by `bump_instance_ttl`, called from `load()` (every read *and* every write path) and from `initialize` |
-| instance entry — `DataKey::OracleConfig` | instance | `initialize` only (when `Some`; immutable after) | `get_oracle_config`, `oracle_rate`, `settle` (`has` guard), `resolve_fx_shortfall` | same single TTL; same gap | covered by the same bump (same entry) |
-| instance entry — `DataKey::SplitPaid` | instance | `resolve_dispute_split`, `arbiter_rule_split` (once, entering `SettledBySplit`) | `get_receivable` | not applicable before #433 | covered by the same bump (same entry) |
+| Contract instance entry — holds `DataKey::Commitment` | instance (Persistent durability, entry-scoped TTL) | `initialize` (first `set`), `save()` from `lock`, `expire_draft`, `release_advance_*`, `mark_checkpoint`, `claim_*`/`reclaim_*` (via `claim_tranche`/`reclaim_tranche`/`open_tranche`), `ready_for_delivery`, `fund_remainder`, `expire_remainder_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `confirm_delivery`, `fund_floor_topup`, `expire_floor_topup_window`, `settle`, `resolve_fx_shortfall`, `fund_fx_shortfall`, `expire_fx_shortfall_window` (`_with_bounty`), `cancel`, `cancel_with_unwind`, `reassign_buyer`, `reassign_operator`, `extend_delivery_deadline`, `flag_dispute`, `resolve_dispute`, `expire_dispute_window` | `load()` — every public function except `initialize`; `initialize`'s duplicate-guard `has` | deploy-time `min_persistent_entry_ttl`, **never extended** — archived if not touched within that window, escrow stranded | re-rented to network `max_ttl` whenever below `max_ttl/2` by `bump_instance_ttl`, called from `load()` (every read *and* every write path) and from `initialize` |
+| instance entry — `DataKey::OracleConfig` | instance | `initialize` (when `Some`), `replace_oracle_config` | `get_oracle_config`, `oracle_rate`, `settle` (`has` guard), `resolve_fx_shortfall`, `confirm_delivery` | same single TTL; same gap | covered by the same bump (same entry) |
+| instance entry — `DataKey::UnwindTerms` | instance | `cancel_with_unwind` only (one-time, terminal) | `get_unwind_terms` | not applicable before #452 | covered by the same bump (same entry) |
+| persistent entry — `DataKey::Allocation` | persistent | `set_allocation` (one-time); **removed** by `expire_draft` (#454) when an unlocked `Draft` expires | `get_allocation` | not applicable before migration | re-rented to `max_ttl` when below `max_ttl/2`; explicitly freed on `expire_draft` so abandoned drafts stop carrying allocation rent |
+| instance entry — `DataKey::SplitPaid` | instance | `resolve_dispute_split`, `arbiter_rule_split` (once, entering `SettledBySplit`) | `get_receivable_view` | not applicable before #433 | covered by the same bump (same entry) |
 | instance entry — `DataKey::Cover` | instance | `set_cover` (set or remove, `Draft` only) | `lock`, `get_cover` | not applicable before #435 | covered by the same bump (same entry) |
-| persistent entry — `DataKey::Allocation` | persistent | `set_allocation` only (one-time) | `get_allocation` | not applicable before migration | re-rented to `max_ttl` when below `max_ttl/2` |
 | persistent entries — `DataKey::ApprovedBuyer(address)` | persistent | `set_buyer_approval` (set or remove) | `is_buyer_approved`, `transfer_buyer` | not applicable before #434 | extended to `max_ttl` when approved, not on reads: an approval nobody uses for that long is archived, and the transfer that needs it must restore it |
 | Contract WASM code entry (`ContractCode`) | persistent | `install`/`deploy` | host loads it on every call | deploy-time minimum, never extended | `Instance::extend_ttl` rents instance **and code** together — asserted in `dormant_instance_is_rescued_by_the_first_call` |
 | Token balances (escrow's holdings) | *not this contract's entry* — lives in the token contract's own ledger state | `lock`/`fund_*` transfers | `balance()` calls in `settle`/`expire_*`/`reclaim_*`/`cancel` | unaffected by escrow archival — this is *why* archival strands funds instead of destroying them | unchanged; still the token contract's own TTL story |
@@ -96,12 +97,15 @@ framing.
 The implementation keeps topping the instance up to `max_ttl`; it does not
 cap the extension at `delivery_deadline` or another stored deadline. A
 deadline-derived horizon is not a reliable upper bound on a commitment's
-useful life: a `Draft` can remain open until someone locks it, and a dispute
-can be resolved by agreement without consuming the lapse cap, then opened
-again. Those paths can move the last reachable action later without a fixed
-maximum. Capping the TTL at a currently-known deadline could therefore archive
-a still-actionable commitment. Max-TTL remains the conservative choice until
-the lifecycle has a hard end time.
+useful life: a `Draft` with `draft_expiry_secs == 0` can remain open until
+someone locks it (when `draft_expiry_secs > 0`, `expire_draft` (#454) provides
+a permissionless close that transitions `Draft -> Cancelled` and removes any
+pre-lock `DataKey::Allocation` persistent entry so abandoned drafts stop
+consuming allocation storage), and a dispute can be resolved by agreement
+without consuming the lapse cap, then opened again. Those paths can move the
+last reachable action later without a fixed maximum. Capping the TTL at a
+currently-known deadline could therefore archive a still-actionable commitment.
+Max-TTL remains the conservative choice until the lifecycle has a hard end time.
 
 The rent tradeoff is material. The testnet cost record in
 [`gas-costs.md`](./gas-costs.md#ttl-extension-rent-tradeoff) measured **4,092,383

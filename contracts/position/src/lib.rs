@@ -42,7 +42,7 @@ pub const TOKEN_ID: u32 = 0;
 /// `harvestlock_escrow::Error::BuyerNotApproved`. Escrow discriminants are
 /// pinned by `contracts/escrow/error_discriminants.snapshot`, and this
 /// crate's tests fail if the value stops matching.
-const ESCROW_BUYER_NOT_APPROVED: u32 = 60;
+const ESCROW_BUYER_NOT_APPROVED: u32 = 86;
 
 /// The two escrow entry points the token uses. The escrow crate is not
 /// linked, because that would export every escrow function from this WASM

@@ -1,4 +1,4 @@
-//! #433 — `get_receivable` must agree with what the contract actually pays.
+//! #433 — `get_receivable_view` must agree with what the contract actually pays.
 //!
 //! The view's promise is a range: whatever happens next, the cooperative will
 //! receive at least `min` and at most `max` more than it already has
@@ -12,7 +12,7 @@
 mod common;
 
 use common::{
-    advance_time, commitment_terms, mock_oracle, world_in_with_terms, Terms, World,
+    advance_time, commitment_terms, mock_oracle, test_meta, world_in_with_terms, Terms, World,
     CONTRACTED_QUANTITY, DELIVERY_WINDOW, REMAINDER_WINDOW, TOTAL_AMOUNT, WINDOW,
 };
 use harvestlock_escrow::{
@@ -70,12 +70,14 @@ fn fx_deal_with(terms: Terms, denominated_amount: i128, price: i128) -> World {
         &base.warehouse,
         &base.token.address,
         &commitment_terms(&env, &terms),
+        &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle,
             price_asset: Symbol::new(&env, "NGN"),
             max_age_secs: u64::MAX / 2,
             denominated_amount,
         }),
+        &None,
     );
     World { contract, ..base }
 }
@@ -158,7 +160,7 @@ fn assert_terminal(s: &World) {
         ),
         "driver stopped at {status:?}"
     );
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!(
         (r.min, r.max),
         (0, Some(0)),
@@ -174,7 +176,7 @@ fn assert_terminal(s: &World) {
 fn bounds_equal_the_worst_and_best_real_payout_at_every_stage() {
     for stage in 0..=STEPS.len() {
         let (worst, best) = (at_stage(stage), at_stage(stage));
-        let r = worst.contract.get_receivable();
+        let r = worst.contract.get_receivable_view();
         let before = received(&worst);
         assert_eq!(r.settled, before, "settled at stage {stage}");
 
@@ -194,7 +196,7 @@ fn bounds_equal_the_worst_and_best_real_payout_at_every_stage() {
 #[test]
 fn an_attested_delivery_fixes_the_amount_once_both_advances_are_resolved() {
     let s = at_stage(9);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!(r.settled, A1 + A2);
     // 72% of 1 000 000, less the advances already claimed.
     assert_eq!((r.min, r.max), (370_000, Some(370_000)));
@@ -206,7 +208,7 @@ fn an_attested_delivery_fixes_the_amount_once_both_advances_are_resolved() {
 fn a_claimed_advance_is_never_clawed_back_by_a_worthless_delivery() {
     let s = at_stage(8);
     s.contract.confirm_delivery(&0, &0);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max, r.settled), (0, Some(0), A1 + A2));
     s.contract.settle();
     assert_terminal(&s);
@@ -224,7 +226,7 @@ fn unclaimed_advances_at_delivery_widen_the_range_until_they_resolve() {
         s
     };
     let (worst, best) = (build(), build());
-    let r = worst.contract.get_receivable();
+    let r = worst.contract.get_receivable_view();
     assert!(has(&r, RiskReason::AdvanceUnresolved));
     finish_worst(&worst);
     finish_best(&best);
@@ -245,7 +247,7 @@ fn a_lapsed_advance_no_longer_counts_towards_the_best_case_settlement() {
         s
     };
     let (view, best) = (build(), build());
-    let r = view.contract.get_receivable();
+    let r = view.contract.get_receivable_view();
     assert_eq!(r.settled, A2);
     finish_best(&best);
     assert_eq!(r.max, Some(received(&best) - A2));
@@ -261,7 +263,7 @@ fn a_buyer_default_is_worth_the_unclaimed_deposit() {
     advance_time(&s, REMAINDER_WINDOW + 1);
     // Too late to fund, so the only way left for the cooperative to be paid
     // is the default sweep of what `lock` escrowed.
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert!(has(&r, RiskReason::RemainderUnfunded));
     assert_eq!((r.min, r.max, r.settled), (0, Some(A2), A1));
     s.contract.expire_remainder_window();
@@ -277,7 +279,7 @@ fn past_the_delivery_deadline_only_the_deposit_is_still_reachable() {
         s
     };
     let (view, best) = (build(), build());
-    let r = view.contract.get_receivable();
+    let r = view.contract.get_receivable_view();
     assert!(has(&r, RiskReason::DeliveryOverdue));
     for step in [3, 4, 5, 6] {
         STEPS[step](&best);
@@ -296,7 +298,7 @@ fn a_draft_that_can_no_longer_be_locked_is_worth_nothing() {
         s.contract.try_lock(),
         Err(Ok(Error::LockAfterDeliveryDeadline))
     );
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max, r.settled), (0, Some(0), 0));
 }
 
@@ -306,12 +308,12 @@ fn a_fully_prepaid_deal_has_no_buyer_default_to_wait_for() {
     for step in [0, 1, 2, 3, 4, 6] {
         STEPS[step](&s);
     }
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert!(!has(&r, RiskReason::RemainderUnfunded));
     assert_eq!((r.max, r.settled), (Some(500_000), 500_000));
     advance_time(&s, DELIVERY_WINDOW + 1);
     // No remainder means no default, and the window to claim has closed.
-    assert_eq!(s.contract.get_receivable().max, Some(0));
+    assert_eq!(s.contract.get_receivable_view().max, Some(0));
 }
 
 #[test]
@@ -323,8 +325,8 @@ fn a_dispute_widens_the_range_to_every_split_of_the_escrow() {
             s
         };
         let (none, all) = (build(), build());
-        let before = at_stage(stage).contract.get_receivable();
-        let during = none.contract.get_receivable();
+        let before = at_stage(stage).contract.get_receivable_view();
+        let during = none.contract.get_receivable_view();
         let held = none.token.balance(&none.contract.address);
         assert!(has(&during, RiskReason::Disputed));
         assert!(!has(&before, RiskReason::Disputed));
@@ -346,9 +348,9 @@ fn a_dispute_widens_the_range_to_every_split_of_the_escrow() {
 fn a_split_of_a_worthless_delivery_can_still_pay_the_whole_escrow() {
     let s = at_stage(8);
     s.contract.confirm_delivery(&0, &0);
-    assert_eq!(s.contract.get_receivable().max, Some(0));
+    assert_eq!(s.contract.get_receivable_view().max, Some(0));
     s.contract.flag_dispute(&s.buyer, &None, &None);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max), (0, Some(TOTAL_AMOUNT - A1 - A2)));
     s.contract.resolve_dispute_split(&10_000);
     assert_eq!(received(&s), TOTAL_AMOUNT);
@@ -364,7 +366,7 @@ fn an_advance_the_buyer_took_back_is_not_there_to_split() {
     s.contract.reclaim_advance_1();
     advance_time(&s, DELIVERY_WINDOW);
     s.contract.flag_dispute(&s.buyer, &None, &None);
-    assert_eq!(s.contract.get_receivable().max, Some(A2));
+    assert_eq!(s.contract.get_receivable_view().max, Some(A2));
     s.contract.resolve_dispute_split(&10_000);
     assert_eq!(received(&s), A2);
     assert_terminal(&s);
@@ -382,7 +384,7 @@ fn a_paid_fx_top_up_is_part_of_what_a_split_divides() {
     s.contract.flag_dispute(&s.buyer, &None, &None);
     let held = s.token.balance(&s.contract.address);
     assert!(held > TOTAL_AMOUNT - A1 - A2, "the top-up is in escrow");
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max), (0, Some(held)));
     s.contract.resolve_dispute_split(&10_000);
     assert_eq!(received(&s), A1 + A2 + held);
@@ -407,7 +409,7 @@ fn a_reclaimed_advance_lowers_every_later_payout() {
     // A full delivery.
     let s = reclaimed_then(deal(), 8);
     assert_eq!(
-        s.contract.get_receivable().max,
+        s.contract.get_receivable_view().max,
         Some(TOTAL_AMOUNT - A1 - A2)
     );
     s.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
@@ -418,7 +420,7 @@ fn a_reclaimed_advance_lowers_every_later_payout() {
     // The buyer never funds the remainder.
     let s = reclaimed_then(deal(), 7);
     advance_time(&s, REMAINDER_WINDOW + 1);
-    assert_eq!(s.contract.get_receivable().max, Some(0));
+    assert_eq!(s.contract.get_receivable_view().max, Some(0));
     s.contract.expire_remainder_window();
     assert_eq!(received(&s), A2);
     assert_terminal(&s);
@@ -441,7 +443,7 @@ fn a_lapsed_advance_is_out_of_reach_after_a_full_delivery() {
     advance_time(&s, WINDOW + 1);
     STEPS[3..8].iter().for_each(|step| step(&s));
     s.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     let owed = TOTAL_AMOUNT - A1 - A2;
     assert_eq!((r.min, r.max, r.settled), (owed, Some(owed), A2));
     s.contract.reclaim_advance_1();
@@ -455,7 +457,7 @@ fn an_advance_still_open_is_at_risk_after_a_full_delivery() {
     STEPS[6](&s);
     STEPS[7](&s);
     s.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     let owed = TOTAL_AMOUNT - A1;
     assert_eq!((r.min, r.max, r.settled), (owed - A2, Some(owed), A1));
     advance_time(&s, WINDOW + 1);
@@ -475,10 +477,10 @@ fn an_overdue_funded_deal_is_worth_only_the_advance_still_open() {
         STEPS[step](&s);
     }
     advance_time(&s, 2);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max, r.settled), (0, Some(A2), 0));
     s.contract.claim_advance_2();
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max, r.settled), (0, Some(0), A2));
 }
 
@@ -490,7 +492,7 @@ fn a_claimed_advance_does_not_reduce_one_still_open() {
         STEPS[step](&s);
     }
     advance_time(&s, 2);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max, r.settled), (0, Some(A2), A1));
 }
 
@@ -498,14 +500,14 @@ fn a_claimed_advance_does_not_reduce_one_still_open() {
 fn a_fully_prepaid_deal_never_waits_for_a_remainder() {
     let s = new_world(Terms::default().advances(5_000, 5_000));
     assert!(!has(
-        &s.contract.get_receivable(),
+        &s.contract.get_receivable_view(),
         RiskReason::RemainderUnfunded
     ));
     STEPS[0](&s);
     STEPS[1](&s);
     advance_time(&s, DELIVERY_WINDOW + 1);
     // Advance 1 lapsed and no default can sweep it, so only advance 2 is left.
-    assert_eq!(s.contract.get_receivable().max, Some(500_000));
+    assert_eq!(s.contract.get_receivable_view().max, Some(500_000));
 }
 
 // ---------- exact deadlines ----------
@@ -515,11 +517,11 @@ fn the_delivery_deadline_itself_is_still_in_time() {
     let s = at_stage(8);
     let deadline = s.contract.get_commitment().delivery_deadline;
     common::set_time(&s, deadline);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert!(!has(&r, RiskReason::DeliveryOverdue));
     assert_eq!(r.max, Some(TOTAL_AMOUNT - A1 - A2));
     common::set_time(&s, deadline + 1);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert!(has(&r, RiskReason::DeliveryOverdue));
     assert_eq!(r.max, Some(0));
 }
@@ -548,7 +550,7 @@ fn risk_reasons_follow_the_lifecycle() {
     for (stage, want) in expected.iter().enumerate() {
         let got: Vec<RiskReason> = at_stage(stage)
             .contract
-            .get_receivable()
+            .get_receivable_view()
             .at_risk_reasons
             .iter()
             .collect();
@@ -561,7 +563,7 @@ fn get_receivable_before_initialize_is_refused() {
     let env = env();
     let contract = EscrowContractClient::new(&env, &env.register(EscrowContract, ()));
     assert_eq!(
-        contract.try_get_receivable(),
+        contract.try_get_receivable_view(),
         Err(Ok(Error::NotInitialized))
     );
 }
@@ -571,11 +573,11 @@ fn get_receivable_before_initialize_is_refused() {
 #[test]
 fn an_unresolved_fx_rate_leaves_the_best_case_open() {
     let s = fx_deal(TOTAL_AMOUNT * 2, PAR);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!(r.max, None, "a top-up has no ceiling the contract can know");
     assert!(has(&r, RiskReason::FxUnresolved));
     STEPS[..9].iter().for_each(|step| step(&s));
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max, r.settled), (0, None, A1 + A2));
 }
 
@@ -589,15 +591,15 @@ fn an_fx_shortfall_is_worth_the_escrow_at_worst_and_the_top_up_at_best() {
         s
     };
     let (worst, best) = (build(), build());
-    let r = worst.contract.get_receivable();
+    let r = worst.contract.get_receivable_view();
     assert!(has(&r, RiskReason::FxShortfallUnfunded));
 
     advance_time(&worst, REMAINDER_WINDOW + 1);
-    let lapsed = worst.contract.get_receivable();
+    let lapsed = worst.contract.get_receivable_view();
     assert_eq!(lapsed.max, Some(lapsed.min), "too late to pay the top-up");
     worst.contract.expire_fx_shortfall_window();
     best.contract.fund_fx_shortfall();
-    let funded = best.contract.get_receivable();
+    let funded = best.contract.get_receivable_view();
     assert_eq!(funded.max, Some(funded.min));
     assert!(funded.at_risk_reasons.is_empty());
     best.contract.settle();
@@ -615,7 +617,7 @@ fn a_resolved_rate_without_a_shortfall_is_exact() {
     STEPS[..8].iter().for_each(|step| step(&s));
     s.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
     s.contract.resolve_fx_shortfall();
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max), (150_000, Some(150_000)));
     s.contract.settle();
     assert_eq!(received(&s), 500_000);
@@ -629,7 +631,7 @@ fn the_fx_top_up_can_still_be_paid_at_its_deadline() {
     s.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
     s.contract.resolve_fx_shortfall();
     common::set_time(&s, s.contract.get_commitment().fx_shortfall_deadline);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!(r.max, Some(TOTAL_AMOUNT * 2 - A1 - A2));
     s.contract.fund_fx_shortfall();
 }
@@ -640,7 +642,7 @@ fn an_unresolved_rate_does_not_matter_when_nothing_is_owed() {
     let s = fx_deal(TOTAL_AMOUNT * 2, PAR);
     STEPS[..8].iter().for_each(|step| step(&s));
     s.contract.confirm_delivery(&0, &0);
-    let r = s.contract.get_receivable();
+    let r = s.contract.get_receivable_view();
     assert_eq!((r.min, r.max), (0, Some(0)));
     s.contract.resolve_fx_shortfall();
     s.contract.settle();
@@ -655,7 +657,7 @@ fn an_unresolved_rate_does_not_matter_when_nothing_is_owed() {
         TOTAL_AMOUNT * 2,
         PAR,
     );
-    assert_eq!(s.contract.get_receivable().max, Some(A1 + A2));
+    assert_eq!(s.contract.get_receivable_view().max, Some(A1 + A2));
 }
 
 // ---------- every ordering ----------
@@ -746,12 +748,12 @@ proptest! {
         let mut terms = Terms::default().advances(a1, a2);
         terms.total_amount = total;
         let s = new_world(terms);
-        let mut seen = std::vec![s.contract.get_receivable()];
+        let mut seen = std::vec![s.contract.get_receivable_view()];
         let mut before_dispute = 0;
         for op in ops {
             let was_disputed = s.contract.get_status() == Status::Disputed;
             apply(&s, op);
-            let r = s.contract.get_receivable();
+            let r = s.contract.get_receivable_view();
             if !was_disputed && has(&r, RiskReason::Disputed) {
                 before_dispute = seen.len();
             }

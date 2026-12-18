@@ -1636,11 +1636,11 @@ during self-audit, reentrancy-hardened transfer ordering, 24 passing
 tests at the time. Update the date/context here when you next touch
 this repo.*
 
-*Last updated: 17 Dec 2026 — #433 (`get_receivable`), #434 (the buyer
+*Last updated: 17 Dec 2026 — #433 (`get_receivable_view`), #434 (the buyer
 position as a token) and #435 (parametric cover). All additive: a commitment
 that uses none of them behaves as before. **No workflow files touched.***
 
-- **#433 — what a lender can expect.** `get_receivable()` returns
+- **#433 — what a lender can expect.** `get_receivable_view()` returns
   `Receivable { min, max, settled, assigned_to, at_risk_reasons }`. `min` and
   `max` are the extremes of what the cooperative can *still* be paid over
   every terminal status reachable at the current ledger time; `settled` is
@@ -1694,3 +1694,19 @@ that uses none of them behaves as before. **No workflow files touched.***
   - **Still open: #436, who funds cover.** `provider` is only an address, so
     the code does not settle that question. It needs an answer, and a real
     index oracle, before any use with real money.
+
+
+---
+
+## Session 2026-12-17 — PR #499 conflict resolution (#455–#458)
+
+Rebased the four feature fixes onto upstream `main` (`7633564`) to clear the
+PR #499 merge conflict. `initialize` now takes `meta` and optional
+`price_index_config`; `Commitment`/`CommitmentView` (schema v3) carry `meta`;
+`Error::InvalidPriceIndexConfig=49`; new views `get_metadata`,
+`get_price_index_config`, `get_price_index_base`; new batch claim
+`claim_all_open_tranches`. Unit tests (`cargo test --lib`, 263 passed, 1
+ignored) and static guards (`check_interface_spec.sh`, `check_auth_docs.sh`,
+`check_error_discriminants.sh`) pass. Remaining before merge: full integration
+suite, regenerate `contracts/escrow/interface.snapshot` and TS bindings/XDR
+fixtures with stellar-cli, and capture the #458 zero-XLM testnet transcript.
