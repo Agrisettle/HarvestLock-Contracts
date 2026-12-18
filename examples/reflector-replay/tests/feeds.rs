@@ -1,6 +1,10 @@
 use kanatoko::testnet;
-use soroban_sdk::{symbol_short, vec};
+use soroban_sdk::testutils::cost_estimate::{
+    InvocationResourceLimits, NetworkInvocationResourceLimits,
+};
+use soroban_sdk::{symbol_short, vec, BytesN};
 
+#[allow(clippy::too_many_arguments)] // Generated bindings mirror the escrow ABI.
 mod escrow {
     soroban_sdk::contractimport!(
         file = "../../target/wasm32v1-none/release/harvestlock_escrow.wasm"
@@ -30,6 +34,15 @@ fn escrow_reads_both_reflector_feeds_offline() {
                 delivery_window_secs: 10368000,
                 contracted_quantity: 1000,
                 grade_price_bps: vec![env, 10000, 9000, 7500],
+                floor_price_per_unit: 0,
+                caller_bounty_bps: 0,
+                draft_expiry_secs: 0,
+            };
+            let meta = escrow::CommitmentMeta {
+                crop: symbol_short!("MAIZE"),
+                region: symbol_short!("KADUNA"),
+                season: 2026,
+                agreement_hash: BytesN::from_array(env, &[7; 32]),
             };
             for (provider, price_asset, stellar_asset, expected) in [
                 (
@@ -49,7 +62,17 @@ fn escrow_reads_both_reflector_feeds_offline() {
                     max_age_secs: 300,
                     denominated_amount: 500_000,
                 };
+                // The host checks the oversized escrow code entry on reads too.
+                // Only local deployment needs a larger write budget.
+                let mut limits = InvocationResourceLimits::mainnet();
+                limits.max_contract_code_entry_size_bytes = 256 * 1024;
+                env.cost_estimate()
+                    .enforce_resource_limits(InvocationResourceLimits {
+                        write_bytes: limits.max_contract_code_entry_size_bytes,
+                        ..limits
+                    });
                 let id = fork.deploy(escrow::WASM, ());
+                env.cost_estimate().enforce_resource_limits(limits);
                 let client = escrow::Client::new(env, &id);
                 client.initialize(
                     &fork.local_account("buyer"),
@@ -57,7 +80,9 @@ fn escrow_reads_both_reflector_feeds_offline() {
                     &fork.local_account("warehouse"),
                     &token,
                     &terms,
+                    &meta,
                     &Some(config.clone()),
+                    &None,
                 );
                 assert_eq!(client.get_oracle_config(), Some(config));
                 let rate = client.oracle_rate();

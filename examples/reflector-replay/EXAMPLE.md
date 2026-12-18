@@ -28,6 +28,12 @@ The example has its own Cargo workspace. The test imports the local Wasm
 and uses Kanatoko's `.offline()` mode. No RPC, wallet or deployment is
 needed for replay.
 
+The current escrow Wasm exceeds the SDK's 128 KiB code entry limit.
+This replay allows 256 KiB for the code entry because the host checks its
+size on reads too. It raises the write budget to 256 KiB only during local
+deployment and restores the default before `initialize`. A passing replay
+does not establish that the Wasm fits a network deployment.
+
 ## Snapshot
 
 [The fixture](reflector-6304213.json) was captured with Kanatoko 30.1.1
