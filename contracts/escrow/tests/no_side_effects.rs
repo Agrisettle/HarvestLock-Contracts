@@ -223,11 +223,11 @@ impl Fixture {
             }
             14 => {
                 self.escrow.lock();
-                self.escrow.flag_dispute(&self.buyer);
+                self.escrow.flag_dispute(&self.buyer, &None, &None);
             }
             15 => {
                 self.escrow.lock();
-                self.escrow.flag_dispute(&self.buyer);
+                self.escrow.flag_dispute(&self.buyer, &None, &None);
                 let deadline = self.escrow.get_commitment().dispute_deadline;
                 self.env.ledger().set_timestamp(deadline + 1);
             }
@@ -353,8 +353,18 @@ enum Method {
     Cancel,
     ReassignBuyer,
     FlagDispute,
+    AddEvidence,
+    GetDisputeEvidence,
     ResolveDispute,
+    ResolveDisputeSplit,
     ExpireDisputeWindow,
+    ConfigureArbitration,
+    GetArbiterConfig,
+    GetArbitrationState,
+    FundArbiterFee,
+    AcceptArbitration,
+    ArbiterRuleSplit,
+    ForfeitArbiterBond,
     GetStatus,
     GetCommitment,
     AvailableActions,
@@ -391,8 +401,18 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::Cancel),
         Just(Method::ReassignBuyer),
         Just(Method::FlagDispute),
+        Just(Method::AddEvidence),
+        Just(Method::GetDisputeEvidence),
         Just(Method::ResolveDispute),
+        Just(Method::ResolveDisputeSplit),
         Just(Method::ExpireDisputeWindow),
+        Just(Method::ConfigureArbitration),
+        Just(Method::GetArbiterConfig),
+        Just(Method::GetArbitrationState),
+        Just(Method::FundArbiterFee),
+        Just(Method::AcceptArbitration),
+        Just(Method::ArbiterRuleSplit),
+        Just(Method::ForfeitArbiterBond),
         Just(Method::GetStatus),
         Just(Method::GetCommitment),
         Just(Method::AvailableActions),
@@ -557,16 +577,69 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::FlagDispute => {
                 let flagger = args.flagger(f);
                 f.escrow
-                    .try_flag_dispute(&flagger)
+                    .try_flag_dispute(&flagger, &None, &None)
                     .is_ok_and(|inner| inner.is_ok())
             }
+            Method::AddEvidence => {
+                let caller = args.flagger(f);
+                let hash = BytesN::from_array(&f.env, &[0x55u8; 32]);
+                f.escrow
+                    .try_add_evidence(&caller, &hash)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetDisputeEvidence => f
+                .escrow
+                .try_get_dispute_evidence()
+                .is_ok_and(|inner| inner.is_ok()),
             Method::ResolveDispute => f
                 .escrow
                 .try_resolve_dispute()
                 .is_ok_and(|inner| inner.is_ok()),
+            Method::ResolveDisputeSplit => f
+                .escrow
+                .try_resolve_dispute_split(&args.share_bps)
+                .is_ok_and(|inner| inner.is_ok()),
             Method::ExpireDisputeWindow => f
                 .escrow
                 .try_expire_dispute_window()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::ConfigureArbitration => {
+                let cfg = harvestlock_escrow::ArbiterConfig {
+                    arbiter: Address::generate(&f.env),
+                    fee_amount: args.denominated_amount,
+                    buyer_fee_bps: args.share_bps,
+                    bond_amount: 10_000,
+                    ruling_window_secs: args.max_age_secs,
+                };
+                f.escrow
+                    .try_configure_arbitration(&cfg)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetArbiterConfig => f
+                .escrow
+                .try_get_arbiter_config()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetArbitrationState => f
+                .escrow
+                .try_get_arbitration_state()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::FundArbiterFee => {
+                let payer = args.flagger(f);
+                f.escrow
+                    .try_fund_arbiter_fee(&payer)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::AcceptArbitration => f
+                .escrow
+                .try_accept_arbitration()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::ArbiterRuleSplit => f
+                .escrow
+                .try_arbiter_rule_split(&args.share_bps)
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::ForfeitArbiterBond => f
+                .escrow
+                .try_forfeit_arbiter_bond()
                 .is_ok_and(|inner| inner.is_ok()),
             Method::GetStatus => f.escrow.try_get_status().is_ok_and(|inner| inner.is_ok()),
             Method::GetCommitment => f

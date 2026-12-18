@@ -659,6 +659,46 @@ events on the escrow address, and treat the issuer as a trust assumption
 `deauthorizing_the_cooperative_bricks_settle_in_delivered_until_reauthorized`,
 `clawback_before_settle_is_absorbed_by_the_cooperative_not_the_buyer`.
 
+#### 32. The lending pool behind a yield-bearing escrow (#429–#431)
+**Verdict: a new external dependency, opt-in, and bounded. It can delay a
+payout or, if insolvent, lose supplied principal; it cannot inflate a payout,
+redirect one, or block a state transition.** Only commitments whose buyer
+**and** cooperative signed `configure_yield` in `Draft` ever call a pool, and
+only the agreed `pool` address. Everything else is unchanged.
+
+- **Over-taking on supply.** The escrow authorizes exactly one
+  `token.transfer(escrow, pool, amount)` for the `supply` call that follows
+  (`authorize_as_current_contract`), so a hostile pool cannot pull more than it
+  was offered. What actually left is measured and clamped to `amount`.
+- **Lying return values.** None are read. Supplies and withdrawals are measured
+  by the escrow's own token balance, and the reported position (`balance`) is
+  used only to size a withdrawal request and to detect insolvency. A pool that
+  over-reports just leaves payouts pending; one that under-reports triggers a
+  loss write-off the agreed `LossBearer` absorbs, which is the trust placed in
+  the pool by choosing it.
+- **Frozen or fully utilised pool.** Every pool call is a `try_invoke`. A
+  failing call changes nothing, and the payout it was meant to fund is recorded
+  as a `PendingWithdrawal` instead of reverting. Claims still mark the tranche
+  resolved, and terminal paths still reach their terminal status, so no
+  deadline race is lost because the pool was down. Pending payouts are retried
+  by later money-moving calls and by the permissionless, status-ungated
+  `retry_withdrawal`.
+- **Insolvency.** Realized only when the pool reports less than the principal
+  supplied (illiquid is not insolvent). The loss is written off the owed legs
+  per the agreed `LossBearer`, and accrued yield absorbs it first. Residual
+  risk: a pool that never recovers leaves the queued remainder unpaid forever.
+  That is the cost of earning yield and is bounded by `max_utilisation_bps`.
+  Tranche 1 and the remainder are never supplied.
+- **Reentrancy.** A pool calling back into the escrow is stopped by the host's
+  re-entry guard (entry 29); each pool call is also made after the escrow's
+  state for that call is saved.
+- **Arbitration funds.** Fees and bonds are never supplied and are excluded
+  from the liquid principal a pending payout may use.
+
+Tests: `contracts/escrow/tests/yield_and_receivables.rs`, the #431 section
+(utilisation spike, frozen pool, insolvency under each bearer, post-terminal
+insolvency, arbitration isolation). Design: `docs/yield-and-receivables.md`.
+
 ## Out of scope
 
 | Attack / concern | Why it is explicitly out of scope |

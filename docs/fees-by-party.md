@@ -137,6 +137,35 @@ measured, so budget one authenticated state-update proxy (4,679 stroops plus
 | Warehouse operator | None | 0 | 0 |
 | Permissionless caller | None | 0 | 0 |
 
+### Dispute split and optional arbitration (#443, #445, #446)
+
+Dispute settlement and optional arbitration introduce two distinct costs:
+**network transaction fees** (paid by each transaction's source account, same
+proxy model as above) and **settlement-token arbitration fees and no-show
+bond** (configured via `configure_arbitration` in `Draft` and conserved
+on-chain across all outcomes).
+
+**Settlement-token arbitration flows (`F = fee_amount`, `F_b = floor(F × buyer_fee_bps / 10_000)`, `F_c = F − F_b`, `B = bond_amount`):**
+
+| Outcome | Buyer net token delta (excl. escrow split) | Cooperative net token delta (excl. escrow split) | Arbiter net token delta |
+| --- | --- | --- | --- |
+| **Arbiter rules within `ruling_deadline`** (`arbiter_rule_split`) | `−F_b` | `−F_c` | `+F` (`F` paid + `B` returned) |
+| **Arbiter no-show past `ruling_deadline`** (`forfeit_arbiter_bond`, permissionless) | `+(B − floor(B / 2))` (`F_b` refunded + buyer bond share) | `+floor(B / 2)` (`F_c` refunded + coop bond share) | `−B` (bond forfeited, `0` fee) |
+| **Parties settle before ruling** (`resolve_dispute_split` or `resolve_dispute`) | `0` (`F_b` refunded) | `0` (`F_c` refunded) | `0` (`B` returned) |
+| **Unaccepted funding expires** (`expire_dispute_window`) | `0` (`F_b` refunded if paid) | `0` (`F_c` refunded if paid) | `0` (no bond posted) |
+
+**Estimated network transaction fees for a full arbitrated dispute path** (all calls use the proxy classes from the assumptions table above; `add_evidence` and `configure_arbitration` use the authenticated state-update proxy, while `fund_arbiter_fee`, `accept_arbitration`, `arbiter_rule_split`, `resolve_dispute_split`, and `forfeit_arbiter_bond` use the authenticated token-transfer proxy):
+
+| Fee payer | Calls submitted (full arbitrated ruling) | Estimated non-refundable + inclusion | Gross simulated rent |
+|---|---|---:|---:|
+| Buyer | `configure_arbitration` (co-signed), `flag_dispute`, `add_evidence`, `fund_arbiter_fee` | 21,260 stroops | 3,609,933 stroops |
+| Cooperative | `add_evidence`, `fund_arbiter_fee` | 11,902 stroops | 1,805,259 stroops |
+| Arbiter | `accept_arbitration`, `arbiter_rule_split` | 14,446 stroops | 1,805,844 stroops |
+| Permissionless caller | None (or `forfeit_arbiter_bond` on no-show: 7,223 stroops) | 0 | 0 |
+
+For the full economic incentive analysis of `F`, `B`, and the pilot
+recommendation, see [`arbitration-design.md`](./arbitration-design.md).
+
 ## Who bears TTL re-rent?
 
 Every ordinary public method loads the instance and calls

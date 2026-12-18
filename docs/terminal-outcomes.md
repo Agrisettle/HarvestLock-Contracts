@@ -43,11 +43,12 @@ late-delivery exception in §5.4).
   buyer**, and never claws back an advance the cooperative already
   claimed. The cooperative's forfeiture cost is therefore capped at
   "unpaid remainder plus the strike", not "everything".
-- **`Cancelled` and `Settled` carry no reputation consequence at all.**
-  Only a fresh transition into `Defaulted` (buyer) or `Forfeited`
-  (cooperative) is recorded. A party that stalls forever in a
-  non-terminal status has no reputation record, because there is no
-  transition to observe.
+- **`Cancelled`, `Settled`, and `SettledBySplit` carry no automatic
+  reputation penalty.** Only a fresh transition into `Defaulted` (buyer) or
+  `Forfeited` (cooperative) triggers a bar or strike. `SettledBySplit` is
+  logged as a neutral dispute-resolution audit event (see §6.4 and §7). A
+  party that stalls forever in a non-terminal status has no reputation record,
+  because there is no transition to observe.
 - **The off-chain consequences are wildly asymmetric**: first buyer
   default is an immediate permanent bar; a cooperative forfeiture is one
   of three strikes before a bar. Neither is enforced against the
@@ -84,19 +85,21 @@ Two conventions matter when reading the tables:
   paid advances. The contract's downside protection for the buyer is the
   *unpaid* remainder, never the paid advances.
 
-## 2. The four terminal statuses at a glance
+## 2. The five terminal statuses at a glance
 
 | Status | Reached by | Who can trigger it | Contract balance goes to | Already-claimed advances | Off-chain record |
 | --- | --- | --- | --- | --- | --- |
 | `Settled` | `Delivered` + both tranches resolved (+ FX resolved and funded if configured) | **Anyone** (`settle` is permissionless) | Split: cooperative gets `min(adjusted_total − claimed, balance)`, buyer gets the rest as a refund | Never clawed back | None |
 | `Defaulted` | `ReadyForDelivery` past `remainder_deadline` unfunded, **or** `Delivered` with an unfunded FX shortfall past `fx_shortfall_deadline` | **Anyone** (both `expire_*` are permissionless) | **100% to the cooperative** | Kept | Buyer: `buyer_default` → **immediate, permanent bar** |
-| `Forfeited` | Any state from `Locked` through `ReadyForDelivery`, past `delivery_deadline`, without `confirm_delivery` | **Buyer only** (`reclaim_on_nondelivery`) | **100% to the buyer** | Kept | Cooperative: `cooperative_forfeiture` → strike; **bar on the 3rd** |
+| `Forfeited` | Any state from `Locked` through `ReadyForDelivery`, past `delivery_deadline`, without `confirm_delivery` | **Buyer only** (`reclaim_on_nondelivery`) or **Anyone** past grace period (`expire_delivery_window`) | **100% to the buyer** | Kept | Cooperative: `cooperative_forfeiture` → strike; **bar on the 3rd** |
 | `Cancelled` | Any state from `Draft` through `ReadyForDelivery` | Buyer **and** cooperative together | **100% to the buyer** | Kept | None |
+| `SettledBySplit` | `Disputed` via agreed split or arbiter ruling (#443, #446) | Buyer **and** cooperative (`resolve_dispute_split`) **or** configured arbiter within `ruling_deadline` (`arbiter_rule_split`) | Remaining escrow split: `coop = floor(escrow × cooperative_bps / 10_000)`, `buyer = escrow − coop` | Never clawed back | Neutral audit log (`dispute_split_settled`); **no automatic bar or strike** |
 
-`Settled`, `Defaulted`, `Forfeited`, and `Cancelled` are absorbing: no
-function accepts them as an input status, so nothing moves after one
-lands. `Disputed` is not terminal — it is a bounded pause, covered in
-[`dispute-scope.md`](./dispute-scope.md).
+`Settled`, `Defaulted`, `Forfeited`, `Cancelled`, and `SettledBySplit` are
+absorbing: no function accepts them as an input status, so nothing moves
+after one lands. `Disputed` is not terminal — it is a bounded pause, covered
+in [`dispute-scope.md`](./dispute-scope.md) and
+[`arbitration-design.md`](./arbitration-design.md).
 
 ## 3. `Settled`
 
@@ -362,6 +365,57 @@ available only while both parties still agree.
 Nothing was ever escrowed. The status changes, no tokens move, no
 reputation record. The only cost is gas.
 
+### 6.4 `SettledBySplit` — agreed or arbitrated partial split (#443)
+
+Triggers (both require `Status::Disputed` and `cooperative_bps <= 10_000`):
+
+- **`resolve_dispute_split(cooperative_bps)`** — buyer and cooperative
+  co-sign (`require_once_each`). If arbitration fees or an arbiter no-show
+  bond were escrowed before this early agreement, fees are refunded to the
+  payers and the bond is returned in full to the arbiter.
+- **`arbiter_rule_split(cooperative_bps)`** — configured arbiter signs while
+  `ArbitrationPhase::Accepted` and `now <= ruling_deadline`. The arbiter
+  receives `fee_amount + bond_held`, and the remaining escrow balance is
+  divided by `cooperative_bps`.
+
+Exact payout and rounding formula (on remaining **escrow balance** `E`,
+strictly excluding segregated arbitration fees and bonds):
+
+```
+escrow_balance     = max(contract_token_balance - arbitration_held, 0)
+cooperative_amount = floor(escrow_balance * cooperative_bps / 10_000)
+buyer_amount       = escrow_balance - cooperative_amount
+```
+
+- **Exact conservation:** `cooperative_amount + buyer_amount == escrow_balance`
+  for every balance and every `cooperative_bps ∈ [0, 10_000]`.
+- **Rounding dust:** any 1-stroop floor remainder goes deterministically to
+  the **buyer**, matching `settle` (e.g. `100,003` stroops at `3,333` bps pays
+  `33,330` to the cooperative and `66,673` to the buyer).
+- **Extremes:** `0` bps sends 100% of `escrow_balance` to the buyer; `10,000`
+  bps sends 100% to the cooperative. Already-claimed advances are never clawed
+  back.
+
+Example (baseline deal at `Delivered`, both advances claimed = `350,000`,
+remainder escrowed = `650,000`, agreed split `cooperative_bps = 4,000`):
+
+| Party | Receives | Net cash position |
+| --- | --- | --- |
+| Buyer | 390,000 split refund | paid 1,000,000, recovered 390,000 (net −610,000) |
+| Cooperative | 260,000 now + 350,000 already claimed | **610,000 total** |
+| Operator | 0 | unchanged |
+
+**Registry and reputation reporting:** `SettledBySplit` is intentionally
+**excluded** from `TERMINAL_STATUSES_WITH_CONSEQUENCES` (`Defaulted` /
+`Forfeited`) and triggers **no automatic bar or strike**. Penalizing partial
+splits would deter parties from reaching good-faith compromises after force
+majeure or partial quality issues. Instead, off-chain registries/indexers
+record `DisputeSplitSettled` (`outcome = Split | Arbitrated`,
+`cooperative_bps`, `cooperative_amount`, `buyer_amount`) as a neutral audit
+record for dispute-rate monitoring. Separately, if an arbiter fails to rule
+and `ArbiterBondForfeited` fires, the off-chain arbiter registry records a
+no-show incident against the arbiter's address.
+
 ## 7. Cross-reference: on-chain outcome vs. off-chain reputation
 
 `api/src/reputation.ts` applies consequences from exactly two statuses:
@@ -381,6 +435,7 @@ if (commitment.status === "Forfeited") await recordCooperativeForfeiture(commitm
 | `Defaulted` | `buyer_default` | `barred = TRUE`, `barred_reason = 'buyer_default'` | **First occurrence** |
 | `Forfeited` | `cooperative_forfeiture` | `strike_count += 1` | **3rd occurrence** (`cooperative_forfeiture_3x`) |
 | `Settled` | none | — | — |
+| `SettledBySplit` | neutral audit log (`dispute_split_settled`) | none (no automatic bar or strike) | — |
 | `Cancelled` | none | — | — |
 | `Disputed` | none | — | — |
 
@@ -389,6 +444,7 @@ The resulting matrix, per party:
 | Status | Buyer | Cooperative | Warehouse operator |
 | --- | --- | --- | --- |
 | `Settled` | Refund of unowed escrow; holds the crop; no standing change | Balance of the earned amount + kept advances; no standing change | Nothing on-chain, nothing off-chain |
+| `SettledBySplit` | Receives `escrow − floor(escrow × bps / 10_000)` (+ fee refund if early settlement); neutral audit log, no standing penalty | Receives `floor(escrow × bps / 10_000)` + kept advances (+ fee refund if early settlement); neutral audit log, no standing penalty | Nothing on-chain, nothing off-chain |
 | `Defaulted` | Loses all escrow still in the contract; **permanently barred on first observation** | Receives all escrow still in the contract; no standing change | Nothing; not even an event type exists |
 | `Forfeited` | Recovers all escrow still in the contract; no standing change | Keeps claimed advances; **+1 strike, barred at 3** | Nothing; not even an event type exists |
 | `Cancelled` | Recovers all escrow still in the contract; no standing change | Keeps claimed advances; no standing change | Nothing |
@@ -434,10 +490,23 @@ For every terminal status, ignoring gas and off-chain transfers:
   failure path. If the operator is to be paid, it is a separate transfer
   outside this contract, and it is not conditioned on anything the
   contract records.
-- **No status pays an address that is not one of the three named
-  parties.** Even the permissionless functions send funds only to
-  `cooperative` or `buyer`, never to `msg.sender`. A third-party caller
-  can choose *when* a sweep happens, but never *to whom*.
+- **No status pays an address that is not a named party or configured arbiter.**
+  Even the permissionless functions send funds only to `cooperative`, `buyer`,
+  or (for arbitration fee/bond return when `ArbiterConfig` is set) `arbiter`,
+  never to `msg.sender`. A third-party caller can choose *when* a sweep or
+  forfeiture happens, but never *to whom*.
+  When arbitration is active, total balance conservation extends to:
+  `Δbuyer + Δcooperative + Δarbiter + Δcontract = 0` across every ruling,
+  no-show forfeiture, and early-settlement combination (pinned in
+  `contracts/escrow/tests/arbitration.rs`).
+- **Yield and receivables (#429–#432)** change who receives a leg, never
+  how big the principal legs are. With a yield strategy, conservation becomes
+  `principal in + yield in == payouts out (+ any realized pool loss)`, and each
+  terminal path additionally emits `yield_distributed`. A receivable
+  assignment splits a cooperative leg into a lender part and a cooperative part
+  of the same total. A pool that cannot pay leaves part of a leg queued as a
+  `PendingWithdrawal`, owed but not lost. See `docs/yield-and-receivables.md`
+  and `contracts/escrow/tests/yield_and_receivables.rs`.
 - **A tranche that is neither claimed nor expired blocks `settle`
   forever** (`TrancheUnresolved`) but does **not** block either default
   sweep or `reclaim_on_nondelivery`. That asymmetry is the reason several

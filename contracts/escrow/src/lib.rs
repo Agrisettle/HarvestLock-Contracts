@@ -149,6 +149,23 @@
 //! untouched by that centralization, which is what keeps the existing
 //! error-ordering expectations valid.
 //!
+//! **Yield-bearing escrow and receivable financing (#429–#432)**:
+//! `configure_yield` (Draft-only, buyer + cooperative consent) lets the idle
+//! part of the deposit earn yield in a lending pool between `lock` and the
+//! tranche/terminal payouts that need it; the yield is distributed per an
+//! agreed `YieldRecipient`, a pool that cannot pay leaves a
+//! `PendingWithdrawal` for `retry_withdrawal` instead of failing the call, and
+//! an insolvent pool's loss is written off per an agreed `LossBearer`.
+//! `assign_receivable` routes the cooperative's terminal payouts to a lender
+//! first, up to a cap. Off by default: with neither configured, every path
+//! moves exactly the amounts it did before. Full design, accounting rules and
+//! threat analysis: `docs/yield-and-receivables.md`.
+//!
+//! Those items keep their `///` docs to a short summary and carry the longer
+//! rationale in `//` comments: every `///` line on a contract type, event or
+//! entry point is embedded in the WASM's `contractspecv0` section, and the
+//! contract is close to the network's 128 KiB code-size cap.
+//!
 //! **Test builds assert the same invariants on every write (#225)**:
 //! `save` calls `Commitment::check_invariants` under
 //! `cfg(any(test, feature = "testutils"))`, so the field doc comments that
@@ -174,9 +191,10 @@ mod reflector;
 pub mod testutils;
 
 use reflector::{Asset as ReflectorAsset, ReflectorPulseClient};
+use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
-    Address, BytesN, Env, Symbol, Vec,
+    Address, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
 // Build metadata embedded in the WASM's `contractmetav0` custom section (#246),
@@ -247,13 +265,11 @@ pub const MAX_TOTAL_AMOUNT: i128 = i128::MAX / 10_000;
 /// See `Error::DisputeCapReached`.
 pub const MAX_DISPUTE_FLAGS: u32 = 3;
 
-/// Maximum total number of advance tranches a commitment may hold, including
-/// the two fixed tranches agreed at `initialize` and any consented tranches
-/// added mid-season via `add_tranche` (#440). Four leaves room for two
-/// mid-season top-ups while keeping every per-tranche loop in `settle`,
-/// `resolve_fx_shortfall`, `available_actions` and `get_commitment_view`
-/// bounded and cheap. See `Error::TrancheCapReached`.
-pub const MAX_TRANCHES: u32 = 4;
+/// Maximum number of dispute evidence digests that may be anchored on chain
+/// per commitment (#445). Bounds instance storage and iteration cost while
+/// giving all three parties ample room for receipts, inspection reports, and
+/// rebuttals. See `Error::EvidenceCapReached`.
+pub const MAX_DISPUTE_EVIDENCE: u32 = 16;
 
 /// The lifecycle state of a commitment. Advances monotonically through the
 /// main sequence; `Disputed` is a re-entrant pause; `Settled`, `Cancelled`,
@@ -299,9 +315,14 @@ pub enum Status {
     /// Commitment frozen by `flag_dispute`. Blocks every other
     /// state-changing call by construction (none of them accept `Disputed`
     /// as a required status). Lifted by `resolve_dispute` (unanimous
-    /// three-party consent) or `expire_dispute_window` (timeout), both of
-    /// which restore `Commitment::dispute_pre_status`.
+    /// three-party consent), `expire_dispute_window` (timeout), or terminated
+    /// by `resolve_dispute_split` / `arbiter_rule_split` into `SettledBySplit`.
     Disputed,
+    /// Dispute terminated by an agreed or arbitrated partial split of the
+    /// remaining escrow balance (#443). Terminal state — no further
+    /// state-changing calls are accepted. Set by `resolve_dispute_split`
+    /// (buyer + cooperative consent) or `arbiter_rule_split` (arbiter ruling).
+    SettledBySplit,
 }
 
 /// Whose authorization a callable action needs, as advertised by
@@ -331,6 +352,15 @@ pub enum AuthParty {
     /// Current buyer, cooperative, **and** the incoming operator supplied as
     /// `new_operator` — the three signatures `reassign_operator` requires.
     BuyerCooperativeAndNewOperator,
+    /// Either the buyer or the cooperative, authenticating as the `payer` it
+    /// passes to `fund_arbiter_fee`. Strangers are refused with `Error::NotAParty`.
+    BuyerOrCooperative,
+    /// The commitment's configured `arbiter` (from `DataKey::ArbiterConfig`).
+    Arbiter,
+    /// The cooperative **and** the lender supplied as `lender` (or, for
+    /// `revoke_receivable`, the lender already on record) — the two
+    /// signatures `assign_receivable` / `revoke_receivable` require (#432).
+    CooperativeAndLender,
 }
 
 /// The timestamp, if any, that bounds a callable action. The variant says
@@ -542,13 +572,66 @@ pub enum Error {
     /// `extend_delivery_deadline` was asked to move the deadline backwards
     /// or leave it unchanged.
     DeliveryDeadlineNotExtended = 48,
-    /// `add_tranche` would push the commitment past [`MAX_TRANCHES`] total
-    /// advance tranches.
-    TrancheCapReached = 49,
-    /// `claim_advance` or `reclaim_advance` named a tranche index that does
-    /// not exist on this commitment. Tranches are 1-based: 1 and 2 are the
-    /// fixed tranches from `initialize`, and 3+ are added by `add_tranche`.
-    InvalidTranche = 50,
+    /// `flag_dispute` (with an `evidence_hash`) or `add_evidence` would exceed
+    /// `MAX_DISPUTE_EVIDENCE` anchored hashes for this commitment (#445).
+    EvidenceCapReached = 49,
+    /// `configure_arbitration` called a second time — arbitration terms are
+    /// one-time and immutable once fixed in `Draft` (#446).
+    ArbiterAlreadyConfigured = 50,
+    /// An arbitration method was called on a commitment with no `ArbiterConfig`
+    /// set in `Draft` (#446).
+    ArbiterNotConfigured = 51,
+    /// `configure_arbitration` received invalid parameters: negative or
+    /// oversized `fee_amount` / `bond_amount` (`> MAX_TOTAL_AMOUNT`),
+    /// `buyer_fee_bps > 10_000`, `ruling_window_secs == 0`, or `arbiter`
+    /// equal to `buyer` or `cooperative` (#446).
+    InvalidArbiterConfig = 52,
+    /// `fund_arbiter_fee` called by a party whose share is already funded, or
+    /// after the full arbitration fee has already been escrowed (#446).
+    ArbiterFeeAlreadyFunded = 53,
+    /// `accept_arbitration` called before both parties' shares of the arbiter
+    /// fee have been funded (#446).
+    ArbiterFeeNotFunded = 54,
+    /// `accept_arbitration` called when the arbiter has already accepted and
+    /// posted the no-show bond (#446).
+    ArbitrationAlreadyAccepted = 55,
+    /// `arbiter_rule_split` or `forfeit_arbiter_bond` called when no arbiter
+    /// has accepted the dispute (#446).
+    ArbitrationNotAccepted = 56,
+    /// `arbiter_rule_split` called strictly after `ruling_deadline` — the
+    /// arbiter's ruling window has closed and the bond is subject to
+    /// `forfeit_arbiter_bond` (#446).
+    RulingWindowPassed = 57,
+    /// `forfeit_arbiter_bond` called at or before `ruling_deadline` — the
+    /// deadline second itself still belongs to the arbiter's ruling window (#446).
+    RulingWindowNotPassed = 58,
+    /// `expire_dispute_window` called while an accepted arbitration holds an
+    /// active arbiter bond — the arbitration must conclude via
+    /// `arbiter_rule_split`, party settlement (`resolve_dispute` /
+    /// `resolve_dispute_split`), or `forfeit_arbiter_bond` first (#446).
+    ArbitrationActive = 59,
+    /// `configure_yield` called a second time — the yield strategy, its
+    /// distribution policy and its loss-bearer rule are one-time and immutable
+    /// once agreed in `Draft` (#429, #430, #431).
+    YieldAlreadyConfigured = 60,
+    /// A yield-only method (`retry_withdrawal`) was called on a commitment
+    /// with no `YieldConfig` (#431).
+    YieldNotConfigured = 61,
+    /// `configure_yield` received invalid parameters: `max_utilisation_bps`
+    /// outside `1..=10_000`, a `YieldRecipient::Split` share over 10_000 bps,
+    /// or a `pool` equal to the settlement token or to this contract (#429).
+    InvalidYieldConfig = 62,
+    /// `retry_withdrawal` called with nothing to retry: no pending payout is
+    /// queued and no funds of a terminal commitment remain in the pool (#431).
+    NoPendingWithdrawal = 63,
+    /// `assign_receivable` called while an assignment is already on record —
+    /// revoke it (with the lender's consent) before assigning again (#432).
+    ReceivableAlreadyAssigned = 64,
+    /// `revoke_receivable` called with no receivable assignment on record (#432).
+    ReceivableNotAssigned = 65,
+    /// `assign_receivable` received an `amount_cap` outside
+    /// `1..=MAX_TOTAL_AMOUNT`, or a `lender` equal to the cooperative (#432).
+    InvalidReceivable = 66,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -567,11 +650,273 @@ pub enum DataKey {
     /// Present only when `initialize`'s `oracle_config` was `Some` —
     /// absence means this commitment needs no currency conversion.
     OracleConfig,
-    /// Present only once `add_tranche` has appended at least one mid-season
-    /// tranche (#440). Stores a `Vec<ExtraTranche>` in the same instance
-    /// entry as `Commitment`, so it shares the instance TTL. Absence means
-    /// the commitment has only its two fixed tranches.
-    ExtraTranches,
+    /// On-chain anchored dispute evidence digests (`Vec<DisputeEvidence>`),
+    /// bounded by `MAX_DISPUTE_EVIDENCE` (#445).
+    DisputeEvidence,
+    /// Optional arbitration configuration (`ArbiterConfig`) set once in
+    /// `Draft` by buyer + cooperative consent (#446).
+    ArbiterConfig,
+    /// Active arbitration accounting (`ArbitrationState`) while arbitration
+    /// fees or an arbiter no-show bond are held during a dispute (#446).
+    Arbitration,
+    /// Optional yield strategy (`YieldConfig`) agreed once in `Draft` by buyer
+    /// + cooperative consent (#429, #430, #431). Absence means the deposit is
+    /// never supplied anywhere — Rung 1 behaviour, unchanged.
+    YieldConfig,
+    /// Yield accounting (`YieldState`): principal currently in the pool, yield
+    /// withdrawn but not yet distributed, and the pending-withdrawal queue.
+    /// Present only once a yield-configured commitment has moved funds.
+    YieldState,
+    /// The cooperative's receivable assignment (`ReceivableAssignment`), if
+    /// any (#432).
+    Receivable,
+}
+
+/// One on-chain anchored dispute evidence digest (#445).
+///
+/// Only the 32-byte digest (e.g. SHA-256 of an off-chain evidence bundle) is
+/// stored on chain; raw documents stay off-chain so PII remains erasable per
+/// NDPA without touching immutable ledger history.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisputeEvidence {
+    /// Named party (`buyer`, `cooperative`, or `warehouse_operator`) that
+    /// anchored this digest.
+    pub submitter: Address,
+    /// Fixed 32-byte digest anchoring the off-chain evidence artifact.
+    pub evidence_hash: BytesN<32>,
+    /// Ledger timestamp when the digest was anchored.
+    pub submitted_at: u64,
+}
+
+/// Pre-agreed arbitration parameters set once in `Draft` by buyer and
+/// cooperative consent (#446).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArbiterConfig {
+    /// Designated arbiter address authorized to accept and rule on a dispute.
+    pub arbiter: Address,
+    /// Total arbitration fee in the settlement token's smallest unit.
+    /// Must be in `0..=MAX_TOTAL_AMOUNT`.
+    pub fee_amount: i128,
+    /// Buyer's share of `fee_amount`, in basis points (`0..=10_000`).
+    /// Buyer pays `fee_amount * buyer_fee_bps / 10_000`; cooperative pays
+    /// `fee_amount - buyer_fee` so both shares sum to `fee_amount` exactly.
+    pub buyer_fee_bps: u32,
+    /// No-show bond posted by the arbiter upon calling `accept_arbitration`.
+    /// Must be in `0..=MAX_TOTAL_AMOUNT`.
+    pub bond_amount: i128,
+    /// Duration (in seconds) after acceptance within which the arbiter must
+    /// issue a ruling before `forfeit_arbiter_bond` becomes callable. Must be > 0.
+    pub ruling_window_secs: u64,
+}
+
+/// Lifecycle phase of an arbitration case inside `Status::Disputed` (#446).
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArbitrationPhase {
+    /// No arbitration is active for the current dispute.
+    None,
+    /// One party has funded its share of the arbiter fee; waiting for the other.
+    Funding,
+    /// Full arbiter fee is escrowed; waiting for the arbiter to accept and post bond.
+    FeeFunded,
+    /// Arbiter has accepted and posted the no-show bond; ruling window is open.
+    Accepted,
+}
+
+/// Active arbitration accounting for the current dispute (#446).
+///
+/// Tracks every arbitration stroop separately from the underlying deal escrow
+/// so arbitration fees and the arbiter's bond can never leak into escrow
+/// sweeps or split calculations.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArbitrationState {
+    /// Current phase of arbitration.
+    pub phase: ArbitrationPhase,
+    /// `true` once the buyer's share of `fee_amount` has been satisfied.
+    pub buyer_fee_funded: bool,
+    /// `true` once the cooperative's share of `fee_amount` has been satisfied.
+    pub cooperative_fee_funded: bool,
+    /// Exact token amount funded by the buyer toward the arbiter fee.
+    pub buyer_fee_paid: i128,
+    /// Exact token amount funded by the cooperative toward the arbiter fee.
+    pub cooperative_fee_paid: i128,
+    /// Exact no-show bond currently escrowed by the arbiter.
+    pub bond_held: i128,
+    /// Ledger timestamp by which the arbiter must issue a ruling (0 unless
+    /// `phase == ArbitrationPhase::Accepted`).
+    pub ruling_deadline: u64,
+}
+
+impl ArbitrationState {
+    fn inactive() -> Self {
+        Self {
+            phase: ArbitrationPhase::None,
+            buyer_fee_funded: false,
+            cooperative_fee_funded: false,
+            buyer_fee_paid: 0,
+            cooperative_fee_paid: 0,
+            bond_held: 0,
+            ruling_deadline: 0,
+        }
+    }
+
+    fn total_held(&self) -> i128 {
+        self.buyer_fee_paid + self.cooperative_fee_paid + self.bond_held
+    }
+}
+
+/// Who receives the yield the escrowed deposit earns in the lending pool
+/// (#430). Agreed once, in `Draft`, as part of `YieldConfig`.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum YieldRecipient {
+    /// All yield to the buyer — the natural default: compensation for the
+    /// cost of capital the buyer locked up.
+    Buyer,
+    /// All yield to the cooperative — a sweetener on the deal.
+    Cooperative,
+    /// The cooperative's share, in basis points (`0..=10_000`); the buyer
+    /// receives the rest, so the two legs always sum to the yield exactly.
+    Split(u32),
+}
+
+// A loss is applied to the principal payout legs still owed when the pool's
+// reported position falls below the principal supplied to it. The bearer's
+// legs are written down first; any loss beyond what they can absorb falls on
+// the other side's legs (a party can only lose what is still owed to it — the
+// escrow cannot claw back a payout it already made).
+/// Who absorbs principal lost to an insolvent lending pool (#431). Agreed
+/// once, in `Draft`, as part of `YieldConfig`.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LossBearer {
+    /// The buyer's legs absorb the loss first.
+    Buyer,
+    /// The cooperative's legs (its own residual first, then any lender
+    /// carve-out under a receivable assignment) absorb the loss first.
+    Cooperative,
+    /// Every owed leg is written down in proportion to its size.
+    ProRata,
+}
+
+// `pool` is a lending-pool adapter exposing three calls — see
+// `docs/yield-and-receivables.md`:
+//
+// - `supply(from: Address, amount: i128)` — pulls `amount` of the settlement
+//   token from `from` (this contract authorizes exactly that transfer);
+// - `withdraw(from: Address, to: Address, amount: i128)` — sends up to
+//   `amount` back to `to`; may send less (partial liquidity) or fail;
+// - `balance(id: Address) -> i128` — the underlying value of `id`'s position.
+//
+// The escrow never trusts a return value: every supply and withdrawal is
+// measured by the change in its own token balance, so a pool that lies,
+// short-pays, or fails can delay a payout but never inflate one.
+/// The optional yield strategy for the idle deposit (#429), its distribution
+/// policy (#430) and its pool-insolvency loss rule (#431). Set once, in
+/// `Draft`, by `configure_yield` with buyer + cooperative consent; absent
+/// means the escrow never supplies anything anywhere (Rung 1, unchanged).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct YieldConfig {
+    /// The lending-pool (Blend adapter) contract the idle deposit is supplied to.
+    pub pool: Address,
+    /// The most of the deposit, in basis points (`1..=10_000`), that may be
+    /// supplied at once. The amount actually supplied at `lock` is the smaller
+    /// of this cap and the deposit minus tranche 1 (which stays liquid, since
+    /// it can be released immediately).
+    pub max_utilisation_bps: u32,
+    /// Who receives the yield (#430).
+    pub recipient: YieldRecipient,
+    /// Who absorbs a pool-insolvency loss (#431).
+    pub loss_bearer: LossBearer,
+}
+
+/// Which party a payout (or a queued pending withdrawal) is owed to.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayoutParty {
+    /// The commitment's buyer.
+    Buyer,
+    /// The commitment's cooperative.
+    Cooperative,
+    /// The lender on record under `assign_receivable` (#432).
+    Lender,
+}
+
+/// A payout the escrow owes but could not make because the lending pool
+/// could not return the funds in time (#431). Recorded instead of failing the
+/// transaction; paid, oldest first, by the next call that moves money or by
+/// the permissionless `retry_withdrawal`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingWithdrawal {
+    /// Which side of the deal is owed.
+    pub party: PayoutParty,
+    /// The address the payout goes to.
+    pub to: Address,
+    /// Amount still owed, in the settlement token's smallest unit.
+    pub amount: i128,
+    /// The `Payout` reason of the call that recorded it (e.g. `coop_pay`).
+    pub reason: Symbol,
+}
+
+/// Yield accounting, kept strictly apart from principal (#429).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct YieldState {
+    /// Principal currently supplied to the pool (cost basis, not market
+    /// value). Reduced as withdrawals return principal, and written down if
+    /// the pool turns out to be insolvent.
+    pub principal_supplied: i128,
+    /// Yield withdrawn into the escrow but not yet distributed. Only ever
+    /// non-zero once every supplied unit of principal has come back.
+    pub yield_held: i128,
+    /// Payouts owed but not yet made, oldest first (#431).
+    pub pending: Vec<PendingWithdrawal>,
+    /// Running total of yield distributed (`YieldDistributed` events).
+    pub yield_distributed: i128,
+    /// Running total of principal written off to pool insolvency.
+    pub loss_realized: i128,
+}
+
+impl YieldState {
+    fn empty(env: &Env) -> Self {
+        Self {
+            principal_supplied: 0,
+            yield_held: 0,
+            pending: Vec::new(env),
+            yield_distributed: 0,
+            loss_realized: 0,
+        }
+    }
+
+    fn pending_total(&self) -> i128 {
+        let mut total = 0i128;
+        for p in self.pending.iter() {
+            total += p.amount;
+        }
+        total
+    }
+}
+
+/// The cooperative's settlement payout, assigned to a lender (#432) —
+/// receivable financing. At every terminal payout to the cooperative the
+/// lender is paid first, up to `amount_cap` in total; the rest goes to the
+/// cooperative.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceivableAssignment {
+    /// The lender the cooperative's payout is assigned to.
+    pub lender: Address,
+    /// The most the lender can receive, in total, in the settlement token's
+    /// smallest unit (`1..=MAX_TOTAL_AMOUNT`).
+    pub amount_cap: i128,
+    /// How much of `amount_cap` has been allocated to the lender so far
+    /// (paid, or queued as a pending withdrawal).
+    pub paid: i128,
 }
 
 /// Which Reflector oracle instance and asset symbol `oracle_rate` and
@@ -1436,31 +1781,141 @@ pub struct BuyerReassigned {
     pub new_buyer: Address,
 }
 
-/// Whether a dispute ended by unanimous consent or by the window expiring (#208).
+/// How a dispute ended (#208, #443, #446).
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisputeOutcome {
+    /// Unanimous three-party consent restored the pre-dispute status (`resolve_dispute`).
     Resolved,
+    /// Dispute window expired and restored the pre-dispute status (`expire_dispute_window`).
     Expired,
+    /// Buyer and cooperative agreed on a partial split (`resolve_dispute_split`).
+    Split,
+    /// Configured arbiter ruled a partial split (`arbiter_rule_split`).
+    Arbitrated,
 }
 
-/// Emitted by `flag_dispute` when a named party freezes the commitment (#208).
+/// Emitted by `flag_dispute` when a named party freezes the commitment (#208, #445).
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DisputeFlagged {
+    /// Named party that flagged the dispute.
     #[topic]
     pub flagger: Address,
+    /// Status recorded before entering `Disputed`.
     pub pre_status: Status,
+    /// Ledger timestamp when the dispute window expires.
     pub deadline: u64,
+    /// Optional application-defined dispute reason code (#445).
+    pub reason_code: Option<u32>,
 }
 
-/// Emitted by `resolve_dispute` and `expire_dispute_window` when a dispute ends (#208).
+/// Emitted by `resolve_dispute`, `expire_dispute_window`, `resolve_dispute_split`,
+/// and `arbiter_rule_split` when a dispute ends (#208, #443).
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DisputeEnded {
+    /// How the dispute concluded.
     #[topic]
     pub outcome: DisputeOutcome,
+    /// Status the commitment transitioned into (`dispute_pre_status` on resume,
+    /// or `Status::SettledBySplit` on split/arbitrated termination).
     pub restored: Status,
+}
+
+/// Emitted by `flag_dispute` (when `evidence_hash` is `Some`) and `add_evidence`
+/// whenever a named party anchors a dispute evidence digest on chain (#445).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvidenceAdded {
+    /// Named party that submitted the evidence digest.
+    #[topic]
+    pub submitter: Address,
+    /// Fixed 32-byte digest anchoring the off-chain evidence artifact.
+    pub evidence_hash: BytesN<32>,
+    /// Zero-based index of this entry in the commitment's evidence list.
+    pub index: u32,
+}
+
+/// Emitted by `resolve_dispute_split` and `arbiter_rule_split` when a disputed
+/// commitment terminates by dividing the remaining escrow balance (#443).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeSplitSettled {
+    /// Whether the split came from party agreement (`Split`) or an arbiter ruling (`Arbitrated`).
+    #[topic]
+    pub outcome: DisputeOutcome,
+    /// Cooperative's agreed or ruled share in basis points (`0..=10_000`).
+    pub cooperative_bps: u32,
+    /// Amount transferred to the cooperative (`floor(escrow_balance * cooperative_bps / 10_000)`).
+    pub cooperative_amount: i128,
+    /// Amount transferred to the buyer (`escrow_balance - cooperative_amount`).
+    pub buyer_amount: i128,
+}
+
+/// Emitted by `configure_arbitration` when the buyer and cooperative fix the
+/// arbitration parameters in `Draft` (#446).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArbiterConfigured {
+    /// Designated arbiter address.
+    #[topic]
+    pub arbiter: Address,
+    /// Total arbitration fee.
+    pub fee_amount: i128,
+    /// Buyer's share of the fee in basis points (`0..=10_000`).
+    pub buyer_fee_bps: u32,
+    /// Arbiter's no-show bond amount.
+    pub bond_amount: i128,
+    /// Arbiter's ruling window in seconds.
+    pub ruling_window_secs: u64,
+}
+
+/// Emitted by `fund_arbiter_fee` when a party escrows its share of the
+/// arbitration fee (#446).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArbiterFeeFunded {
+    /// Party (`buyer` or `cooperative`) that funded its share.
+    #[topic]
+    pub payer: Address,
+    /// Token amount transferred into escrow by `payer`.
+    pub amount: i128,
+    /// `true` once both parties' shares are satisfied and the arbiter may accept.
+    pub fully_funded: bool,
+}
+
+/// Emitted by `accept_arbitration` when the arbiter posts the no-show bond and
+/// opens the ruling window (#446).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArbiterAccepted {
+    /// Arbiter address that accepted the case.
+    #[topic]
+    pub arbiter: Address,
+    /// No-show bond amount escrowed by the arbiter.
+    pub bond_amount: i128,
+    /// Ledger timestamp by which the arbiter must issue a ruling.
+    pub ruling_deadline: u64,
+}
+
+/// Emitted by `forfeit_arbiter_bond` when the arbiter fails to rule within
+/// `ruling_deadline`: fees are refunded and the bond is split between the
+/// buyer and cooperative (#446).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArbiterBondForfeited {
+    /// Arbiter whose bond was forfeited.
+    #[topic]
+    pub arbiter: Address,
+    /// Portion of the forfeited bond paid to the buyer.
+    pub buyer_bond: i128,
+    /// Portion of the forfeited bond paid to the cooperative.
+    pub cooperative_bond: i128,
+    /// Fee amount refunded to the buyer.
+    pub buyer_fee_refund: i128,
+    /// Fee amount refunded to the cooperative.
+    pub cooperative_fee_refund: i128,
 }
 
 /// Emitted by `resolve_fx_shortfall` after the FX shortfall amount is computed (#210).
@@ -1522,6 +1977,75 @@ pub struct OracleConfigReplaced {
     pub new_oracle_contract: Address,
 }
 
+/// Emitted by `configure_yield` when the yield strategy, distribution policy
+/// and loss-bearer rule are fixed in `Draft` (#429, #430, #431).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct YieldConfigured {
+    #[topic]
+    pub pool: Address,
+    pub max_utilisation_bps: u32,
+    pub recipient: YieldRecipient,
+    pub loss_bearer: LossBearer,
+}
+
+/// Emitted on every terminal path of a yield-configured commitment, and again
+/// by `retry_withdrawal` whenever late-returning yield is distributed (#430).
+/// `buyer_amount + cooperative_amount == total`, always.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct YieldDistributed {
+    pub recipient: YieldRecipient,
+    pub buyer_amount: i128,
+    pub cooperative_amount: i128,
+    pub total: i128,
+}
+
+/// Emitted when a payout could not be made because the pool could not return
+/// the funds, and was queued as a `PendingWithdrawal` instead (#431).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawalPending {
+    #[topic]
+    pub reason: Symbol,
+    pub to: Address,
+    pub amount: i128,
+}
+
+/// Emitted when principal is written off because the pool's reported position
+/// fell below the principal supplied to it (#431).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct YieldLossRealized {
+    pub loss: i128,
+    pub bearer: LossBearer,
+    /// Part of `loss` no owed leg could absorb (every leg already written to 0).
+    pub unabsorbed: i128,
+}
+
+/// Emitted by `assign_receivable` (#432) — the buyer's on-chain notice that
+/// the cooperative's payout now goes to `lender` first, up to `amount_cap`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReceivableAssigned {
+    #[topic]
+    pub cooperative: Address,
+    #[topic]
+    pub lender: Address,
+    pub amount_cap: i128,
+}
+
+/// Emitted by `revoke_receivable` (#432).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReceivableRevoked {
+    #[topic]
+    pub cooperative: Address,
+    #[topic]
+    pub lender: Address,
+    pub paid: i128,
+}
+
 /// The pre-delivery range: every status `cancel` and `reassign_buyer`
 /// accept. Past `Delivered` the buyer no longer gates any remaining action,
 /// so moving a position or unwinding the deal there would be a no-op
@@ -1562,6 +2086,28 @@ const LOCKED_THROUGH_DELIVERED: &[Status] = &[
     Status::Delivered,
 ];
 
+/// Every non-terminal, non-disputed status — where the cooperative's future
+/// payout still exists to be assigned to (or released by) a lender (#432).
+const DRAFT_THROUGH_DELIVERED: &[Status] = &[
+    Status::Draft,
+    Status::Locked,
+    Status::Advance1Released,
+    Status::CheckpointPassed,
+    Status::Advance2Released,
+    Status::ReadyForDelivery,
+    Status::Delivered,
+];
+
+/// The terminal statuses: no further lifecycle call is accepted, and a
+/// yield-configured commitment's pool position is fully unwound (#431).
+const TERMINAL: &[Status] = &[
+    Status::Settled,
+    Status::Cancelled,
+    Status::Defaulted,
+    Status::Forfeited,
+    Status::SettledBySplit,
+];
+
 /// One status-gated public method — the key into the declared transition
 /// table, [`Self::allowed_from`].
 ///
@@ -1587,6 +2133,10 @@ const LOCKED_THROUGH_DELIVERED: &[Status] = &[
 /// the deadline/flag predicates in `can_claim_tranche`/
 /// `can_reclaim_tranche`, which is why the table says `None` rather than
 /// listing every status.
+// One more row, `RetryWithdrawal` (#431), is ungated for a different reason:
+// a payout queued because the lending pool could not return funds must stay
+// collectable in every status, including the terminal ones where no other
+// call runs. Its real guard is "is anything pending" (`can_retry_withdrawal`).
 #[derive(Clone, Copy)]
 enum Method {
     SetAllocation,
@@ -1618,8 +2168,19 @@ enum Method {
     ReassignBuyer,
     ReassignOperator,
     FlagDispute,
+    AddEvidence,
     ResolveDispute,
+    ResolveDisputeSplit,
     ExpireDisputeWindow,
+    ConfigureArbitration,
+    FundArbiterFee,
+    AcceptArbitration,
+    ArbiterRuleSplit,
+    ForfeitArbiterBond,
+    ConfigureYield,
+    RetryWithdrawal,
+    AssignReceivable,
+    RevokeReceivable,
 }
 
 impl Method {
@@ -1632,7 +2193,14 @@ impl Method {
     /// impossible to exercise.
     const fn allowed_from(self) -> Option<&'static [Status]> {
         match self {
-            Method::SetAllocation | Method::Lock => Some(&[Status::Draft]),
+            Method::SetAllocation
+            | Method::Lock
+            | Method::ConfigureArbitration
+            | Method::ConfigureYield => Some(&[Status::Draft]),
+            Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
+            // #431: a pending payout must stay collectable whatever the
+            // status — including every terminal one, where nothing else runs.
+            Method::RetryWithdrawal => None,
             Method::ExtendDeliveryDeadline => Some(LOCKED_THROUGH_READY),
             Method::ReleaseAdvance1 => Some(&[Status::Locked]),
             Method::MarkCheckpoint => Some(&[Status::Advance1Released]),
@@ -1659,7 +2227,14 @@ impl Method {
             | Method::ExpireFxShortfallWindow => Some(&[Status::Delivered]),
             Method::Cancel | Method::ReassignBuyer | Method::ReassignOperator => Some(PRE_DELIVERY),
             Method::FlagDispute => Some(LOCKED_THROUGH_DELIVERED),
-            Method::ResolveDispute | Method::ExpireDisputeWindow => Some(&[Status::Disputed]),
+            Method::AddEvidence
+            | Method::ResolveDispute
+            | Method::ResolveDisputeSplit
+            | Method::ExpireDisputeWindow
+            | Method::FundArbiterFee
+            | Method::AcceptArbitration
+            | Method::ArbiterRuleSplit
+            | Method::ForfeitArbiterBond => Some(&[Status::Disputed]),
         }
     }
 }
@@ -2138,6 +2713,19 @@ impl EscrowContract {
                 &deposit,
             );
         }
+        // #429: supply the part of the deposit not needed before the next
+        // tranche. Tranche 1 can be released the moment `lock` returns, so it
+        // stays liquid; the rest — capped at `max_utilisation_bps` — earns
+        // yield until a claim, reclaim or terminal path pulls it back.
+        if let Some(cfg) = Self::yield_config(&env) {
+            let tranche1 = Self::bps_amount(c.total_amount, c.advance1_bps);
+            let idle = (deposit - tranche1).min(Self::bps_amount(deposit, cfg.max_utilisation_bps));
+            if idle > 0 {
+                let mut ys = Self::load_yield(&env);
+                Self::pool_supply(&env, &c, &cfg, &mut ys, idle);
+                Self::save_yield(&env, &ys);
+            }
+        }
         Ok(())
     }
 
@@ -2520,17 +3108,20 @@ impl EscrowContract {
         Self::set_status(&env, &mut c, Status::Defaulted);
         Self::save(&env, &c);
 
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = token_client.balance(&env.current_contract_address());
-        if balance > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.cooperative, &balance);
-            Payout {
-                reason: symbol_short!("exp_rem"),
-                to: c.cooperative.clone(),
-                amount: balance,
-            }
-            .publish(&env);
-        }
+        let balance = Self::escrow_principal(&env, &c);
+        Self::disburse(
+            &env,
+            &c,
+            soroban_sdk::vec![
+                &env,
+                Self::leg(
+                    PayoutParty::Cooperative,
+                    &c.cooperative,
+                    balance,
+                    symbol_short!("exp_rem"),
+                ),
+            ],
+        );
         Ok(())
     }
 
@@ -2559,17 +3150,20 @@ impl EscrowContract {
         Self::set_status(&env, &mut c, Status::Forfeited);
         Self::save(&env, &c);
 
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = token_client.balance(&env.current_contract_address());
-        if balance > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.buyer, &balance);
-            Payout {
-                reason: symbol_short!("forfeit"),
-                to: c.buyer.clone(),
-                amount: balance,
-            }
-            .publish(&env);
-        }
+        let balance = Self::escrow_principal(&env, &c);
+        Self::disburse(
+            &env,
+            &c,
+            soroban_sdk::vec![
+                &env,
+                Self::leg(
+                    PayoutParty::Buyer,
+                    &c.buyer,
+                    balance,
+                    symbol_short!("forfeit")
+                ),
+            ],
+        );
         Ok(())
     }
 
@@ -2586,17 +3180,20 @@ impl EscrowContract {
         Self::set_status(&env, &mut c, Status::Forfeited);
         Self::save(&env, &c);
 
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = token_client.balance(&env.current_contract_address());
-        if balance > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.buyer, &balance);
-            Payout {
-                reason: symbol_short!("exp_del"),
-                to: c.buyer.clone(),
-                amount: balance,
-            }
-            .publish(&env);
-        }
+        let balance = Self::escrow_principal(&env, &c);
+        Self::disburse(
+            &env,
+            &c,
+            soroban_sdk::vec![
+                &env,
+                Self::leg(
+                    PayoutParty::Buyer,
+                    &c.buyer,
+                    balance,
+                    symbol_short!("exp_del")
+                ),
+            ],
+        );
         Ok(())
     }
 
@@ -2774,33 +3371,29 @@ impl EscrowContract {
         Self::set_status(&env, &mut c, Status::Settled);
         Self::save(&env, &c);
 
-        let token_client = token::Client::new(&env, &c.token);
-        let remainder_balance = token_client.balance(&env.current_contract_address());
+        let remainder_balance = Self::escrow_principal(&env, &c);
         let coop_payment = owed_from_remainder.min(remainder_balance);
         let buyer_refund = remainder_balance - coop_payment;
 
-        if coop_payment > 0 {
-            token_client.transfer(
-                &env.current_contract_address(),
-                &c.cooperative,
-                &coop_payment,
-            );
-            Payout {
-                reason: symbol_short!("coop_pay"),
-                to: c.cooperative.clone(),
-                amount: coop_payment,
-            }
-            .publish(&env);
-        }
-        if buyer_refund > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.buyer, &buyer_refund);
-            Payout {
-                reason: symbol_short!("refund"),
-                to: c.buyer.clone(),
-                amount: buyer_refund,
-            }
-            .publish(&env);
-        }
+        Self::disburse(
+            &env,
+            &c,
+            soroban_sdk::vec![
+                &env,
+                Self::leg(
+                    PayoutParty::Cooperative,
+                    &c.cooperative,
+                    coop_payment,
+                    symbol_short!("coop_pay"),
+                ),
+                Self::leg(
+                    PayoutParty::Buyer,
+                    &c.buyer,
+                    buyer_refund,
+                    symbol_short!("refund"),
+                ),
+            ],
+        );
         Ok(())
     }
 
@@ -2918,8 +3511,7 @@ impl EscrowContract {
         // charge the buyer a shortfall for funds they already recovered.
         let reclaimed_by_buyer = Self::reclaimed_by_buyer(&c, &extra);
         let owed_from_remainder = (fx_adjusted_total - claimed_by_coop - reclaimed_by_buyer).max(0);
-        let available_balance =
-            token::Client::new(&env, &c.token).balance(&env.current_contract_address());
+        let available_balance = Self::escrow_principal(&env, &c);
         let shortfall = (owed_from_remainder - available_balance).max(0);
 
         c.fx_adjusted_total = fx_adjusted_total;
@@ -3082,17 +3674,20 @@ impl EscrowContract {
         Self::set_status(&env, &mut c, Status::Defaulted);
         Self::save(&env, &c);
 
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = token_client.balance(&env.current_contract_address());
-        if balance > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.cooperative, &balance);
-            Payout {
-                reason: symbol_short!("exp_fx"),
-                to: c.cooperative.clone(),
-                amount: balance,
-            }
-            .publish(&env);
-        }
+        let balance = Self::escrow_principal(&env, &c);
+        Self::disburse(
+            &env,
+            &c,
+            soroban_sdk::vec![
+                &env,
+                Self::leg(
+                    PayoutParty::Cooperative,
+                    &c.cooperative,
+                    balance,
+                    symbol_short!("exp_fx"),
+                ),
+            ],
+        );
         Ok(())
     }
 
@@ -3127,17 +3722,20 @@ impl EscrowContract {
         Self::set_status(&env, &mut c, Status::Cancelled);
         Self::save(&env, &c);
 
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = token_client.balance(&env.current_contract_address());
-        if balance > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.buyer, &balance);
-            Payout {
-                reason: symbol_short!("cancel"),
-                to: c.buyer.clone(),
-                amount: balance,
-            }
-            .publish(&env);
-        }
+        let balance = Self::escrow_principal(&env, &c);
+        Self::disburse(
+            &env,
+            &c,
+            soroban_sdk::vec![
+                &env,
+                Self::leg(
+                    PayoutParty::Buyer,
+                    &c.buyer,
+                    balance,
+                    symbol_short!("cancel")
+                ),
+            ],
+        );
         Ok(())
     }
 
@@ -3253,34 +3851,82 @@ impl EscrowContract {
     /// - [`Error::NotInitialized`] — `initialize` has not run yet.
     /// - [`Error::InvalidState`] — commitment is not in a disputable status (see precondition above).
     /// - [`Error::NotAParty`] — `flagger` is not the buyer, cooperative, or warehouse operator.
-    pub fn flag_dispute(env: Env, flagger: Address) -> Result<(), Error> {
+    /// - [`Error::DisputeCapReached`] — `MAX_DISPUTE_FLAGS` expired dispute windows have already occurred.
+    /// - [`Error::EvidenceCapReached`] — `evidence_hash` is `Some` and `MAX_DISPUTE_EVIDENCE` digests are already anchored.
+    pub fn flag_dispute(
+        env: Env,
+        flagger: Address,
+        reason_code: Option<u32>,
+        evidence_hash: Option<BytesN<32>>,
+    ) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_flag_dispute(&c, &flagger)?;
+        if evidence_hash.is_some() && Self::load_evidence(&env).len() >= MAX_DISPUTE_EVIDENCE {
+            return Err(Error::EvidenceCapReached);
+        }
         flagger.require_auth();
 
         c.dispute_pre_status = c.status;
         c.dispute_deadline = env.ledger().timestamp() + c.remainder_window_secs;
         Self::set_status(&env, &mut c, Status::Disputed);
         Self::save(&env, &c);
+        if let Some(hash) = evidence_hash {
+            Self::append_evidence(&env, flagger.clone(), hash)?;
+        }
         DisputeFlagged {
             flagger,
             pre_status: c.dispute_pre_status,
             deadline: c.dispute_deadline,
+            reason_code,
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Anchors an additional 32-byte evidence digest on chain while the
+    /// commitment is in `Status::Disputed` (#445).
+    ///
+    /// Only the 32-byte hash (e.g. SHA-256 of an off-chain evidence bundle) is
+    /// recorded on chain; raw documents stay off-chain so PII remains erasable
+    /// under NDPA. Total anchored digests across the commitment are capped at
+    /// `MAX_DISPUTE_EVIDENCE`.
+    ///
+    /// **Auth**: any one named party (`caller.require_auth()`; `caller` must
+    /// equal `buyer`, `cooperative`, or `warehouse_operator`).
+    /// **Precondition**: commitment must be in `Disputed`, `caller` must be a
+    /// named party, and fewer than `MAX_DISPUTE_EVIDENCE` digests anchored.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::NotAParty`] — `caller` is not the buyer, cooperative, or warehouse operator.
+    /// - [`Error::EvidenceCapReached`] — `MAX_DISPUTE_EVIDENCE` digests have already been anchored.
+    pub fn add_evidence(env: Env, caller: Address, evidence_hash: BytesN<32>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_add_evidence(&env, &c, &caller)?;
+        caller.require_auth();
+        Self::append_evidence(&env, caller, evidence_hash)?;
+        Ok(())
+    }
+
+    /// Returns all dispute evidence digests anchored on chain for this
+    /// commitment (#445). Returns an empty vector if none have been added yet.
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_dispute_evidence(env: Env) -> Result<Vec<DisputeEvidence>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(Self::load_evidence(&env))
     }
 
     /// Resolves a dispute by unanimous consent — **all three** named
     /// parties' auth, not a majority or any single one, since resuming
     /// is the mirror of `flag_dispute`'s unilateral freeze and shouldn't
     /// itself be unilateral. Restores `status` to exactly whatever it
-    /// was the moment `flag_dispute` ran — this contract doesn't decide,
-    /// or let the parties redirect it to, a *different* outcome (e.g.
-    /// straight to `Cancelled`) from inside this call; that would be
-    /// arbitration by another name. If the parties' off-chain resolution
-    /// is "unwind the deal," they call the existing `cancel()` next,
-    /// same as they would have without ever disputing.
+    /// was the moment `flag_dispute` ran. If arbitration was initiated or
+    /// accepted before this early settlement, escrowed arbitration fees are
+    /// refunded to the parties who paid them and any posted arbiter bond is
+    /// returned to the arbiter (#446).
     ///
     /// **Deadline-free on purpose**: unlike `expire_dispute_window`, this
     /// carries no `dispute_deadline` check at all, so it stays callable in
@@ -3291,8 +3937,8 @@ impl EscrowContract {
     /// **Auth**: all three named parties (`buyer`, `cooperative`, `warehouse_operator`),
     /// deduplicated — a single address holding multiple roles only signs once.
     /// **Precondition**: commitment must be in `Disputed`.
-    /// **State changes**: restores `status` to `dispute_pre_status`; clears `dispute_pre_status`
-    /// and `dispute_deadline`.
+    /// **State changes**: restores `status` to `dispute_pre_status`; clears `dispute_pre_status`,
+    /// `dispute_deadline`, and any active arbitration state.
     ///
     /// # Errors
     ///
@@ -3303,11 +3949,19 @@ impl EscrowContract {
         Self::can_resolve_dispute(&c)?;
         Self::require_once_each(&[&c.buyer, &c.cooperative, &c.warehouse_operator]);
 
+        let arb = Self::load_arbitration(&env);
         let restored = c.dispute_pre_status;
         c.dispute_pre_status = Status::Draft;
         c.dispute_deadline = 0;
+        if arb.phase != ArbitrationPhase::None {
+            Self::save_arbitration(&env, &ArbitrationState::inactive());
+        }
         Self::set_status(&env, &mut c, restored);
         Self::save(&env, &c);
+
+        if arb.phase != ArbitrationPhase::None {
+            Self::refund_arbitration_on_early_exit(&env, &c, &arb);
+        }
         DisputeEnded {
             outcome: DisputeOutcome::Resolved,
             restored,
@@ -3316,51 +3970,651 @@ impl EscrowContract {
         Ok(())
     }
 
-    /// The dispute-side escape hatch, same shape as
-    /// `expire_remainder_window`/`expire_fx_shortfall_window`:
-    /// permissionless, deadline-gated. If the three parties can't reach
-    /// the unanimous consent `resolve_dispute` requires before
-    /// `dispute_deadline`, this does **not** guess who was at fault —
-    /// consistent with `flag_dispute`'s doc comment, this contract still
-    /// isn't arbitrating anything. It just restores the pre-dispute
-    /// status, exactly like `resolve_dispute` would, so the freeze can't
-    /// become permanent by one party simply refusing to ever consent.
-    /// Whatever normal deadline-triggered mechanism would otherwise have
-    /// applied (`expire_remainder_window`, `reclaim_on_nondelivery`,
-    /// etc.) is free to run again from there.
+    /// Terminates a disputed commitment by dividing the remaining escrow
+    /// balance between the cooperative and the buyer according to an agreed
+    /// basis-point split (`cooperative_bps` out of `10_000`) (#443).
     ///
-    /// Deadline-**exclusive**: `now > dispute_deadline` is required, so in
-    /// the deadline second itself this still refuses with
-    /// `DisputeWindowNotPassed` while `resolve_dispute` remains available —
-    /// the boundary second is never a dead zone where neither resume path
-    /// works.
+    /// Rounding rule: the cooperative receives
+    /// `floor(escrow_balance * cooperative_bps / 10_000)` and the buyer
+    /// receives `escrow_balance - cooperative_amount`, so every remaining
+    /// escrow stroop is strictly conserved and any 1-stroop floor remainder
+    /// goes to the buyer (matching `settle`). Already-claimed advances are
+    /// never clawed back.
     ///
-    /// **Auth**: none — permissionless.
-    /// **Precondition**: commitment must be in `Disputed` and `now > dispute_deadline`.
-    /// **State changes**: restores `status` to `dispute_pre_status`; clears `dispute_pre_status`
-    /// and `dispute_deadline`.
+    /// If arbitration fees or an arbiter no-show bond were escrowed before
+    /// the parties agreed to this split (#446), the fees are refunded to the
+    /// parties who paid them and the bond is returned to the arbiter — those
+    /// arbitration funds are segregated from `escrow_balance` and are never
+    /// folded into the split.
+    ///
+    /// **Auth**: buyer and cooperative (`require_once_each(&[&c.buyer, &c.cooperative])`).
+    /// **Precondition**: commitment must be in `Disputed` and `cooperative_bps <= 10_000`.
+    /// **State changes**: transitions to terminal `Status::SettledBySplit`;
+    /// clears dispute and active arbitration state; transfers split payouts.
     ///
     /// # Errors
     ///
     /// - [`Error::NotInitialized`] — `initialize` has not run yet.
     /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::InvalidBps`] — `cooperative_bps` exceeds `10_000`.
+    pub fn resolve_dispute_split(env: Env, cooperative_bps: u32) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_resolve_dispute_split(&c)?;
+        if cooperative_bps > 10_000 {
+            return Err(Error::InvalidBps);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        let arb = Self::load_arbitration(&env);
+        Self::execute_split_settlement(
+            &env,
+            &mut c,
+            cooperative_bps,
+            DisputeOutcome::Split,
+            &arb,
+            false,
+        );
+        Ok(())
+    }
+
+    /// The dispute-side escape hatch, same shape as
+    /// `expire_remainder_window`/`expire_fx_shortfall_window`:
+    /// permissionless, deadline-gated. If the three parties can't reach
+    /// the unanimous consent `resolve_dispute` requires before
+    /// `dispute_deadline`, this restores the pre-dispute status so the freeze
+    /// can't become permanent. If arbitration fees were partially or fully
+    /// funded without an arbiter accepting before expiry, those fees are
+    /// refunded to the parties who paid them (#446). While an arbiter has
+    /// accepted and holds an active bond (`ArbitrationPhase::Accepted`), this
+    /// call refuses with `Error::ArbitrationActive` until the arbiter rules,
+    /// the parties settle, or `forfeit_arbiter_bond` runs after
+    /// `ruling_deadline`.
+    ///
+    /// Deadline-**exclusive**: `now > dispute_deadline` is required, so in
+    /// the deadline second itself this still refuses with
+    /// `DisputeWindowNotPassed` while `resolve_dispute` remains available.
+    ///
+    /// **Auth**: none — permissionless.
+    /// **Precondition**: commitment must be in `Disputed`, no accepted
+    /// arbitration active, and `now > dispute_deadline`.
+    /// **State changes**: restores `status` to `dispute_pre_status`; clears
+    /// `dispute_pre_status`, `dispute_deadline`, and any unaccepted arbitration
+    /// funding; increments `dispute_count`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbitrationActive`] — an accepted arbiter holds an active bond.
     /// - [`Error::DisputeWindowNotPassed`] — `dispute_deadline` has not strictly passed yet.
     pub fn expire_dispute_window(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
-        Self::can_expire_dispute_window(&c, env.ledger().timestamp())?;
+        Self::can_expire_dispute_window(&env, &c, env.ledger().timestamp())?;
 
+        let arb = Self::load_arbitration(&env);
         let restored = c.dispute_pre_status;
         c.dispute_pre_status = Status::Draft;
         c.dispute_deadline = 0;
         c.dispute_count += 1;
+        if arb.phase != ArbitrationPhase::None {
+            Self::save_arbitration(&env, &ArbitrationState::inactive());
+        }
         Self::set_status(&env, &mut c, restored);
         Self::save(&env, &c);
+
+        if arb.phase != ArbitrationPhase::None {
+            Self::refund_arbitration_on_early_exit(&env, &c, &arb);
+        }
         DisputeEnded {
             outcome: DisputeOutcome::Expired,
             restored,
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Configures optional on-chain arbitration parameters (`arbiter`, fee,
+    /// buyer/cooperative fee split, no-show bond, and ruling window) once in
+    /// `Status::Draft` before funds are locked (#446).
+    ///
+    /// One-time and immutable once recorded. Commitments that do not call
+    /// this operate without an arbiter and pay zero arbitration storage cost.
+    ///
+    /// **Auth**: buyer and cooperative (`require_once_each(&[&c.buyer, &c.cooperative])`).
+    /// **Precondition**: commitment must be in `Draft`, arbitration not yet
+    /// configured, and all `ArbiterConfig` bounds valid.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Draft`.
+    /// - [`Error::ArbiterAlreadyConfigured`] — arbitration was already configured.
+    /// - [`Error::InvalidArbiterConfig`] — invalid fee/bond amount, `buyer_fee_bps > 10_000`, `ruling_window_secs == 0`, or `arbiter` equals `buyer` or `cooperative`.
+    pub fn configure_arbitration(env: Env, config: ArbiterConfig) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_configure_arbitration(&env, &c)?;
+        if config.fee_amount < 0
+            || config.fee_amount > MAX_TOTAL_AMOUNT
+            || config.bond_amount < 0
+            || config.bond_amount > MAX_TOTAL_AMOUNT
+            || config.buyer_fee_bps > 10_000
+            || config.ruling_window_secs == 0
+            || config.arbiter == c.buyer
+            || config.arbiter == c.cooperative
+        {
+            return Err(Error::InvalidArbiterConfig);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        env.storage()
+            .instance()
+            .set(&DataKey::ArbiterConfig, &config);
+        ArbiterConfigured {
+            arbiter: config.arbiter,
+            fee_amount: config.fee_amount,
+            buyer_fee_bps: config.buyer_fee_bps,
+            bond_amount: config.bond_amount,
+            ruling_window_secs: config.ruling_window_secs,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Returns the configured [`ArbiterConfig`], if `configure_arbitration` has run (#446).
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_arbiter_config(env: Env) -> Result<Option<ArbiterConfig>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::ArbiterConfig))
+    }
+
+    /// Returns the current [`ArbitrationState`] for this commitment (#446).
+    /// Returns an inactive state (`ArbitrationPhase::None`, zeroed amounts)
+    /// when no arbitration is active.
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_arbitration_state(env: Env) -> Result<ArbitrationState, Error> {
+        let _ = Self::load(&env)?;
+        Ok(Self::load_arbitration(&env))
+    }
+
+    /// Funds `payer`'s agreed share of the arbiter fee while `Disputed` (#446).
+    ///
+    /// Buyer's share is `floor(fee_amount * buyer_fee_bps / 10_000)` and
+    /// cooperative's share is `fee_amount - buyer_share`, so the two shares
+    /// sum to `fee_amount` with zero rounding dust. If one party's share is 0,
+    /// funding the non-zero share satisfies the full fee immediately; if both
+    /// shares are 0, either party calling this opens the case for arbiter
+    /// acceptance. Once both shares are funded, `phase` transitions to
+    /// `ArbitrationPhase::FeeFunded`.
+    ///
+    /// **Auth**: `payer.require_auth()` (`payer` must be `buyer` or `cooperative`).
+    /// **Precondition**: commitment must be in `Disputed`, `ArbiterConfig` set,
+    /// `payer` is `buyer` or `cooperative`, and `payer`'s share is not already funded.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no `ArbiterConfig` was set.
+    /// - [`Error::NotAParty`] — `payer` is neither `buyer` nor `cooperative`.
+    /// - [`Error::ArbiterFeeAlreadyFunded`] — `payer`'s share (or the full fee) is already funded.
+    pub fn fund_arbiter_fee(env: Env, payer: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_fund_arbiter_fee(&env, &c, &payer)?;
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        payer.require_auth();
+
+        let buyer_share = Self::bps_amount(cfg.fee_amount, cfg.buyer_fee_bps);
+        let coop_share = cfg.fee_amount - buyer_share;
+
+        let mut arb = Self::load_arbitration(&env);
+        let amount = if c.buyer == c.cooperative {
+            let mut due = 0i128;
+            if !arb.buyer_fee_funded {
+                arb.buyer_fee_funded = true;
+                arb.buyer_fee_paid = buyer_share;
+                due += buyer_share;
+            }
+            if !arb.cooperative_fee_funded {
+                arb.cooperative_fee_funded = true;
+                arb.cooperative_fee_paid = coop_share;
+                due += coop_share;
+            }
+            due
+        } else if payer == c.buyer {
+            arb.buyer_fee_funded = true;
+            arb.buyer_fee_paid = buyer_share;
+            if coop_share == 0 {
+                arb.cooperative_fee_funded = true;
+            }
+            buyer_share
+        } else {
+            arb.cooperative_fee_funded = true;
+            arb.cooperative_fee_paid = coop_share;
+            if buyer_share == 0 {
+                arb.buyer_fee_funded = true;
+            }
+            coop_share
+        };
+
+        let fully_funded = arb.buyer_fee_funded && arb.cooperative_fee_funded;
+        arb.phase = if fully_funded {
+            ArbitrationPhase::FeeFunded
+        } else {
+            ArbitrationPhase::Funding
+        };
+
+        // Effects before interaction — see `lock`'s comment for why.
+        Self::save_arbitration(&env, &arb);
+
+        if amount != 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &payer,
+                env.current_contract_address(),
+                &amount,
+            );
+        }
+        ArbiterFeeFunded {
+            payer,
+            amount,
+            fully_funded,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Configured arbiter accepts a fee-funded dispute and posts the no-show
+    /// bond, opening `ruling_deadline = now + ruling_window_secs` (#446).
+    ///
+    /// Also extends `Commitment::dispute_deadline` to at least `ruling_deadline`
+    /// so the dispute freeze cannot expire before the arbiter's ruling window
+    /// closes.
+    ///
+    /// **Auth**: configured arbiter (`config.arbiter.require_auth()`).
+    /// **Precondition**: commitment must be in `Disputed`, `ArbiterConfig` set,
+    /// and `phase == ArbitrationPhase::FeeFunded`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no `ArbiterConfig` was set.
+    /// - [`Error::ArbiterFeeNotFunded`] — full arbiter fee has not yet been funded.
+    /// - [`Error::ArbitrationAlreadyAccepted`] — arbiter has already accepted.
+    pub fn accept_arbitration(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_accept_arbitration(&env, &c)?;
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        cfg.arbiter.require_auth();
+
+        let ruling_deadline = env.ledger().timestamp() + cfg.ruling_window_secs;
+        let mut arb = Self::load_arbitration(&env);
+        arb.phase = ArbitrationPhase::Accepted;
+        arb.bond_held = cfg.bond_amount;
+        arb.ruling_deadline = ruling_deadline;
+
+        // Effects before interaction.
+        if ruling_deadline > c.dispute_deadline {
+            c.dispute_deadline = ruling_deadline;
+            Self::save(&env, &c);
+        }
+        Self::save_arbitration(&env, &arb);
+
+        if cfg.bond_amount != 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &cfg.arbiter,
+                env.current_contract_address(),
+                &cfg.bond_amount,
+            );
+        }
+        ArbiterAccepted {
+            arbiter: cfg.arbiter,
+            bond_amount: cfg.bond_amount,
+            ruling_deadline,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Configured arbiter issues a binding partial-split ruling within
+    /// `ruling_deadline`, receiving the escrowed fee plus their returned
+    /// no-show bond and dividing the remaining escrow balance between the
+    /// cooperative and buyer (#443, #446).
+    ///
+    /// Deadline-**inclusive**: `now <= ruling_deadline` is accepted; strictly
+    /// after `ruling_deadline` returns `Error::RulingWindowPassed` (the exact
+    /// complement of `forfeit_arbiter_bond`).
+    ///
+    /// **Auth**: configured arbiter (`config.arbiter.require_auth()`).
+    /// **Precondition**: commitment must be in `Disputed`, arbitration
+    /// accepted (`ArbitrationPhase::Accepted`), `now <= ruling_deadline`, and
+    /// `cooperative_bps <= 10_000`.
+    /// **State changes**: transitions to terminal `Status::SettledBySplit`;
+    /// clears dispute and arbitration state; pays arbiter (`fee + bond`) and
+    /// splits remaining escrow balance.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no `ArbiterConfig` was set.
+    /// - [`Error::ArbitrationNotAccepted`] — arbiter has not accepted.
+    /// - [`Error::RulingWindowPassed`] — `ruling_deadline` has strictly passed.
+    /// - [`Error::InvalidBps`] — `cooperative_bps` exceeds `10_000`.
+    pub fn arbiter_rule_split(env: Env, cooperative_bps: u32) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::can_arbiter_rule_split(&env, &c, env.ledger().timestamp())?;
+        if cooperative_bps > 10_000 {
+            return Err(Error::InvalidBps);
+        }
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        cfg.arbiter.require_auth();
+
+        let arb = Self::load_arbitration(&env);
+        Self::execute_split_settlement(
+            &env,
+            &mut c,
+            cooperative_bps,
+            DisputeOutcome::Arbitrated,
+            &arb,
+            true,
+        );
+        Ok(())
+    }
+
+    /// Forfeits an absent arbiter's no-show bond once `ruling_deadline` has
+    /// strictly passed (`now > ruling_deadline`) (#446).
+    ///
+    /// Refunds each party's paid arbitration fee in full and splits the
+    /// arbiter's bond 50/50 between the buyer and cooperative
+    /// (`cooperative_bond = bond_held / 2`, `buyer_bond = bond_held - cooperative_bond`,
+    /// so every bond stroop is strictly conserved). Clears arbitration state
+    /// while leaving the commitment in `Status::Disputed` so the parties can
+    /// settle via `resolve_dispute_split`, unanimously resume via
+    /// `resolve_dispute`, or let `expire_dispute_window` restore the
+    /// pre-dispute status.
+    ///
+    /// **Auth**: none — permissionless.
+    /// **Precondition**: commitment must be in `Disputed`, arbitration
+    /// accepted (`ArbitrationPhase::Accepted`), and `now > ruling_deadline`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no `ArbiterConfig` was set.
+    /// - [`Error::ArbitrationNotAccepted`] — arbiter has not accepted.
+    /// - [`Error::RulingWindowNotPassed`] — `now <= ruling_deadline`.
+    pub fn forfeit_arbiter_bond(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_forfeit_arbiter_bond(&env, &c, env.ledger().timestamp())?;
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        let arb = Self::load_arbitration(&env);
+
+        let buyer_fee_refund = arb.buyer_fee_paid;
+        let cooperative_fee_refund = arb.cooperative_fee_paid;
+        let cooperative_bond = arb.bond_held / 2;
+        let buyer_bond = arb.bond_held - cooperative_bond;
+
+        // Effects before interaction.
+        Self::save_arbitration(&env, &ArbitrationState::inactive());
+
+        let token_client = token::Client::new(&env, &c.token);
+        let contract_addr = env.current_contract_address();
+        if buyer_fee_refund != 0 {
+            token_client.transfer(&contract_addr, &c.buyer, &buyer_fee_refund);
+            Payout {
+                reason: symbol_short!("fee_ref"),
+                to: c.buyer.clone(),
+                amount: buyer_fee_refund,
+            }
+            .publish(&env);
+        }
+        if cooperative_fee_refund != 0 {
+            token_client.transfer(&contract_addr, &c.cooperative, &cooperative_fee_refund);
+            Payout {
+                reason: symbol_short!("fee_ref"),
+                to: c.cooperative.clone(),
+                amount: cooperative_fee_refund,
+            }
+            .publish(&env);
+        }
+        if buyer_bond != 0 {
+            token_client.transfer(&contract_addr, &c.buyer, &buyer_bond);
+            Payout {
+                reason: symbol_short!("bond_forf"),
+                to: c.buyer.clone(),
+                amount: buyer_bond,
+            }
+            .publish(&env);
+        }
+        if cooperative_bond != 0 {
+            token_client.transfer(&contract_addr, &c.cooperative, &cooperative_bond);
+            Payout {
+                reason: symbol_short!("bond_forf"),
+                to: c.cooperative.clone(),
+                amount: cooperative_bond,
+            }
+            .publish(&env);
+        }
+        ArbiterBondForfeited {
+            arbiter: cfg.arbiter,
+            buyer_bond,
+            cooperative_bond,
+            buyer_fee_refund,
+            cooperative_fee_refund,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    // **Off by default.** A commitment that never calls this keeps exact
+    // Rung 1 behaviour: nothing is ever supplied anywhere and every payout
+    // path moves the same amounts as before. Agreed before `lock` because the
+    // deposit is what gets supplied, and the buyer must know what happens to
+    // it before handing it over.
+    //
+    // Once configured, `lock` supplies the part of the deposit not needed
+    // before the next tranche — the deposit minus tranche 1, capped at
+    // `max_utilisation_bps` of the deposit. Funds come back just in time: a
+    // tranche claim or reclaim withdraws whatever its payout lacks, and every
+    // terminal path unwinds the whole position, pays principal by the path's
+    // existing rules, and distributes the yield per `recipient` (emitting
+    // `YieldDistributed`). A payout the pool cannot fund is queued as a
+    // `PendingWithdrawal` instead of failing (see `retry_withdrawal`).
+    //
+    // # Errors
+    //
+    // - [`Error::NotInitialized`] — `initialize` has not run yet.
+    // - [`Error::InvalidState`] — commitment is not in `Draft`.
+    // - [`Error::YieldAlreadyConfigured`] — already configured.
+    // - [`Error::InvalidYieldConfig`] — see that variant.
+    /// Fixes the optional yield strategy for the idle deposit (#429), the
+    /// yield distribution policy (#430) and the pool-insolvency loss-bearer
+    /// rule (#431). Requires both the buyer's and the cooperative's auth
+    /// (two-party consent), in `Draft` only, once.
+    pub fn configure_yield(env: Env, config: YieldConfig) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_configure_yield(&env, &c)?;
+        let split_ok = match config.recipient {
+            YieldRecipient::Split(bps) => bps <= 10_000,
+            YieldRecipient::Buyer | YieldRecipient::Cooperative => true,
+        };
+        if config.max_utilisation_bps == 0
+            || config.max_utilisation_bps > 10_000
+            || !split_ok
+            || config.pool == c.token
+            || config.pool == env.current_contract_address()
+        {
+            return Err(Error::InvalidYieldConfig);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        env.storage().instance().set(&DataKey::YieldConfig, &config);
+        YieldConfigured {
+            pool: config.pool,
+            max_utilisation_bps: config.max_utilisation_bps,
+            recipient: config.recipient,
+            loss_bearer: config.loss_bearer,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The yield strategy, if `configure_yield` set one. No auth required —
+    /// read-only view.
+    pub fn get_yield_config(env: Env) -> Result<Option<YieldConfig>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::YieldConfig))
+    }
+
+    /// The yield accounting: principal in the pool, undistributed yield, the
+    /// pending-withdrawal queue, and running totals (#429, #431). No auth
+    /// required — read-only view.
+    pub fn get_yield_state(env: Env) -> Result<YieldState, Error> {
+        let _ = Self::load(&env)?;
+        Ok(Self::load_yield(&env))
+    }
+
+    // On a terminal commitment it also unwinds whatever is still in the pool;
+    // if the pool reports less than the principal supplied (insolvency), the
+    // difference is written off against the owed legs per the agreed
+    // `LossBearer` before anything is paid; once every pending payout is
+    // settled, any late-returning yield is distributed per the policy.
+    // Pending payouts are paid oldest first; a partial return pays as much
+    // as it covers and leaves the rest queued.
+    //
+    // # Errors
+    //
+    // - [`Error::NotInitialized`] — `initialize` has not run yet.
+    // - [`Error::YieldNotConfigured`] — no yield strategy was ever agreed.
+    // - [`Error::NoPendingWithdrawal`] — nothing is queued and no terminal
+    //   funds remain in the pool.
+    /// Retries every payout queued because the lending pool could not return
+    /// funds in time (#431). Permissionless — no auth required: it only ever
+    /// pays parties what was already recorded as owed to them, so anyone (a
+    /// keeper, the API, the payee) may push it through. No status gate:
+    /// pending payouts stay collectable in every status, terminal included.
+    pub fn retry_withdrawal(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_retry_withdrawal(&env, &c)?;
+        let cfg = Self::yield_config(&env).ok_or(Error::YieldNotConfigured)?;
+        let mut ys = Self::load_yield(&env);
+        if TERMINAL.contains(&c.status) {
+            Self::realize_pool_loss(&env, &cfg, &mut ys);
+            Self::withdraw_all(&env, &c, &cfg, &mut ys);
+        } else {
+            let need = ys.pending_total() - Self::liquid_principal(&env, &c, &ys).max(0);
+            Self::pool_withdraw(&env, &c, &cfg, &mut ys, need);
+        }
+        // Every entry was announced when it was first queued.
+        Self::pay_pending(&env, &c, &mut ys, u32::MAX);
+        if TERMINAL.contains(&c.status) && ys.pending.is_empty() && ys.yield_held > 0 {
+            Self::distribute_yield(&env, &c, &cfg, &mut ys);
+        }
+        Self::save_yield(&env, &ys);
+        Ok(())
+    }
+
+    // From then on, every terminal payout to the cooperative — `settle`'s
+    // `coop_pay`, a dispute split's cooperative share, and the buyer-default
+    // sweeps (`expire_remainder_window`, `expire_fx_shortfall_window`) — pays
+    // the lender first, up to `amount_cap` in total, and the rest to the
+    // cooperative. Advance tranches are not assigned: they are the
+    // cooperative's pre-harvest working capital. A path that pays the
+    // cooperative nothing (cancel, forfeiture) pays the lender nothing.
+    //
+    // Legal from `Draft` through `Delivered` (not while `Disputed`), once
+    // at a time; `revoke_receivable` releases it, only with the lender's
+    // consent.
+    //
+    // # Errors
+    //
+    // - [`Error::NotInitialized`] — `initialize` has not run yet.
+    // - [`Error::InvalidState`] — status outside `Draft..=Delivered`.
+    // - [`Error::ReceivableAlreadyAssigned`] — an assignment is already on record.
+    // - [`Error::InvalidReceivable`] — see that variant.
+    /// Assigns the cooperative's terminal payout to `lender` (#432) —
+    /// receivable financing, mirroring `reassign_buyer`'s consent shape.
+    /// Requires both the cooperative's and the lender's auth; the buyer is not
+    /// a signer but gets on-chain notice through the `ReceivableAssigned`
+    /// event (the buyer's own payouts are untouched).
+    pub fn assign_receivable(env: Env, lender: Address, amount_cap: i128) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_assign_receivable(&env, &c)?;
+        if amount_cap <= 0 || amount_cap > MAX_TOTAL_AMOUNT || lender == c.cooperative {
+            return Err(Error::InvalidReceivable);
+        }
+        Self::require_once_each(&[&c.cooperative, &lender]);
+
+        env.storage().instance().set(
+            &DataKey::Receivable,
+            &ReceivableAssignment {
+                lender: lender.clone(),
+                amount_cap,
+                paid: 0,
+            },
+        );
+        ReceivableAssigned {
+            cooperative: c.cooperative,
+            lender,
+            amount_cap,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    // # Errors
+    //
+    // - [`Error::NotInitialized`] — `initialize` has not run yet.
+    // - [`Error::InvalidState`] — status outside `Draft..=Delivered`.
+    // - [`Error::ReceivableNotAssigned`] — nothing to revoke.
+    /// Releases the receivable assignment (#432). Requires both the
+    /// cooperative's and the lender's auth — revocation only with the
+    /// lender's consent, so a cooperative cannot strip a lender's security
+    /// after drawing on the financing. Legal from `Draft` through `Delivered`.
+    pub fn revoke_receivable(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_revoke_receivable(&env, &c)?;
+        let r: ReceivableAssignment = env
+            .storage()
+            .instance()
+            .get(&DataKey::Receivable)
+            .ok_or(Error::ReceivableNotAssigned)?;
+        Self::require_once_each(&[&c.cooperative, &r.lender]);
+
+        env.storage().instance().remove(&DataKey::Receivable);
+        ReceivableRevoked {
+            cooperative: c.cooperative,
+            lender: r.lender,
+            paid: r.paid,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The receivable assignment on record, if any (#432). No auth required
+    /// — read-only view.
+    pub fn get_receivable(env: Env) -> Result<Option<ReceivableAssignment>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::Receivable))
     }
 
     /// No auth required — read-only view, callable by anyone.
@@ -3421,6 +4675,22 @@ impl EscrowContract {
             Self::can_set_allocation(&env, &c),
             "set_allocation",
             AuthParty::Cooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_configure_arbitration(&env, &c),
+            "configure_arbitration",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_configure_yield(&env, &c),
+            "configure_yield",
+            AuthParty::BuyerAndCooperative,
             ActionDeadline::None,
         );
         Self::push_action(
@@ -3641,6 +4911,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_add_evidence(&env, &c, &c.buyer),
+            "add_evidence",
+            AuthParty::AnyNamedParty,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_resolve_dispute(&c),
             "resolve_dispute",
             AuthParty::AllParties,
@@ -3649,10 +4927,77 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
-            Self::can_expire_dispute_window(&c, now),
+            Self::can_resolve_dispute_split(&c),
+            "resolve_dispute_split",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_expire_dispute_window(&env, &c, now),
             "expire_dispute_window",
             AuthParty::Anyone,
             ActionDeadline::Exclusive(c.dispute_deadline),
+        );
+        if let Some(payer_auth) = Self::available_arbiter_fee_auth(&env, &c) {
+            Self::push_action(
+                &env,
+                &mut actions,
+                Ok(()),
+                "fund_arbiter_fee",
+                payer_auth,
+                ActionDeadline::None,
+            );
+        }
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_accept_arbitration(&env, &c),
+            "accept_arbitration",
+            AuthParty::Arbiter,
+            ActionDeadline::None,
+        );
+        let arb = Self::load_arbitration(&env);
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_arbiter_rule_split(&env, &c, now),
+            "arbiter_rule_split",
+            AuthParty::Arbiter,
+            ActionDeadline::Inclusive(arb.ruling_deadline),
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_forfeit_arbiter_bond(&env, &c, now),
+            "forfeit_arbiter_bond",
+            AuthParty::Anyone,
+            ActionDeadline::Exclusive(arb.ruling_deadline),
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_assign_receivable(&env, &c),
+            "assign_receivable",
+            AuthParty::CooperativeAndLender,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_revoke_receivable(&env, &c),
+            "revoke_receivable",
+            AuthParty::CooperativeAndLender,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_retry_withdrawal(&env, &c),
+            "retry_withdrawal",
+            AuthParty::Anyone,
+            ActionDeadline::None,
         );
         actions
     }
@@ -4013,22 +5358,782 @@ impl EscrowContract {
         Ok(())
     }
 
+    fn can_add_evidence(env: &Env, c: &Commitment, caller: &Address) -> Result<(), Error> {
+        Self::require_status(c, Method::AddEvidence)?;
+        let caller = caller.clone();
+        if caller != c.buyer && caller != c.cooperative && caller != c.warehouse_operator {
+            return Err(Error::NotAParty);
+        }
+        if Self::load_evidence(env).len() >= MAX_DISPUTE_EVIDENCE {
+            return Err(Error::EvidenceCapReached);
+        }
+        Ok(())
+    }
+
     fn can_resolve_dispute(c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ResolveDispute)
     }
 
-    fn can_expire_dispute_window(c: &Commitment, now: u64) -> Result<(), Error> {
+    fn can_resolve_dispute_split(c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::ResolveDisputeSplit)
+    }
+
+    fn can_expire_dispute_window(env: &Env, c: &Commitment, now: u64) -> Result<(), Error> {
         Self::require_status(c, Method::ExpireDisputeWindow)?;
+        if Self::load_arbitration(env).phase == ArbitrationPhase::Accepted {
+            return Err(Error::ArbitrationActive);
+        }
         if now <= c.dispute_deadline {
             return Err(Error::DisputeWindowNotPassed);
         }
         Ok(())
     }
 
+    fn can_configure_arbitration(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::ConfigureArbitration)?;
+        if env.storage().instance().has(&DataKey::ArbiterConfig) {
+            return Err(Error::ArbiterAlreadyConfigured);
+        }
+        Ok(())
+    }
+
+    fn can_fund_arbiter_fee(env: &Env, c: &Commitment, payer: &Address) -> Result<(), Error> {
+        Self::require_status(c, Method::FundArbiterFee)?;
+        let cfg: ArbiterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::ArbiterConfig)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        let payer = payer.clone();
+        if payer != c.buyer && payer != c.cooperative {
+            return Err(Error::NotAParty);
+        }
+        let arb = Self::load_arbitration(env);
+        if matches!(
+            arb.phase,
+            ArbitrationPhase::FeeFunded | ArbitrationPhase::Accepted
+        ) {
+            return Err(Error::ArbiterFeeAlreadyFunded);
+        }
+        let buyer_share = Self::bps_amount(cfg.fee_amount, cfg.buyer_fee_bps);
+        let coop_share = cfg.fee_amount - buyer_share;
+        if c.buyer != c.cooperative {
+            if payer == c.buyer {
+                if arb.buyer_fee_funded || (buyer_share == 0 && coop_share > 0) {
+                    return Err(Error::ArbiterFeeAlreadyFunded);
+                }
+            } else if arb.cooperative_fee_funded || (coop_share == 0 && buyer_share > 0) {
+                return Err(Error::ArbiterFeeAlreadyFunded);
+            }
+        }
+        Ok(())
+    }
+
+    fn available_arbiter_fee_auth(env: &Env, c: &Commitment) -> Option<AuthParty> {
+        let buyer_ok = Self::can_fund_arbiter_fee(env, c, &c.buyer).is_ok();
+        let coop_ok = Self::can_fund_arbiter_fee(env, c, &c.cooperative).is_ok();
+        match (buyer_ok, coop_ok) {
+            (true, true) => Some(AuthParty::BuyerOrCooperative),
+            (true, false) => Some(AuthParty::Buyer),
+            (false, true) => Some(AuthParty::Cooperative),
+            (false, false) => None,
+        }
+    }
+
+    fn can_accept_arbitration(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::AcceptArbitration)?;
+        if !env.storage().instance().has(&DataKey::ArbiterConfig) {
+            return Err(Error::ArbiterNotConfigured);
+        }
+        match Self::load_arbitration(env).phase {
+            ArbitrationPhase::FeeFunded => Ok(()),
+            ArbitrationPhase::Accepted => Err(Error::ArbitrationAlreadyAccepted),
+            ArbitrationPhase::None | ArbitrationPhase::Funding => Err(Error::ArbiterFeeNotFunded),
+        }
+    }
+
+    fn can_arbiter_rule_split(env: &Env, c: &Commitment, now: u64) -> Result<(), Error> {
+        Self::require_status(c, Method::ArbiterRuleSplit)?;
+        if !env.storage().instance().has(&DataKey::ArbiterConfig) {
+            return Err(Error::ArbiterNotConfigured);
+        }
+        let arb = Self::load_arbitration(env);
+        if arb.phase != ArbitrationPhase::Accepted {
+            return Err(Error::ArbitrationNotAccepted);
+        }
+        if now > arb.ruling_deadline {
+            return Err(Error::RulingWindowPassed);
+        }
+        Ok(())
+    }
+
+    fn can_forfeit_arbiter_bond(env: &Env, c: &Commitment, now: u64) -> Result<(), Error> {
+        Self::require_status(c, Method::ForfeitArbiterBond)?;
+        if !env.storage().instance().has(&DataKey::ArbiterConfig) {
+            return Err(Error::ArbiterNotConfigured);
+        }
+        let arb = Self::load_arbitration(env);
+        if arb.phase != ArbitrationPhase::Accepted {
+            return Err(Error::ArbitrationNotAccepted);
+        }
+        if now <= arb.ruling_deadline {
+            return Err(Error::RulingWindowNotPassed);
+        }
+        Ok(())
+    }
+
+    fn load_evidence(env: &Env) -> Vec<DisputeEvidence> {
+        env.storage()
+            .instance()
+            .get(&DataKey::DisputeEvidence)
+            .unwrap_or_else(|| Vec::new(env))
+    }
+
+    fn append_evidence(
+        env: &Env,
+        submitter: Address,
+        evidence_hash: BytesN<32>,
+    ) -> Result<(), Error> {
+        let mut list = Self::load_evidence(env);
+        let index = list.len();
+        if index >= MAX_DISPUTE_EVIDENCE {
+            return Err(Error::EvidenceCapReached);
+        }
+        list.push_back(DisputeEvidence {
+            submitter: submitter.clone(),
+            evidence_hash: evidence_hash.clone(),
+            submitted_at: env.ledger().timestamp(),
+        });
+        env.storage()
+            .instance()
+            .set(&DataKey::DisputeEvidence, &list);
+        EvidenceAdded {
+            submitter,
+            evidence_hash,
+            index,
+        }
+        .publish(env);
+        Ok(())
+    }
+
+    fn load_arbitration(env: &Env) -> ArbitrationState {
+        env.storage()
+            .instance()
+            .get(&DataKey::Arbitration)
+            .unwrap_or_else(ArbitrationState::inactive)
+    }
+
+    fn save_arbitration(env: &Env, arb: &ArbitrationState) {
+        env.storage().instance().set(&DataKey::Arbitration, arb);
+    }
+
+    fn refund_arbitration_on_early_exit(env: &Env, c: &Commitment, arb: &ArbitrationState) {
+        let token_client = token::Client::new(env, &c.token);
+        let contract_addr = env.current_contract_address();
+        if arb.buyer_fee_paid != 0 {
+            token_client.transfer(&contract_addr, &c.buyer, &arb.buyer_fee_paid);
+            Payout {
+                reason: symbol_short!("fee_ref"),
+                to: c.buyer.clone(),
+                amount: arb.buyer_fee_paid,
+            }
+            .publish(env);
+        }
+        if arb.cooperative_fee_paid != 0 {
+            token_client.transfer(&contract_addr, &c.cooperative, &arb.cooperative_fee_paid);
+            Payout {
+                reason: symbol_short!("fee_ref"),
+                to: c.cooperative.clone(),
+                amount: arb.cooperative_fee_paid,
+            }
+            .publish(env);
+        }
+        if arb.bond_held != 0 {
+            if let Some(cfg) = env
+                .storage()
+                .instance()
+                .get::<_, ArbiterConfig>(&DataKey::ArbiterConfig)
+            {
+                token_client.transfer(&contract_addr, &cfg.arbiter, &arb.bond_held);
+                Payout {
+                    reason: symbol_short!("bond_ret"),
+                    to: cfg.arbiter,
+                    amount: arb.bond_held,
+                }
+                .publish(env);
+            }
+        }
+    }
+
+    fn execute_split_settlement(
+        env: &Env,
+        c: &mut Commitment,
+        cooperative_bps: u32,
+        outcome: DisputeOutcome,
+        arb: &ArbitrationState,
+        pay_arbiter: bool,
+    ) {
+        let arb_held = arb.total_held();
+        let token_client = token::Client::new(env, &c.token);
+        let contract_addr = env.current_contract_address();
+        let total_balance = Self::escrow_principal(env, c);
+        let escrow_balance = (total_balance - arb_held).max(0);
+        let coop_amount = Self::bps_amount(escrow_balance, cooperative_bps);
+        let buyer_amount = escrow_balance - coop_amount;
+
+        // Effects before interactions — see `lock`'s comment for why.
+        c.dispute_pre_status = Status::Draft;
+        c.dispute_deadline = 0;
+        if arb.phase != ArbitrationPhase::None {
+            Self::save_arbitration(env, &ArbitrationState::inactive());
+        }
+        Self::set_status(env, c, Status::SettledBySplit);
+        Self::save(env, c);
+
+        if pay_arbiter {
+            if arb_held != 0 {
+                if let Some(cfg) = env
+                    .storage()
+                    .instance()
+                    .get::<_, ArbiterConfig>(&DataKey::ArbiterConfig)
+                {
+                    token_client.transfer(&contract_addr, &cfg.arbiter, &arb_held);
+                    Payout {
+                        reason: symbol_short!("arb_pay"),
+                        to: cfg.arbiter,
+                        amount: arb_held,
+                    }
+                    .publish(env);
+                }
+            }
+        } else if arb.phase != ArbitrationPhase::None {
+            Self::refund_arbitration_on_early_exit(env, c, arb);
+        }
+
+        Self::disburse(
+            env,
+            c,
+            soroban_sdk::vec![
+                env,
+                Self::leg(
+                    PayoutParty::Cooperative,
+                    &c.cooperative,
+                    coop_amount,
+                    symbol_short!("spl_coop"),
+                ),
+                Self::leg(
+                    PayoutParty::Buyer,
+                    &c.buyer,
+                    buyer_amount,
+                    symbol_short!("spl_buy"),
+                ),
+            ],
+        );
+        DisputeSplitSettled {
+            outcome,
+            cooperative_bps,
+            cooperative_amount: coop_amount,
+            buyer_amount,
+        }
+        .publish(env);
+        DisputeEnded {
+            outcome,
+            restored: Status::SettledBySplit,
+        }
+        .publish(env);
+    }
+
     /// The one place `status` is assigned after `initialize` — assigns and
     /// publishes the `status_changed` event together, so the "every real
     /// transition emits an event" property in `StatusChanged`'s doc holds by
     /// construction, not by convention.
+    // ---------- yield-bearing escrow (#429, #430, #431) and receivables (#432) ----------
+
+    fn yield_config(env: &Env) -> Option<YieldConfig> {
+        env.storage().instance().get(&DataKey::YieldConfig)
+    }
+
+    fn load_yield(env: &Env) -> YieldState {
+        env.storage()
+            .instance()
+            .get(&DataKey::YieldState)
+            .unwrap_or_else(|| YieldState::empty(env))
+    }
+
+    fn save_yield(env: &Env, ys: &YieldState) {
+        env.storage().instance().set(&DataKey::YieldState, ys);
+    }
+
+    /// The escrow's own liquid principal: its token balance minus arbitration
+    /// money (fees and bond, never supplied, never part of the deal escrow)
+    /// and minus yield withdrawn but not yet distributed.
+    fn liquid_principal(env: &Env, c: &Commitment, ys: &YieldState) -> i128 {
+        token::Client::new(env, &c.token).balance(&env.current_contract_address())
+            - Self::load_arbitration(env).total_held()
+            - ys.yield_held
+    }
+
+    /// The deal principal every payout formula is computed against — what
+    /// `token.balance(self)` meant before yield existed. For a commitment with
+    /// no yield strategy it *is* the token balance, unchanged. With one, it
+    /// adds back principal parked in the pool and leaves out undistributed
+    /// yield and payouts already owed (queued pending withdrawals).
+    fn escrow_principal(env: &Env, c: &Commitment) -> i128 {
+        let balance = token::Client::new(env, &c.token).balance(&env.current_contract_address());
+        if Self::yield_config(env).is_none() {
+            return balance;
+        }
+        let ys = Self::load_yield(env);
+        balance + ys.principal_supplied - ys.yield_held - ys.pending_total()
+    }
+
+    /// Supplies `amount` of idle principal to the pool, authorizing exactly
+    /// one `token.transfer(self, pool, amount)` for the pool to pull. A pool
+    /// that fails or refuses leaves the funds liquid — `lock` never fails
+    /// because of the pool. What actually left is measured, not trusted.
+    fn pool_supply(
+        env: &Env,
+        c: &Commitment,
+        cfg: &YieldConfig,
+        ys: &mut YieldState,
+        amount: i128,
+    ) {
+        if amount <= 0 {
+            return;
+        }
+        let me = env.current_contract_address();
+        let token_client = token::Client::new(env, &c.token);
+        // Read first: the authorization below covers calls made by the *next*
+        // contract call only, so nothing may run between it and `supply`.
+        let before = token_client.balance(&me);
+        env.authorize_as_current_contract(soroban_sdk::vec![
+            env,
+            InvokerContractAuthEntry::Contract(SubContractInvocation {
+                context: ContractContext {
+                    contract: c.token.clone(),
+                    fn_name: Symbol::new(env, "transfer"),
+                    args: (me.clone(), cfg.pool.clone(), amount).into_val(env),
+                },
+                sub_invocations: Vec::new(env),
+            }),
+        ]);
+        let _ = env.try_invoke_contract::<Val, soroban_sdk::Error>(
+            &cfg.pool,
+            &Symbol::new(env, "supply"),
+            (me.clone(), amount).into_val(env),
+        );
+        let supplied = (before - token_client.balance(&me)).clamp(0, amount);
+        ys.principal_supplied += supplied;
+    }
+
+    /// Asks the pool for `amount` back and returns what actually arrived,
+    /// measured by the escrow's own balance. Attribution is principal first:
+    /// only what comes back beyond `principal_supplied` counts as yield. A
+    /// failing call returns 0 and changes nothing.
+    fn pool_withdraw(
+        env: &Env,
+        c: &Commitment,
+        cfg: &YieldConfig,
+        ys: &mut YieldState,
+        amount: i128,
+    ) -> i128 {
+        if amount <= 0 {
+            return 0;
+        }
+        let me = env.current_contract_address();
+        let token_client = token::Client::new(env, &c.token);
+        let before = token_client.balance(&me);
+        let _ = env.try_invoke_contract::<Val, soroban_sdk::Error>(
+            &cfg.pool,
+            &Symbol::new(env, "withdraw"),
+            (me.clone(), me.clone(), amount).into_val(env),
+        );
+        let received = (token_client.balance(&me) - before).max(0);
+        if received > 0 {
+            let principal = received.min(ys.principal_supplied);
+            let yield_amount = received - principal;
+            ys.principal_supplied -= principal;
+            ys.yield_held += yield_amount;
+        }
+        received
+    }
+
+    /// The pool's reported value of this escrow's position, or `None` if the
+    /// pool cannot answer (frozen, missing, or replying with a non-`i128`).
+    fn pool_value(env: &Env, cfg: &YieldConfig) -> Option<i128> {
+        match env.try_invoke_contract::<i128, soroban_sdk::Error>(
+            &cfg.pool,
+            &Symbol::new(env, "balance"),
+            (env.current_contract_address(),).into_val(env),
+        ) {
+            Ok(Ok(v)) => Some(v.max(0)),
+            _ => None,
+        }
+    }
+
+    /// Withdraws the whole position: what the pool says it holds for us, or
+    /// the principal on record if it cannot say.
+    fn withdraw_all(env: &Env, c: &Commitment, cfg: &YieldConfig, ys: &mut YieldState) {
+        let request = Self::pool_value(env, cfg).unwrap_or(ys.principal_supplied);
+        Self::pool_withdraw(env, c, cfg, ys, request);
+    }
+
+    /// Insolvency check (#431): if the pool reports less than the principal
+    /// supplied, the gap is written off — the owed legs in `ys.pending` are
+    /// written down per the agreed `LossBearer` — and `principal_supplied`
+    /// drops to what the pool can still return. A pool that cannot answer
+    /// realizes nothing: illiquid is not insolvent.
+    fn realize_pool_loss(env: &Env, cfg: &YieldConfig, ys: &mut YieldState) {
+        let Some(value) = Self::pool_value(env, cfg) else {
+            return;
+        };
+        if value >= ys.principal_supplied {
+            return;
+        }
+        let loss = ys.principal_supplied - value;
+        let unabsorbed = Self::write_down(&mut ys.pending, loss, cfg.loss_bearer);
+        ys.principal_supplied = value;
+        ys.loss_realized += loss;
+        YieldLossRealized {
+            loss,
+            bearer: cfg.loss_bearer,
+            unabsorbed,
+        }
+        .publish(env);
+    }
+
+    /// Writes `loss` off `legs` per `bearer`; returns what no leg could absorb.
+    fn write_down(legs: &mut Vec<PendingWithdrawal>, loss: i128, bearer: LossBearer) -> i128 {
+        let mut left = loss;
+        if bearer == LossBearer::ProRata {
+            let mut total = 0i128;
+            for leg in legs.iter() {
+                total += leg.amount;
+            }
+            if total > 0 {
+                let base = loss.min(total);
+                for i in 0..legs.len() {
+                    let mut leg = legs.get_unchecked(i);
+                    // `checked_mul`: a product that overflows skips the
+                    // proportional cut for that leg; the sequential pass
+                    // below still absorbs the whole loss.
+                    let cut = leg
+                        .amount
+                        .checked_mul(base)
+                        .map_or(0, |p| p / total)
+                        .min(leg.amount)
+                        .min(left);
+                    leg.amount -= cut;
+                    left -= cut;
+                    legs.set(i, leg);
+                }
+            }
+        }
+        let order: [PayoutParty; 3] = match bearer {
+            LossBearer::Cooperative => [
+                PayoutParty::Cooperative,
+                PayoutParty::Lender,
+                PayoutParty::Buyer,
+            ],
+            LossBearer::Buyer | LossBearer::ProRata => [
+                PayoutParty::Buyer,
+                PayoutParty::Cooperative,
+                PayoutParty::Lender,
+            ],
+        };
+        for party in order {
+            for i in 0..legs.len() {
+                if left == 0 {
+                    return 0;
+                }
+                let mut leg = legs.get_unchecked(i);
+                if leg.party == party {
+                    let cut = leg.amount.min(left);
+                    leg.amount -= cut;
+                    left -= cut;
+                    legs.set(i, leg);
+                }
+            }
+        }
+        left
+    }
+
+    /// Pays queued payouts oldest first from liquid principal. Whatever stays
+    /// unpaid stays queued; entries at index `first_new` or later were added
+    /// by the current call, so their unpaid part is announced with
+    /// `WithdrawalPending` (older entries were announced when first queued).
+    fn pay_pending(env: &Env, c: &Commitment, ys: &mut YieldState, first_new: u32) {
+        let token_client = token::Client::new(env, &c.token);
+        let me = env.current_contract_address();
+        let mut available = Self::liquid_principal(env, c, ys).max(0);
+        let mut remaining = Vec::new(env);
+        for (i, p) in ys.pending.iter().enumerate() {
+            if p.amount <= 0 {
+                continue;
+            }
+            let pay = p.amount.min(available);
+            if pay > 0 {
+                token_client.transfer(&me, &p.to, &pay);
+                Payout {
+                    reason: p.reason.clone(),
+                    to: p.to.clone(),
+                    amount: pay,
+                }
+                .publish(env);
+                available -= pay;
+            }
+            let left = p.amount - pay;
+            if left > 0 {
+                if i as u32 >= first_new {
+                    WithdrawalPending {
+                        reason: p.reason.clone(),
+                        to: p.to.clone(),
+                        amount: left,
+                    }
+                    .publish(env);
+                }
+                remaining.push_back(PendingWithdrawal {
+                    party: p.party,
+                    to: p.to,
+                    amount: left,
+                    reason: p.reason,
+                });
+            }
+        }
+        ys.pending = remaining;
+    }
+
+    /// Pays out `ys.yield_held` per the agreed `YieldRecipient` (#430) and
+    /// emits `YieldDistributed` — including a zero distribution, so every
+    /// terminal path of a yield-configured commitment leaves the event behind.
+    /// Yield is only paid once nothing is pending: owed principal comes first.
+    fn distribute_yield(env: &Env, c: &Commitment, cfg: &YieldConfig, ys: &mut YieldState) {
+        let total = if ys.pending.is_empty() {
+            ys.yield_held.max(0)
+        } else {
+            0
+        };
+        let cooperative_amount = match cfg.recipient {
+            YieldRecipient::Buyer => 0,
+            YieldRecipient::Cooperative => total,
+            YieldRecipient::Split(bps) => Self::bps_amount(total, bps),
+        };
+        let buyer_amount = total - cooperative_amount;
+        let token_client = token::Client::new(env, &c.token);
+        let me = env.current_contract_address();
+        for (to, amount) in [
+            (&c.buyer, buyer_amount),
+            (&c.cooperative, cooperative_amount),
+        ] {
+            if amount > 0 {
+                token_client.transfer(&me, to, &amount);
+                Payout {
+                    reason: symbol_short!("yield"),
+                    to: to.clone(),
+                    amount,
+                }
+                .publish(env);
+            }
+        }
+        ys.yield_held -= total;
+        ys.yield_distributed += total;
+        YieldDistributed {
+            recipient: cfg.recipient,
+            buyer_amount,
+            cooperative_amount,
+            total,
+        }
+        .publish(env);
+    }
+
+    /// Splits each cooperative leg into a lender leg (first, up to what is
+    /// left of `amount_cap`) and a cooperative remainder (#432). Buyer legs
+    /// pass through untouched. No assignment on record: `legs` unchanged.
+    fn apply_receivable(env: &Env, legs: Vec<PendingWithdrawal>) -> Vec<PendingWithdrawal> {
+        let Some(mut r) = env
+            .storage()
+            .instance()
+            .get::<_, ReceivableAssignment>(&DataKey::Receivable)
+        else {
+            return legs;
+        };
+        let mut out = Vec::new(env);
+        let mut changed = false;
+        for leg in legs.iter() {
+            let room = r.amount_cap - r.paid;
+            if leg.party != PayoutParty::Cooperative || leg.amount <= 0 || room <= 0 {
+                out.push_back(leg);
+                continue;
+            }
+            let to_lender = leg.amount.min(room);
+            r.paid += to_lender;
+            changed = true;
+            out.push_back(PendingWithdrawal {
+                party: PayoutParty::Lender,
+                to: r.lender.clone(),
+                amount: to_lender,
+                reason: leg.reason.clone(),
+            });
+            if leg.amount > to_lender {
+                out.push_back(PendingWithdrawal {
+                    party: PayoutParty::Cooperative,
+                    to: leg.to,
+                    amount: leg.amount - to_lender,
+                    reason: leg.reason,
+                });
+            }
+        }
+        if changed {
+            env.storage().instance().set(&DataKey::Receivable, &r);
+        }
+        out
+    }
+
+    fn leg(party: PayoutParty, to: &Address, amount: i128, reason: Symbol) -> PendingWithdrawal {
+        PendingWithdrawal {
+            party,
+            to: to.clone(),
+            amount,
+            reason,
+        }
+    }
+
+    // No yield strategy: apply the receivable split and transfer each
+    // non-zero leg — byte-for-byte the pre-yield behaviour when no
+    // receivable is on record. With one: queue the legs behind any older
+    // pending payouts, realize a pool loss per the `LossBearer`, split the
+    // new cooperative legs for the lender, unwind the pool, pay what is
+    // liquid (queueing the rest), and distribute the yield.
+    /// Every terminal payout goes through here: the legs are the path's
+    /// principal entitlements (computed against `escrow_principal`), in the
+    /// order their `Payout` events have always been emitted.
+    fn disburse(env: &Env, c: &Commitment, legs: Vec<PendingWithdrawal>) {
+        let Some(cfg) = Self::yield_config(env) else {
+            let token_client = token::Client::new(env, &c.token);
+            let me = env.current_contract_address();
+            for leg in Self::apply_receivable(env, legs).iter() {
+                if leg.amount > 0 {
+                    token_client.transfer(&me, &leg.to, &leg.amount);
+                    Payout {
+                        reason: leg.reason,
+                        to: leg.to,
+                        amount: leg.amount,
+                    }
+                    .publish(env);
+                }
+            }
+            return;
+        };
+        let mut ys = Self::load_yield(env);
+        let first_new = ys.pending.len();
+        for leg in legs.iter() {
+            ys.pending.push_back(leg);
+        }
+        Self::realize_pool_loss(env, &cfg, &mut ys);
+        let mut queue = Vec::new(env);
+        let mut fresh = Vec::new(env);
+        for (i, p) in ys.pending.iter().enumerate() {
+            if (i as u32) < first_new {
+                queue.push_back(p);
+            } else {
+                fresh.push_back(p);
+            }
+        }
+        for p in Self::apply_receivable(env, fresh).iter() {
+            queue.push_back(p);
+        }
+        ys.pending = queue;
+        Self::withdraw_all(env, c, &cfg, &mut ys);
+        Self::pay_pending(env, c, &mut ys, first_new);
+        Self::distribute_yield(env, c, &cfg, &mut ys);
+        Self::save_yield(env, &ys);
+    }
+
+    /// A tranche claim or reclaim payout. No yield strategy: a plain transfer,
+    /// as before. With one: older pending payouts are paid first, the pool is
+    /// asked just in time for whatever this payout lacks, and any part it
+    /// still cannot cover is queued (#431) instead of failing the call.
+    fn pay_tranche(env: &Env, c: &Commitment, leg: PendingWithdrawal) {
+        if leg.amount <= 0 {
+            return;
+        }
+        let Some(cfg) = Self::yield_config(env) else {
+            token::Client::new(env, &c.token).transfer(
+                &env.current_contract_address(),
+                &leg.to,
+                &leg.amount,
+            );
+            return;
+        };
+        let mut ys = Self::load_yield(env);
+        let first_new = ys.pending.len();
+        Self::pay_pending(env, c, &mut ys, first_new);
+        let liquid = Self::liquid_principal(env, c, &ys);
+        if liquid < leg.amount {
+            Self::pool_withdraw(env, c, &cfg, &mut ys, leg.amount - liquid.max(0));
+        }
+        let pay = leg.amount.min(Self::liquid_principal(env, c, &ys).max(0));
+        if pay > 0 {
+            token::Client::new(env, &c.token).transfer(
+                &env.current_contract_address(),
+                &leg.to,
+                &pay,
+            );
+        }
+        if leg.amount > pay {
+            let owed = leg.amount - pay;
+            WithdrawalPending {
+                reason: leg.reason.clone(),
+                to: leg.to.clone(),
+                amount: owed,
+            }
+            .publish(env);
+            ys.pending.push_back(PendingWithdrawal {
+                amount: owed,
+                ..leg
+            });
+        }
+        Self::save_yield(env, &ys);
+    }
+
+    fn can_configure_yield(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::ConfigureYield)?;
+        if env.storage().instance().has(&DataKey::YieldConfig) {
+            return Err(Error::YieldAlreadyConfigured);
+        }
+        Ok(())
+    }
+
+    fn can_retry_withdrawal(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::RetryWithdrawal)?;
+        if Self::yield_config(env).is_none() {
+            return Err(Error::YieldNotConfigured);
+        }
+        let ys = Self::load_yield(env);
+        let terminal_leftover =
+            TERMINAL.contains(&c.status) && (ys.principal_supplied > 0 || ys.yield_held > 0);
+        if ys.pending.is_empty() && !terminal_leftover {
+            return Err(Error::NoPendingWithdrawal);
+        }
+        Ok(())
+    }
+
+    fn can_assign_receivable(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::AssignReceivable)?;
+        if env.storage().instance().has(&DataKey::Receivable) {
+            return Err(Error::ReceivableAlreadyAssigned);
+        }
+        Ok(())
+    }
+
+    fn can_revoke_receivable(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::RevokeReceivable)?;
+        if !env.storage().instance().has(&DataKey::Receivable) {
+            return Err(Error::ReceivableNotAssigned);
+        }
+        Ok(())
+    }
+
     fn set_status(env: &Env, c: &mut Commitment, next: Status) {
         let from = c.status;
         c.status = next;
@@ -4378,7 +6483,7 @@ impl EscrowContract {
         // balance. Reject with a clean contract error rather than a token-level
         // trap. Disputed is deliberately excluded — see dispute-stalling.md §2.
         match c.status {
-            Status::Cancelled | Status::Forfeited | Status::Defaulted => {
+            Status::Cancelled | Status::Forfeited | Status::Defaulted | Status::SettledBySplit => {
                 return Err(Error::InvalidState);
             }
             _ => {}
@@ -4410,16 +6515,16 @@ impl EscrowContract {
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_tranche_claimed(&mut c, &mut extra, num)?;
         Self::save(env, &c);
-        if num >= 3 {
-            Self::save_extra_tranches(env, &extra);
-        }
-        if amount > 0 {
-            token::Client::new(env, &c.token).transfer(
-                &env.current_contract_address(),
+        Self::pay_tranche(
+            env,
+            &c,
+            Self::leg(
+                PayoutParty::Cooperative,
                 &c.cooperative,
-                &amount,
-            );
-        }
+                amount,
+                symbol_short!("adv_claim"),
+            ),
+        );
         TrancheClaimed {
             tranche: num,
             to: c.cooperative.clone(),
@@ -4436,7 +6541,7 @@ impl EscrowContract {
         // balance. Reject with a clean contract error rather than a token-level
         // trap. Disputed is deliberately excluded — see dispute-stalling.md §2.
         match c.status {
-            Status::Cancelled | Status::Forfeited | Status::Defaulted => {
+            Status::Cancelled | Status::Forfeited | Status::Defaulted | Status::SettledBySplit => {
                 return Err(Error::InvalidState);
             }
             _ => {}
@@ -4468,16 +6573,16 @@ impl EscrowContract {
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_tranche_expired(&mut c, &mut extra, num)?;
         Self::save(env, &c);
-        if num >= 3 {
-            Self::save_extra_tranches(env, &extra);
-        }
-        if amount > 0 {
-            token::Client::new(env, &c.token).transfer(
-                &env.current_contract_address(),
+        Self::pay_tranche(
+            env,
+            &c,
+            Self::leg(
+                PayoutParty::Buyer,
                 &c.buyer,
-                &amount,
-            );
-        }
+                amount,
+                symbol_short!("adv_recl"),
+            ),
+        );
         TrancheReclaimed {
             tranche: num,
             to: c.buyer.clone(),

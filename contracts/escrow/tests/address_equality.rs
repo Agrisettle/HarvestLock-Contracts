@@ -110,7 +110,7 @@ fn flag_dispute_recognizes_a_party_by_address_value_not_by_object_provenance() {
     let decoded: Address = as_val.try_into_val(&s.env).unwrap();
     assert_eq!(decoded, s.cooperative);
 
-    s.contract.flag_dispute(&decoded);
+    s.contract.flag_dispute(&decoded, &None, &None);
     assert_eq!(s.status(), Status::Disputed);
     assert_eq!(
         s.contract.get_commitment().dispute_pre_status,
@@ -127,7 +127,7 @@ fn flag_dispute_rejects_an_unrelated_address() {
     let stranger = Address::generate(&s.env);
 
     assert_eq!(
-        s.contract.try_flag_dispute(&stranger),
+        s.contract.try_flag_dispute(&stranger, &None, &None),
         Err(Ok(Error::NotAParty))
     );
     assert_eq!(s.status(), Status::Locked);
@@ -167,10 +167,10 @@ fn party_membership_tracks_the_stored_address_after_reassign() {
 
     // The outgoing buyer is no longer a party; the incoming one is.
     assert_eq!(
-        s.contract.try_flag_dispute(&buyer),
+        s.contract.try_flag_dispute(&buyer, &None, &None),
         Err(Ok(Error::NotAParty))
     );
-    s.contract.flag_dispute(&new_buyer);
+    s.contract.flag_dispute(&new_buyer, &None, &None);
     assert_eq!(s.status(), Status::Disputed);
 }
 
@@ -203,7 +203,7 @@ fn require_once_each_dedups_by_address_value() {
     assert_ne!(c.buyer, c.cooperative);
 
     s.contract.lock();
-    s.contract.flag_dispute(&shared);
+    s.contract.flag_dispute(&shared, &None, &None);
     assert_eq!(s.status(), Status::Disputed);
 
     let invoke = MockAuthInvoke {

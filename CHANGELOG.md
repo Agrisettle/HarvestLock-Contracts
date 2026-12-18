@@ -21,6 +21,19 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Yield-bearing escrow and receivable financing (#429, #430, #431, #432)** —
+new opt-in entry points `configure_yield`, `retry_withdrawal`,
+`assign_receivable`, `revoke_receivable` and views `get_yield_config`,
+`get_yield_state`, `get_receivable`; new error variants 60–66; new events
+`yield_configured`, `yield_distributed`, `withdrawal_pending`,
+`yield_loss_realized`, `receivable_assigned`, `receivable_revoked`; new
+`AuthParty::CooperativeAndLender`. `claim_advance_*` / `reclaim_advance_*` now
+refuse `SettledBySplit` with `InvalidState` (before, they trapped at the token
+layer). Nothing changes for a commitment that uses neither feature. MINOR per
+docs/versioning.md §2 (additive). Design: `docs/yield-and-receivables.md`.
+**The release WASM (149,302 bytes) exceeds the 131,072-byte network
+contract-size cap**; see that doc's §8 before any deployment.
+
 Changes since Deployment 10, none of which uploaded a new WASM: auth-model
 scrutiny of the staged multi-party flow (#138–#141, which surfaced and fixed a
 real overlapping-role bug in `cancel`/`reassign_buyer`/`resolve_dispute`),

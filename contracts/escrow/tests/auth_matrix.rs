@@ -158,7 +158,7 @@ fn drive_to_delivered(w: &World) {
 
 fn drive_to_disputed(w: &World) {
     drive_to_locked(w);
-    w.contract.flag_dispute(&w.buyer);
+    w.contract.flag_dispute(&w.buyer, &None, &None);
 }
 
 // ---------------------------------------------------------------------------
@@ -498,7 +498,7 @@ fn flag_dispute_requires_exactly_the_flagger_for_each_party() {
             _ => w.warehouse.clone(),
         };
         let _ = w.env.auths();
-        w.contract.flag_dispute(&flagger);
+        w.contract.flag_dispute(&flagger, &None, &None);
         assert_exact_signers(
             &w.env,
             &w.contract.address,

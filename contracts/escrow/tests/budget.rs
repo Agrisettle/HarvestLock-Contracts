@@ -42,7 +42,8 @@
 //! fee quote. Absolute testnet charges stay in `docs/gas-costs.md`.
 
 use harvestlock_escrow::{
-    AllocationMember, CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig,
+    AllocationMember, ArbiterConfig, CommitmentTerms, EscrowContract, EscrowContractClient,
+    LossBearer, OracleConfig, YieldConfig, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
@@ -116,8 +117,25 @@ const PUBLIC_METHODS: &[&str] = &[
     "cancel",
     "reassign_buyer",
     "flag_dispute",
+    "add_evidence",
+    "get_dispute_evidence",
     "resolve_dispute",
+    "resolve_dispute_split",
     "expire_dispute_window",
+    "configure_arbitration",
+    "get_arbiter_config",
+    "get_arbitration_state",
+    "fund_arbiter_fee",
+    "accept_arbitration",
+    "arbiter_rule_split",
+    "forfeit_arbiter_bond",
+    "configure_yield",
+    "get_yield_config",
+    "get_yield_state",
+    "retry_withdrawal",
+    "assign_receivable",
+    "revoke_receivable",
+    "get_receivable",
     "get_status",
     "get_commitment",
     "available_actions",
@@ -176,6 +194,71 @@ mod budget_oracle {
     }
 }
 
+/// The smallest lending pool the yield paths (#429, #431) can run against:
+/// supply pulls the tokens, withdraw returns them unless frozen, balance
+/// reports the position. Deterministic, so it adds no variance.
+mod budget_pool {
+    use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Env};
+
+    #[contract]
+    pub struct BudgetPool;
+
+    #[contractimpl]
+    impl BudgetPool {
+        pub fn init(env: Env, token: Address) {
+            env.storage().instance().set(&symbol_short!("tok"), &token);
+        }
+
+        pub fn set_frozen(env: Env, frozen: bool) {
+            env.storage().instance().set(&symbol_short!("frz"), &frozen);
+        }
+
+        pub fn supply(env: Env, from: Address, amount: i128) {
+            from.require_auth();
+            let t: Address = env.storage().instance().get(&symbol_short!("tok")).unwrap();
+            token::Client::new(&env, &t).transfer(&from, &env.current_contract_address(), &amount);
+            let held: i128 = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("pos"))
+                .unwrap_or(0);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("pos"), &(held + amount));
+        }
+
+        pub fn withdraw(env: Env, from: Address, to: Address, amount: i128) {
+            from.require_auth();
+            if env
+                .storage()
+                .instance()
+                .get(&symbol_short!("frz"))
+                .unwrap_or(false)
+            {
+                panic!("frozen");
+            }
+            let t: Address = env.storage().instance().get(&symbol_short!("tok")).unwrap();
+            let held: i128 = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("pos"))
+                .unwrap_or(0);
+            let send = amount.min(held);
+            token::Client::new(&env, &t).transfer(&env.current_contract_address(), &to, &send);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("pos"), &(held - send));
+        }
+
+        pub fn balance(env: Env, _id: Address) -> i128 {
+            env.storage()
+                .instance()
+                .get(&symbol_short!("pos"))
+                .unwrap_or(0)
+        }
+    }
+}
+
 // ---------- one measured sample ----------
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,6 +313,8 @@ fn fresh_env() -> Env {
 struct Scene {
     env: Env,
     contract: EscrowContractClient<'static>,
+    token_admin: token::StellarAssetClient<'static>,
+    buyer: Address,
     cooperative: Address,
     stranger: Address,
     oracle: Option<Address>,
@@ -303,6 +388,23 @@ impl Scene {
 /// Builds and `initialize`s a commitment. `with_oracle` registers the fixed
 /// mock oracle before `initialize` so the oracle path is configured exactly
 /// the way a real commitment would be.
+/// Registers a [`budget_pool::BudgetPool`] for `s`'s settlement token.
+fn yield_pool(s: &Scene) -> Address {
+    let pool = s.env.register(budget_pool::BudgetPool, ());
+    let token = s.contract.get_commitment().token;
+    budget_pool::BudgetPoolClient::new(&s.env, &pool).init(&token);
+    pool
+}
+
+fn yield_cfg(pool: &Address) -> YieldConfig {
+    YieldConfig {
+        pool: pool.clone(),
+        max_utilisation_bps: 10_000,
+        recipient: YieldRecipient::Buyer,
+        loss_bearer: LossBearer::Buyer,
+    }
+}
+
 fn scene(with_oracle: bool) -> Scene {
     let env = fresh_env();
     env.mock_all_auths();
@@ -315,9 +417,10 @@ fn scene(with_oracle: bool) -> Scene {
     let token_admin = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(token_admin);
     let token_address = sac.address();
+    let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
     // Three times the deal value: the buyer must be able to fund the deposit
     // (35%), the remainder (65%), and an FX shortfall on top.
-    token::StellarAssetClient::new(&env, &token_address).mint(&buyer, &(TOTAL_AMOUNT * 3));
+    token_admin_client.mint(&buyer, &(TOTAL_AMOUNT * 3));
 
     let oracle = with_oracle.then(|| {
         let oracle_id = env.register(budget_oracle::BudgetOracle, ());
@@ -358,6 +461,8 @@ fn scene(with_oracle: bool) -> Scene {
     Scene {
         env: env.clone(),
         contract,
+        token_admin: token_admin_client,
+        buyer,
         cooperative,
         stranger,
         oracle,
@@ -418,12 +523,15 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let token_admin = Address::generate(&env);
         let sac = env.register_stellar_asset_contract_v2(token_admin);
         let token_address = sac.address();
-        token::StellarAssetClient::new(&env, &token_address).mint(&buyer, &TOTAL_AMOUNT);
+        let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
+        token_admin_client.mint(&buyer, &TOTAL_AMOUNT);
         let contract_id = env.register(EscrowContract, ());
         let contract = EscrowContractClient::new(&env, &contract_id);
         let scene = Scene {
             env: env.clone(),
             contract,
+            token_admin: token_admin_client,
+            buyer: buyer.clone(),
             cooperative: cooperative.clone(),
             stranger: cooperative.clone(),
             oracle: None,
@@ -641,22 +749,173 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let s = scene(false);
         s.to_locked();
         let flagger = s.cooperative.clone();
-        rec.measure(&s, "flag_dispute", || s.contract.flag_dispute(&flagger));
+        rec.measure(&s, "flag_dispute", || {
+            s.contract.flag_dispute(&flagger, &None, &None)
+        });
     }
     {
         let s = scene(false);
         s.to_locked();
-        s.contract.flag_dispute(&s.cooperative);
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
+        let caller = s.buyer.clone();
+        let hash = BytesN::from_array(&s.env, &[0xABu8; 32]);
+        rec.measure(&s, "add_evidence", || {
+            s.contract.add_evidence(&caller, &hash)
+        });
+        rec.measure(&s, "get_dispute_evidence", || {
+            s.contract.get_dispute_evidence()
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
         rec.measure(&s, "resolve_dispute", || s.contract.resolve_dispute());
     }
     {
         let s = scene(false);
         s.to_locked();
-        s.contract.flag_dispute(&s.cooperative);
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
+        rec.measure(&s, "resolve_dispute_split", || {
+            s.contract.resolve_dispute_split(&5_000)
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        s.contract.flag_dispute(&s.cooperative, &None, &None);
         s.advance(REMAINDER_WINDOW + 1);
         rec.measure(&s, "expire_dispute_window", || {
             s.contract.expire_dispute_window()
         });
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        rec.measure(&s, "configure_arbitration", || {
+            s.contract.configure_arbitration(&cfg)
+        });
+        rec.measure(&s, "get_arbiter_config", || s.contract.get_arbiter_config());
+        rec.measure(&s, "get_arbitration_state", || {
+            s.contract.get_arbitration_state()
+        });
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        s.contract.configure_arbitration(&cfg);
+        s.to_locked();
+        s.contract.flag_dispute(&s.buyer, &None, &None);
+        let payer = s.buyer.clone();
+        rec.measure(&s, "fund_arbiter_fee", || {
+            s.contract.fund_arbiter_fee(&payer)
+        });
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        s.contract.configure_arbitration(&cfg);
+        s.token_admin.mint(&s.cooperative, &10_000);
+        s.token_admin.mint(&s.stranger, &20_000);
+        s.to_locked();
+        s.contract.flag_dispute(&s.buyer, &None, &None);
+        s.contract.fund_arbiter_fee(&s.buyer);
+        s.contract.fund_arbiter_fee(&s.cooperative);
+        rec.measure(&s, "accept_arbitration", || s.contract.accept_arbitration());
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        s.contract.configure_arbitration(&cfg);
+        s.token_admin.mint(&s.cooperative, &10_000);
+        s.token_admin.mint(&s.stranger, &20_000);
+        s.to_locked();
+        s.contract.flag_dispute(&s.buyer, &None, &None);
+        s.contract.fund_arbiter_fee(&s.buyer);
+        s.contract.fund_arbiter_fee(&s.cooperative);
+        s.contract.accept_arbitration();
+        rec.measure(&s, "arbiter_rule_split", || {
+            s.contract.arbiter_rule_split(&4_000)
+        });
+    }
+    {
+        let s = scene(false);
+        let cfg = ArbiterConfig {
+            arbiter: s.stranger.clone(),
+            fee_amount: 10_000,
+            buyer_fee_bps: 5_000,
+            bond_amount: 20_000,
+            ruling_window_secs: REMAINDER_WINDOW,
+        };
+        s.contract.configure_arbitration(&cfg);
+        s.token_admin.mint(&s.cooperative, &10_000);
+        s.token_admin.mint(&s.stranger, &20_000);
+        s.to_locked();
+        s.contract.flag_dispute(&s.buyer, &None, &None);
+        s.contract.fund_arbiter_fee(&s.buyer);
+        s.contract.fund_arbiter_fee(&s.cooperative);
+        s.contract.accept_arbitration();
+        s.advance(REMAINDER_WINDOW + 1);
+        rec.measure(&s, "forfeit_arbiter_bond", || {
+            s.contract.forfeit_arbiter_bond()
+        });
+    }
+
+    // --- yield-bearing escrow (#429-#431) and receivables (#432) -------------
+    {
+        let s = scene(false);
+        let pool = yield_pool(&s);
+        rec.measure(&s, "configure_yield", || {
+            s.contract.configure_yield(&yield_cfg(&pool))
+        });
+    }
+    {
+        // A frozen pool at `cancel` leaves the supplied half of the deposit
+        // owed; the retry measured here unwinds it and pays the buyer.
+        let s = scene(false);
+        let pool = yield_pool(&s);
+        s.contract.configure_yield(&yield_cfg(&pool));
+        s.to_locked();
+        let pool_client = budget_pool::BudgetPoolClient::new(&s.env, &pool);
+        pool_client.set_frozen(&true);
+        s.contract.cancel();
+        pool_client.set_frozen(&false);
+        rec.measure(&s, "retry_withdrawal", || s.contract.retry_withdrawal());
+        rec.measure(&s, "get_yield_config", || s.contract.get_yield_config());
+        rec.measure(&s, "get_yield_state", || s.contract.get_yield_state());
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        rec.measure(&s, "assign_receivable", || {
+            s.contract.assign_receivable(&s.stranger, &100_000)
+        });
+        rec.measure(&s, "get_receivable", || s.contract.get_receivable());
+        rec.measure(&s, "revoke_receivable", || s.contract.revoke_receivable());
     }
 
     // --- read-only views ----------------------------------------------------
