@@ -8801,25 +8801,6 @@ impl EscrowContract {
 
     fn claim_tranche_by_index(env: &Env, num: u32) -> Result<(), Error> {
         let mut c = Self::load(env)?;
-        // After terminal statuses the balance has already been swept;
-        // a claim/reclaim would reach token.transfer and trap on insufficient
-        // balance. Reject with a clean contract error rather than a token-level
-        // trap. Disputed is deliberately excluded — see dispute-stalling.md §2.
-    /// After terminal statuses the balance has already been swept; a claim
-    /// would reach token.transfer and trap on insufficient balance. Reject
-    /// with a clean contract error rather than a token-level trap. Disputed
-    /// is deliberately excluded — see dispute-stalling.md §2.
-    fn ensure_claim_status(c: &Commitment) -> Result<(), Error> {
-        match c.status {
-            Status::Cancelled | Status::Forfeited | Status::Defaulted | Status::SettledBySplit => {
-                Err(Error::InvalidState)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    fn claim_tranche(env: &Env, t: Tranche) -> Result<(), Error> {
-        let mut c = Self::load(env)?;
         Self::ensure_claim_status(&c)?;
         c.cooperative.require_auth();
         let mut extra = Self::load_extra_tranches(env);
@@ -8847,7 +8828,56 @@ impl EscrowContract {
         let amount = Self::bps_amount(c.total_amount, bps);
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_tranche_claimed(&mut c, &mut extra, num)?;
-        Self::claim_tranche_inner(env, &mut c, t)
+        let floor_topup_event = if c.status == Status::Delivered
+            && c.floor_price_per_unit > 0
+            && !env.storage().instance().has(&DataKey::OracleConfig)
+            && Self::tranches_resolved(&c).is_ok()
+        {
+            let cur_bal = Self::escrow_principal(env, &c);
+            let post_bal = (cur_bal - amount).max(0);
+            Self::maybe_open_floor_topup(env, &mut c, post_bal)?
+        } else {
+            None
+        };
+        Self::save(env, &c);
+        Self::save_extra_tranches(env, &extra);
+        Self::pay_tranche(
+            env,
+            &c,
+            Self::leg(
+                PayoutParty::Cooperative,
+                &c.cooperative,
+                amount,
+                symbol_short!("adv_claim"),
+            ),
+        );
+        TrancheClaimed {
+            tranche: num,
+            to: c.cooperative.clone(),
+            amount,
+        }
+        .publish(env);
+        if let Some((topup_amount, deadline)) = floor_topup_event {
+            FloorTopupRequired {
+                amount: topup_amount,
+                deadline,
+            }
+            .publish(env);
+        }
+        Ok(())
+    }
+
+    /// After terminal statuses the balance has already been swept; a claim
+    /// would reach token.transfer and trap on insufficient balance. Reject
+    /// with a clean contract error rather than a token-level trap. Disputed
+    /// is deliberately excluded — see dispute-stalling.md §2.
+    fn ensure_claim_status(c: &Commitment) -> Result<(), Error> {
+        match c.status {
+            Status::Cancelled | Status::Forfeited | Status::Defaulted | Status::SettledBySplit => {
+                Err(Error::InvalidState)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Shared claim logic, with status and auth already checked by the
@@ -8875,7 +8905,6 @@ impl EscrowContract {
             None
         };
         Self::save(env, &c);
-        Self::save_extra_tranches(env, &extra);
         Self::pay_tranche(
             env,
             &c,
@@ -8887,7 +8916,7 @@ impl EscrowContract {
             ),
         );
         TrancheClaimed {
-            tranche: num,
+            tranche: tranche_num,
             to: c.cooperative.clone(),
             amount,
         }
@@ -8940,7 +8969,6 @@ impl EscrowContract {
         let amount = Self::bps_amount(c.total_amount, bps);
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_tranche_expired(&mut c, &mut extra, num)?;
-        *Self::tranche_mut(&mut c, t).expired = true;
         let floor_topup_event = if c.status == Status::Delivered
             && c.floor_price_per_unit > 0
             && !env.storage().instance().has(&DataKey::OracleConfig)
