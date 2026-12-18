@@ -95,6 +95,9 @@ values it reads without renaming a single field.
 Choose the provider with `oracle_contract`. Set exactly one asset field.
 The other field can be absent on input or encoded as void.
 
+See [`fx.md`](./fx.md) for the full decision tree, worked NGN/USDC
+examples, and the generated fault matrix.
+
 | Reflector feed | `price_asset` | `stellar_asset` | Argument to `lastprice` |
 | --- | --- | --- | --- |
 | Fiat or CEX | Symbol, e.g. EUR | None | `Other(symbol)` |
@@ -433,6 +436,9 @@ settlement units. Selecting the feed does not convert between bases.
 ```
 
 *PRD §4.2 option (b): reads a fresh oracle rate, reprices `oracle_config.denominated_amount` (adjusted by `settlement_bps`) into the settlement token, and compares that against what's actually escrowed. Computes `fx_shortfall_amount` for `fund_fx_shortfall` to collect. One-time — re-resolving later is not allowed.*
+
+The branch-by-branch walkthrough and worked numbers are in
+[`fx.md`](./fx.md).
 
 ### 24. `refresh_fx_quote_status`
 

@@ -99,6 +99,26 @@ workflow; see its comments if that job ever breaks again on a fresh
 runner image). A red badge above means something on `main` is actually
 broken.
 
+### NGN testnet E2E
+
+The live happy-path script can issue a test NGN stablecoin, configure a
+1:1 NGN oracle, exercise `resolve_fx_shortfall`, and settle the commitment:
+
+```bash
+scripts/e2e.sh \
+  --scenario happy \
+  --asset-code NGN \
+  --oracle-config '{"oracle_contract":"CCPWH4ILSBPC3623KBP4Z6DNQGYL7OI6X4LT2F4HPYDLA4HG6MU35ZSC","price_asset":"NGN","max_age_secs":3600,"denominated_amount":100000000}' \
+  --wasm-hash e097f1ffe08f878007cd9511d5fc70da0e238ac64491181e158d58f91e4714c5 \
+  --legacy-interface \
+  --output transcripts/e2e-testnet-ngn.json
+```
+
+The test oracle contract publishes `price = 100000000000000` at 14 decimals,
+so `denominated_amount = 100000000` resolves to the same 10 NGN value as the
+settlement token. [`transcripts/e2e-testnet-ngn.json`](./transcripts/e2e-testnet-ngn.json)
+records the real testnet transaction hashes and balances from the run.
+
 ### Calling the escrow from another contract
 
 **Import the built WASM with `soroban_sdk::contractimport!`; do not add

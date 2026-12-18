@@ -1,0 +1,216 @@
+{
+  "network": "testnet",
+  "timestamp": "20261218T132415Z",
+  "token": "CCOJR2F2RADYU75WYKMNI2CTTBTH2NLYQRRCWNV7RWF4E63RN2HY7Q7A",
+  "asset_code": "NGN",
+  "oracle_config": {
+    "oracle_contract": "CCPWH4ILSBPC3623KBP4Z6DNQGYL7OI6X4LT2F4HPYDLA4HG6MU35ZSC",
+    "price_asset": "NGN",
+    "max_age_secs": 3600,
+    "denominated_amount": 100000000
+  },
+  "identities": {
+    "buyer": "wave-ngn-buyer (GBPAROSIH6REUIDS4YCX7NUZPMVRXN6WZNGWSPI45PIB7PFZWVGPRL6P)",
+    "cooperative": "wave-ngn-coop (GBJ5JGBGBE5NI6VHU57XSJWQC2PGOY5CLFIGJYNPY3EXHZCG2GYT6JZW)",
+    "warehouse": "wave-ngn-wh (GAXKYE2ZVXKAC4PZYLZ77T4YFIX6RXWS3SCGSYMUY2F5ZVTPAQXOP3WT)",
+    "stranger": "wave-ngn-stranger (GBP6Y64R3WAD24G7LDDOG2YZYGXAPPLZTSTLDDTHOADQM2FN4L2ATTY6)",
+    "deployer": "wave-ngn-probe (GC2IP3PKIJGAH4HPFSF66JQ2VIU33K6UZJPJDTCXXFB5OM5HJQTDLWBA)"
+  },
+  "scenarios": [
+    {
+      "name": "happy_path",
+      "contract_id": "CA4DLPS4MNGWRSFLNZLAYNC55EGBKES4I23QFW2WIT5QXMSZ4OR4ZBV3",
+      "deploy_tx_hash": "00f38034e534cd390dcb5d09e3a41f35e1d9c73721910608bdd4b0ba5f3ffbd6",
+      "wasm_hash": "e097f1ffe08f878007cd9511d5fc70da0e238ac64491181e158d58f91e4714c5",
+      "parameters": {
+        "total_amount": 100000000,
+        "advance1_bps": 1500,
+        "advance2_bps": 2000,
+        "claim_window_secs": 300,
+        "remainder_window_secs": 300,
+        "delivery_window_secs": 600,
+        "contracted_quantity": 1000,
+        "grade_price_bps": [
+          10000,
+          9000,
+          7500
+        ]
+      },
+      "steps": [
+        {
+          "step": 1,
+          "action": "initialize",
+          "caller": "e2e-buyer",
+          "args": [],
+          "tx_hash": "80fb69e14e9ca96000598bdffdd4565ff2da87b13d1591e85d347f22320b935e",
+          "result": "ok",
+          "status_after": "Draft",
+          "balances_after": {
+            "contract": 0,
+            "buyer": 2900000000,
+            "cooperative": 335000000
+          }
+        },
+        {
+          "step": 2,
+          "action": "lock",
+          "caller": "wave-ngn-buyer",
+          "args": [],
+          "tx_hash": "8faf3cab32d759139faf7a12f5f80d5b4dbce0c3712567d9518b33e8089b6c02",
+          "result": "ok",
+          "status_after": "Locked",
+          "balances_after": {
+            "contract": 35000000,
+            "buyer": 2865000000,
+            "cooperative": 335000000
+          }
+        },
+        {
+          "step": 3,
+          "action": "release_advance_1",
+          "caller": "wave-ngn-coop",
+          "args": [],
+          "tx_hash": "6a5e78cbd4146827423bc8f665743dee66f5b28df919fbad5d8b88f5247d4edb",
+          "result": "ok",
+          "status_after": "Advance1Released",
+          "balances_after": {
+            "contract": 35000000,
+            "buyer": 2865000000,
+            "cooperative": 335000000
+          }
+        },
+        {
+          "step": 4,
+          "action": "claim_advance_1",
+          "caller": "wave-ngn-coop",
+          "args": [],
+          "tx_hash": "2f17bcc55f72fe3565d3f092ad8c17d64825ca8326e2bdee63f827895600068d",
+          "result": "ok",
+          "status_after": "Advance1Released",
+          "balances_after": {
+            "contract": 20000000,
+            "buyer": 2865000000,
+            "cooperative": 350000000
+          }
+        },
+        {
+          "step": 5,
+          "action": "mark_checkpoint",
+          "caller": "wave-ngn-wh",
+          "args": [],
+          "tx_hash": "377fd14c19997a9af534c32f224be338de8f4cc4e9c5850ee30734650d3c5760",
+          "result": "ok",
+          "status_after": "CheckpointPassed",
+          "balances_after": {
+            "contract": 20000000,
+            "buyer": 2865000000,
+            "cooperative": 350000000
+          }
+        },
+        {
+          "step": 6,
+          "action": "release_advance_2",
+          "caller": "wave-ngn-coop",
+          "args": [],
+          "tx_hash": "24c3745a06c84a2287f8c92a6240e5c0d877ff9429055a4ba3d4bcb619b52810",
+          "result": "ok",
+          "status_after": "Advance2Released",
+          "balances_after": {
+            "contract": 20000000,
+            "buyer": 2865000000,
+            "cooperative": 350000000
+          }
+        },
+        {
+          "step": 7,
+          "action": "claim_advance_2",
+          "caller": "wave-ngn-coop",
+          "args": [],
+          "tx_hash": "ab921767528782b540d74ce28520a07a250e7d66956532a88f91371c4963b3f3",
+          "result": "ok",
+          "status_after": "Advance2Released",
+          "balances_after": {
+            "contract": 0,
+            "buyer": 2865000000,
+            "cooperative": 370000000
+          }
+        },
+        {
+          "step": 8,
+          "action": "ready_for_delivery",
+          "caller": "wave-ngn-coop",
+          "args": [],
+          "tx_hash": "19e934ec70f9b582256ce4de6427b7581b5860329a08787f986988143595b59a",
+          "result": "ok",
+          "status_after": "ReadyForDelivery",
+          "balances_after": {
+            "contract": 0,
+            "buyer": 2865000000,
+            "cooperative": 370000000
+          }
+        },
+        {
+          "step": 9,
+          "action": "fund_remainder",
+          "caller": "wave-ngn-buyer",
+          "args": [],
+          "tx_hash": "211190a90bb2811d25e00c45979ffed0dc0c43514f1c6b9800cc71edfd370e5b",
+          "result": "ok",
+          "status_after": "ReadyForDelivery",
+          "balances_after": {
+            "contract": 65000000,
+            "buyer": 2800000000,
+            "cooperative": 370000000
+          }
+        },
+        {
+          "step": 10,
+          "action": "confirm_delivery",
+          "caller": "wave-ngn-wh",
+          "args": [
+            "--delivered-quantity",
+            "1000",
+            "--grade-index",
+            "0"
+          ],
+          "tx_hash": "2c6d1ece8a2701ef497e6653bd148016254d7bfbc41a651729f06b8ec19ca0c2",
+          "result": "ok",
+          "status_after": "Delivered",
+          "balances_after": {
+            "contract": 65000000,
+            "buyer": 2800000000,
+            "cooperative": 370000000
+          }
+        },
+        {
+          "step": 11,
+          "action": "resolve_fx_shortfall",
+          "caller": "wave-ngn-coop",
+          "args": [],
+          "tx_hash": "92784a48d34881746dd7de72ee1746143b73aa78ef0debfaa0b599a366340195",
+          "result": "ok",
+          "status_after": "Delivered",
+          "balances_after": {
+            "contract": 65000000,
+            "buyer": 2800000000,
+            "cooperative": 370000000
+          }
+        },
+        {
+          "step": 12,
+          "action": "settle",
+          "caller": "wave-ngn-coop",
+          "args": [],
+          "tx_hash": "23eeab455b49d328c01ba2a60f8116d4e7e582653381938f66f58eb323763954",
+          "result": "ok",
+          "status_after": "Settled",
+          "balances_after": {
+            "contract": 0,
+            "buyer": 2800000000,
+            "cooperative": 435000000
+          }
+        }
+      ]
+    }
+  ]
+}
