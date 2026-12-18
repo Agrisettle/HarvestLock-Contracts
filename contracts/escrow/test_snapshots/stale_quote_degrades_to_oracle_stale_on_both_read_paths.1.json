@@ -157,6 +157,12 @@
                     },
                     {
                       "key": {
+                        "symbol": "kyb_attestor"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
@@ -218,6 +224,18 @@
                       "val": {
                         "i128": "500000"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "fx_cap"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "fx_floor"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -1003,6 +1021,12 @@
                           },
                           {
                             "key": {
+                              "symbol": "kyb_attestor"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "meta"
                             },
                             "val": {
@@ -1123,6 +1147,18 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "OracleConfig"
                           }
                         ]
@@ -1136,6 +1172,18 @@
                             "val": {
                               "i128": "500000"
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fx_cap"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "fx_floor"
+                            },
+                            "val": "void"
                           },
                           {
                             "key": {

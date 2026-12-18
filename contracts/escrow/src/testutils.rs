@@ -51,7 +51,9 @@
 
 use crate::{CommitmentMeta, CommitmentTerms, EscrowContract, EscrowContractClient, Status};
 use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuthInvoke, StellarAssetIssuer};
-use soroban_sdk::{token, Address, BytesN, Env, Symbol, Val, Vec};
+use soroban_sdk::{
+    contract, contractimpl, contracttype, token, Address, BytesN, Env, Symbol, Val, Vec,
+};
 
 /// Default claim window: 7 days, arbitrary but realistic.
 pub const WINDOW: u64 = 7 * 24 * 60 * 60;
@@ -94,7 +96,7 @@ pub const TOTAL_AMOUNT: i128 = 1_000_000;
 /// Every field is public, so a term with no builder method below is still a
 /// struct-update away:
 /// `Terms { contracted_quantity: 5, ..Terms::default() }`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Terms {
     pub total_amount: i128,
     pub advance1_bps: u32,
@@ -107,6 +109,7 @@ pub struct Terms {
     pub floor_price_per_unit: i128,
     pub caller_bounty_bps: u32,
     pub draft_expiry_secs: u64,
+    pub kyb_attestor: Option<Address>,
 }
 
 impl Default for Terms {
@@ -123,6 +126,7 @@ impl Default for Terms {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            kyb_attestor: None,
         }
     }
 }
@@ -173,6 +177,12 @@ impl Terms {
         self.draft_expiry_secs = draft_expiry_secs;
         self
     }
+
+    /// Optional on-chain KYB attestation contract (#491).
+    pub fn kyb_attestor(mut self, attestor: Address) -> Self {
+        self.kyb_attestor = Some(attestor);
+        self
+    }
 }
 
 /// [`Terms`] as the single agreed-terms struct `initialize` takes (#270) —
@@ -191,6 +201,7 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         floor_price_per_unit: terms.floor_price_per_unit,
         caller_bounty_bps: terms.caller_bounty_bps,
         draft_expiry_secs: terms.draft_expiry_secs,
+        kyb_attestor: terms.kyb_attestor.clone(),
     }
 }
 
@@ -428,6 +439,33 @@ pub fn setup_shaped(shape: PartyShape) -> World {
         PartyShape::AllSame => (a.clone(), a.clone(), a),
     };
     world_in(&env, buyer, cooperative, warehouse, 1_500, 1_500, WINDOW)
+}
+
+/// Minimal KYB attestation contract used by the #491 tests.
+#[contracttype]
+pub enum MockKybKey {
+    Expiry(Address),
+}
+
+/// Mock attestation registry: keyed by subject, stores an expiry timestamp.
+#[contract]
+pub struct MockKybAttestation;
+
+#[contractimpl]
+impl MockKybAttestation {
+    /// Sets (or clears) a subject's attestation expiry.
+    pub fn set_expiry(env: Env, account: Address, expiry: Option<u64>) {
+        let key = MockKybKey::Expiry(account);
+        match expiry {
+            Some(ts) => env.storage().persistent().set(&key, &ts),
+            None => env.storage().persistent().remove(&key),
+        }
+    }
+
+    /// Returns the attestation expiry, if one exists.
+    pub fn attestation_expiry(env: Env, account: Address) -> Option<u64> {
+        env.storage().persistent().get(&MockKybKey::Expiry(account))
+    }
 }
 
 /// A `MockAuth`-compatible invocation descriptor: the exact contract, method,

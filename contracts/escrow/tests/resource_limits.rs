@@ -136,6 +136,7 @@ fn terms(env: &Env) -> CommitmentTerms {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        kyb_attestor: None,
     }
 }
 

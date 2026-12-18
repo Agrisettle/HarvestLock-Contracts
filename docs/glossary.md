@@ -105,6 +105,10 @@ file explains what the code means, not what it does.
 | 103 | `PanelVotingOpen` | `tally_panel` was called while a vote can still be cast or revealed. |
 | 104 | `PanelNoRuling` | No vote reached the threshold with a strict lead. The dispute ends by agreement or by timeout instead. |
 | 105 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
+| 106 | `KybAttestationMissing` | `lock` or a buyer reassignment found no KYB attestation for the buyer at the configured `kyb_attestor` contract. |
+| 107 | `KybAttestationExpired` | The buyer's KYB attestation at `kyb_attestor` has expired (`expiry <= now`); renew it off-chain and retry. |
+| 108 | `EscrowTokenUnauthorized` | The escrow contract address is deauthorized on the settlement token's SAC (issuer freeze). Re-authorize it before any value-moving call. |
+| 109 | `RecipientTokenUnauthorized` | A payout recipient is deauthorized on the settlement token's SAC. Re-authorize the recipient before retrying. |
 
 ---
 

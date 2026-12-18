@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "78504"
+                        "u64": "48312"
                       }
                     },
                     {
@@ -155,10 +155,16 @@
                     },
                     {
                       "key": {
+                        "symbol": "kyb_attestor"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "13026"
+                        "u64": "46735"
                       }
                     },
                     {
@@ -319,7 +325,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 313338327718,
+    "timestamp": 669023608575,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -553,7 +559,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "313338316995"
+                              "u64": "669023551735"
                             }
                           },
                           {
@@ -585,7 +591,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "313338316995"
+                              "u64": "669023551735"
                             }
                           },
                           {
@@ -617,7 +623,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "78504"
+                              "u64": "48312"
                             }
                           },
                           {
@@ -641,7 +647,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "313338238491"
+                              "u64": "669023503423"
                             }
                           },
                           {
@@ -657,7 +663,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "313338438491"
+                              "u64": "669023703423"
                             }
                           },
                           {
@@ -820,6 +826,12 @@
                           },
                           {
                             "key": {
+                              "symbol": "kyb_attestor"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "meta"
                             },
                             "val": {
@@ -870,7 +882,7 @@
                               "symbol": "remainder_deadline"
                             },
                             "val": {
-                              "u64": "313338327717"
+                              "u64": "669023608574"
                             }
                           },
                           {
@@ -886,7 +898,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "13026"
+                              "u64": "46735"
                             }
                           },
                           {
@@ -934,6 +946,18 @@
                             }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
                       }
                     }
                   ]

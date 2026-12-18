@@ -69,6 +69,7 @@ document all use the same field names:
 | `floor_price_per_unit` | `i128` | minimum guaranteed payout per delivered unit in settlement-token units regardless of grade (#451); `0` = disabled, must be in `0..=total_amount` |
 | `caller_bounty_bps` | `u32` | caller bounty in basis points paid out of swept balances on permissionless terminal expiry calls (#453); `0` = disabled, capped at `MAX_CALLER_BOUNTY_BPS` (`100`) |
 | `draft_expiry_secs` | `u64` | optional lifetime in seconds for an unlocked `Draft` commitment (#454); `0` = no expiry |
+| `kyb_attestor` | `Option<Address>` | optional KYB attestation contract checked by `lock`, `reassign_buyer`, and `transfer_buyer` (#491); `None` keeps the legacy open-lock behaviour |
 
 Before #270 these eight terms were positional arguments. Three adjacent
 `u64` windows and two adjacent `u32` bps values meant a swap type-checked and
@@ -198,8 +199,7 @@ settlement units. Selecting the feed does not convert between bases.
   "name": "lock",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "LockAfterDeliveryDeadline", "CoverNotActivated"],
-  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline"],
+  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline", "KybAttestationMissing", "KybAttestationExpired", "EscrowTokenUnauthorized"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -207,7 +207,7 @@ settlement units. Selecting the feed does not convert between bases.
 
 *Draft → Locked. Pulls the buyer's deposit into the contract — `advance1_bps + advance2_bps` of `total_amount`, not the full amount. No prior SEP-41 `approve()` needed.*
 
-*Refused once `delivery_deadline` has strictly passed (#277): the delivery window counts from `initialize`, not from `lock`, so a late lock would otherwise hand the buyer an immediate `reclaim_on_nondelivery`. The deadline second itself is still in time.*
+*Checks the optional `kyb_attestor` attestation for the buyer (#491) and the escrow address's authorization on the settlement token (#494). Refused once `delivery_deadline` has strictly passed (#277): the delivery window counts from `initialize`, not from `lock`, so a late lock would otherwise hand the buyer an immediate `reclaim_on_nondelivery`. The deadline second itself is still in time.*
 
 ### 9. `release_advance_1`
 
@@ -414,13 +414,13 @@ settlement units. Selecting the feed does not convert between bases.
   "name": "settle",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale", "EscrowTokenUnauthorized", "RecipientTokenUnauthorized"],
   "state_transition": { "from": "Delivered", "to": "Settled" },
   "auth_requirement": "permissionless"
 }
 ```
 
-*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded. With a depeg circuit breaker agreed (#417), `settle` also reads the settlement token's price: off-peg with no hold yet returns `DepegDetected` (call `check_peg`), an unreadable feed returns the oracle error, an open hold returns `PegHoldActive`, and once the hold has run out with the token still off-peg the agreed loss-allocation rule moves part of the payout between the two legs (emitting `DepegLossAllocated`).*
+*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded. With a depeg circuit breaker agreed (#417), `settle` also reads the settlement token's price: off-peg with no hold yet returns `DepegDetected` (call `check_peg`), an unreadable feed returns the oracle error, an open hold returns `PegHoldActive`, and once the hold has run out with the token still off-peg the agreed loss-allocation rule moves part of the payout between the two legs (emitting `DepegLossAllocated`). Before paying out, checks that the escrow address and each payout recipient are authorized on a SAC settlement token (#494).*
 
 ### 23. `resolve_fx_shortfall`
 
@@ -511,13 +511,13 @@ The branch-by-branch walkthrough and worked numbers are in
     { "name": "new_buyer", "type": "Address" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState"],
+  "errors": ["InvalidState", "KybAttestationMissing", "KybAttestationExpired"],
   "state_transition": null,
   "auth_requirement": "buyer_cooperative_and_new_buyer"
 }
 ```
 
-*Buyer-position assignability (PRD §4.8): transfers `buyer` to `new_buyer`. Requires three signatures: current buyer, cooperative, and new buyer.*
+*Buyer-position assignability (PRD §4.8): transfers `buyer` to `new_buyer`. Requires three signatures: current buyer, cooperative, and new buyer. When `kyb_attestor` is configured, the incoming buyer must have a live attestation (#491).*
 
 ### 29. `reassign_operator`
 
@@ -1349,13 +1349,13 @@ The branch-by-branch walkthrough and worked numbers are in
     { "name": "new_buyer", "type": "Address" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved", "InvalidArbiterConfig"],
+  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved", "KybAttestationMissing", "KybAttestationExpired"],
   "state_transition": null,
   "auth_requirement": "buyer_and_new_buyer"
 }
 ```
 
-*`reassign_buyer` with the cooperative's recorded approval in place of its live signature (#434). Requires two signatures: current buyer and new buyer. Same statuses, effect and `buyer_reassigned` event. The position token in `contracts/position` calls this on every transfer.*
+*`reassign_buyer` with the cooperative's recorded approval in place of its live signature (#434). Requires two signatures: current buyer and new buyer. Same statuses, effect, `buyer_reassigned` event and KYB check on the incoming buyer when `kyb_attestor` is set (#491). The position token in `contracts/position` calls this on every transfer.*
 
 ---
 
@@ -1620,16 +1620,31 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds.*
 
+### 93. `get_token_authorization`
+
+```json
+{
+  "name": "get_token_authorization",
+  "args": [],
+  "returns": "Result<TokenAuthorization, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the escrow address's authorization state on its settlement token (#494). `available` is false for non-SAC tokens without `authorized`.*
+
 ---
 
 ## Summary
 
-| Total Methods | 92 public methods |
+| Total Methods | 93 public methods |
 |---|---|
 | Auth-gated | 46 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 46 methods are permissionless reads or state transitions that don't require auth |
+| Permissionless | 47 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
-| Error variants | 102 distinct `Error` variants across all methods |
+| Error variants | 106 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

@@ -45,7 +45,7 @@
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, Address,
-    BytesN, ContractExecutable, Env, Symbol, Vec,
+    BytesN, ContractExecutable, Env, IntoVal, Symbol, Vec,
 };
 
 /// Same variants and order as `harvestlock_escrow::Status`.
@@ -92,6 +92,7 @@ pub struct CommitmentTerms {
     pub floor_price_per_unit: i128,
     pub caller_bounty_bps: u32,
     pub draft_expiry_secs: u64,
+    pub kyb_attestor: Option<Address>,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::TrancheView`.
@@ -214,6 +215,21 @@ pub struct PriceIndexConfig {
     pub band_bps: u32,
 }
 
+/// Largest page `commitments_by_*` will return in one call (#493).
+pub const MAX_PAGE_SIZE: u32 = 100;
+
+/// Persistent registry keys (#390, #492). Each party index stores a count
+/// plus one entry per commitment so pagination never loads the whole history.
+#[contracttype]
+pub enum DataKey {
+    BuyerCount(Address),
+    BuyerEntry(Address, u32),
+    CooperativeCount(Address),
+    CooperativeEntry(Address, u32),
+    OperatorCount(Address),
+    OperatorEntry(Address, u32),
+}
+
 /// Errors returned by `FactoryContract` rollover entry points (#450).
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -225,6 +241,9 @@ pub enum FactoryError {
     /// `buyer` or `cooperative` does not match the settled predecessor's
     /// recorded parties.
     PartyMismatch = 2,
+    /// `commitments_by_*` was asked for a page of zero entries or more than
+    /// [`MAX_PAGE_SIZE`] entries (#493).
+    InvalidPageSize = 3,
 }
 
 /// Emitted by `FactoryContract::rollover` / `rollover_into` when a new
@@ -322,6 +341,13 @@ impl FactoryContract {
             &meta,
             &oracle_config,
             &price_index_config,
+        );
+        Self::index_commitment(
+            &env,
+            &contract_address,
+            &buyer,
+            &cooperative,
+            &warehouse_operator,
         );
 
         contract_address
@@ -447,6 +473,7 @@ impl FactoryContract {
             &oracle_config,
         );
 
+        Self::index_commitment(env, &new_escrow, &buyer, &cooperative, &warehouse_operator);
         EscrowRolledOver {
             previous_escrow,
             new_escrow: new_escrow.clone(),
@@ -456,6 +483,161 @@ impl FactoryContract {
         .publish(env);
 
         Ok(new_escrow)
+    }
+
+    /// Paginated commitment addresses deployed for `buyer` (#390, #493).
+    ///
+    /// `offset` is zero-based; `limit` must be `1..=MAX_PAGE_SIZE`.
+    /// No auth required — read-only view. Extends the TTL of the count and
+    /// every returned entry it reads (#492).
+    pub fn commitments_by_buyer(
+        env: Env,
+        buyer: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<Address>, FactoryError> {
+        Self::read_party_index(
+            &env,
+            DataKey::BuyerCount(buyer.clone()),
+            |i| DataKey::BuyerEntry(buyer.clone(), i),
+            offset,
+            limit,
+        )
+    }
+
+    /// Paginated commitment addresses deployed for `cooperative` (#390, #493).
+    /// No auth required — read-only view; extends the TTL of entries read.
+    pub fn commitments_by_cooperative(
+        env: Env,
+        cooperative: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<Address>, FactoryError> {
+        Self::read_party_index(
+            &env,
+            DataKey::CooperativeCount(cooperative.clone()),
+            |i| DataKey::CooperativeEntry(cooperative.clone(), i),
+            offset,
+            limit,
+        )
+    }
+
+    /// Paginated commitment addresses deployed for `warehouse_operator` (#390, #493).
+    /// No auth required — read-only view; extends the TTL of entries read.
+    pub fn commitments_by_operator(
+        env: Env,
+        operator: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<Address>, FactoryError> {
+        Self::read_party_index(
+            &env,
+            DataKey::OperatorCount(operator.clone()),
+            |i| DataKey::OperatorEntry(operator.clone(), i),
+            offset,
+            limit,
+        )
+    }
+
+    /// Number of commitments indexed for `party` in one of the three roles.
+    /// No auth required — read-only view.
+    pub fn commitment_index_count(
+        env: Env,
+        party: Address,
+        role: u32,
+    ) -> Result<u32, FactoryError> {
+        let key = match role {
+            0 => DataKey::BuyerCount(party),
+            1 => DataKey::CooperativeCount(party),
+            2 => DataKey::OperatorCount(party),
+            _ => return Err(FactoryError::InvalidPageSize),
+        };
+        Ok(Self::read_count(&env, &key))
+    }
+
+    fn touch_persistent<K: IntoVal<Env, soroban_sdk::Val>>(env: &Env, key: &K) {
+        let store = env.storage().persistent();
+        let max_ttl = env.storage().max_ttl();
+        store.extend_ttl(key, max_ttl / 2, max_ttl);
+    }
+
+    fn append_index(
+        env: &Env,
+        count_key: DataKey,
+        entry_key: impl Fn(u32) -> DataKey,
+        escrow: &Address,
+    ) {
+        let store = env.storage().persistent();
+        let count: u32 = store.get(&count_key).unwrap_or(0);
+        let key = entry_key(count);
+        store.set(&key, escrow);
+        Self::touch_persistent(env, &key);
+        store.set(&count_key, &(count + 1));
+        Self::touch_persistent(env, &count_key);
+    }
+
+    fn index_commitment(
+        env: &Env,
+        escrow: &Address,
+        buyer: &Address,
+        cooperative: &Address,
+        operator: &Address,
+    ) {
+        Self::append_index(
+            env,
+            DataKey::BuyerCount(buyer.clone()),
+            |i| DataKey::BuyerEntry(buyer.clone(), i),
+            escrow,
+        );
+        Self::append_index(
+            env,
+            DataKey::CooperativeCount(cooperative.clone()),
+            |i| DataKey::CooperativeEntry(cooperative.clone(), i),
+            escrow,
+        );
+        Self::append_index(
+            env,
+            DataKey::OperatorCount(operator.clone()),
+            |i| DataKey::OperatorEntry(operator.clone(), i),
+            escrow,
+        );
+    }
+
+    fn read_count(env: &Env, key: &DataKey) -> u32 {
+        let count: u32 = env.storage().persistent().get(key).unwrap_or(0);
+        if count > 0 {
+            Self::touch_persistent(env, key);
+        }
+        count
+    }
+
+    fn read_party_index(
+        env: &Env,
+        count_key: DataKey,
+        entry_key: impl Fn(u32) -> DataKey,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<Address>, FactoryError> {
+        if limit == 0 || limit > MAX_PAGE_SIZE {
+            return Err(FactoryError::InvalidPageSize);
+        }
+        let count = Self::read_count(env, &count_key);
+        let mut out = Vec::new(env);
+        if offset >= count {
+            return Ok(out);
+        }
+        let end = offset.saturating_add(limit).min(count);
+        let store = env.storage().persistent();
+        let mut i = offset;
+        while i < end {
+            let key = entry_key(i);
+            if let Some(addr) = store.get::<_, Address>(&key) {
+                Self::touch_persistent(env, &key);
+                out.push_back(addr);
+            }
+            i += 1;
+        }
+        Ok(out)
     }
 
     fn require_once_each(addresses: &[&Address]) {
@@ -473,7 +655,11 @@ mod test {
 
     use super::*;
     use harvestlock_escrow::{EscrowContract, EscrowContractClient};
-    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::testutils::cost_estimate::{
+        InvocationResourceLimits, NetworkInvocationResourceLimits,
+    };
+    use soroban_sdk::testutils::storage::Persistent as _;
+    use soroban_sdk::testutils::{Address as _, Ledger as _};
     use soroban_sdk::xdr::{Limits, ScVal, WriteXdr};
     use soroban_sdk::{token, IntoVal, TryFromVal, Val};
 
@@ -490,6 +676,7 @@ mod test {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            kyb_attestor: None,
         }
     }
 
@@ -526,6 +713,7 @@ mod test {
             floor_price_per_unit: t.floor_price_per_unit,
             caller_bounty_bps: t.caller_bounty_bps,
             draft_expiry_secs: t.draft_expiry_secs,
+            kyb_attestor: None,
         }
     }
 
@@ -642,7 +830,7 @@ mod test {
 
     // ---------- #450: multi-season rollover tests ----------
 
-    use soroban_sdk::testutils::{AuthorizedFunction, EnvTestConfig, Events as _, Ledger as _};
+    use soroban_sdk::testutils::{AuthorizedFunction, EnvTestConfig, Events as _};
     use soroban_sdk::Event as _;
 
     fn clean_env() -> Env {
@@ -1126,5 +1314,200 @@ mod test {
             cursor = via_getter;
         }
         assert_eq!(chain, std::vec![s3_id, s2_id, s1_id]);
+    }
+
+    fn registry_world() -> (
+        Env,
+        Address,
+        FactoryContractClient<'static>,
+        Address,
+        Address,
+        Address,
+        Address,
+        Address,
+    ) {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let warehouse = Address::generate(&env);
+        let token_admin = Address::generate(&env);
+        let token_address = env
+            .register_stellar_asset_contract_v2(token_admin)
+            .address();
+        token::StellarAssetClient::new(&env, &token_address).mint(&buyer, &5_000_000i128);
+        let (prev_id, prev) = setup_escrow(&env, &buyer, &cooperative, &warehouse, &token_address);
+        drive_escrow_to_status(&env, &prev, &buyer, harvestlock_escrow::Status::Settled);
+        (
+            env,
+            factory_id,
+            factory,
+            prev_id,
+            buyer,
+            cooperative,
+            warehouse,
+            token_address,
+        )
+    }
+
+    fn push_rollover(
+        env: &Env,
+        factory: &FactoryContractClient<'_>,
+        prev_id: &Address,
+        buyer: &Address,
+        cooperative: &Address,
+        warehouse: &Address,
+        token: &Address,
+    ) -> Address {
+        let new_id = env.register(EscrowContract, ());
+        factory.rollover_into(
+            &new_id,
+            prev_id,
+            buyer,
+            cooperative,
+            warehouse,
+            token,
+            &terms(env),
+            &None,
+        );
+        new_id
+    }
+
+    #[test]
+    fn registry_indexes_deployments_and_paginates_stably() {
+        let (env, _factory_id, factory, prev_id, buyer, cooperative, warehouse, token) =
+            registry_world();
+        let mut expected = std::vec::Vec::new();
+        for _ in 0..5 {
+            expected.push(push_rollover(
+                &env,
+                &factory,
+                &prev_id,
+                &buyer,
+                &cooperative,
+                &warehouse,
+                &token,
+            ));
+        }
+
+        let page = factory.commitments_by_buyer(&buyer, &0, &2);
+        assert_eq!(page.len(), 2);
+        assert_eq!(page.get(0), Some(expected[0].clone()));
+        assert_eq!(page.get(1), Some(expected[1].clone()));
+        let tail = factory.commitments_by_buyer(&buyer, &3, &10);
+        assert_eq!(tail.len(), 2);
+        assert_eq!(tail.get(0), Some(expected[3].clone()));
+        assert_eq!(tail.get(1), Some(expected[4].clone()));
+        assert_eq!(factory.commitments_by_buyer(&buyer, &99, &10).len(), 0);
+
+        assert_eq!(
+            factory
+                .commitments_by_cooperative(&cooperative, &0, &100)
+                .len(),
+            5
+        );
+        assert_eq!(
+            factory.commitments_by_operator(&warehouse, &0, &100).len(),
+            5
+        );
+        assert_eq!(factory.commitment_index_count(&buyer, &0), 5);
+        assert_eq!(factory.commitment_index_count(&cooperative, &1), 5);
+        assert_eq!(factory.commitment_index_count(&warehouse, &2), 5);
+    }
+
+    #[test]
+    fn registry_pages_enforce_the_maximum_page_size() {
+        let (_env, _factory_id, factory, _prev, buyer, _coop, _wh, _token) = registry_world();
+        assert_eq!(
+            factory.try_commitments_by_buyer(&buyer, &0, &0),
+            Err(Ok(FactoryError::InvalidPageSize))
+        );
+        assert_eq!(
+            factory.try_commitments_by_buyer(&buyer, &0, &(MAX_PAGE_SIZE + 1)),
+            Err(Ok(FactoryError::InvalidPageSize))
+        );
+        assert_every_role_enforces_max_page_size(&factory, &buyer);
+    }
+
+    fn assert_every_role_enforces_max_page_size(
+        factory: &FactoryContractClient<'_>,
+        party: &Address,
+    ) {
+        assert_eq!(
+            factory.try_commitments_by_cooperative(party, &0, &(MAX_PAGE_SIZE + 1)),
+            Err(Ok(FactoryError::InvalidPageSize))
+        );
+        assert_eq!(
+            factory.try_commitments_by_operator(party, &0, &0),
+            Err(Ok(FactoryError::InvalidPageSize))
+        );
+    }
+
+    #[test]
+    fn registry_entries_extend_ttl_on_write_and_after_archive_restore() {
+        let (env, factory_id, factory, prev_id, buyer, cooperative, warehouse, token) =
+            registry_world();
+        let esc = push_rollover(
+            &env,
+            &factory,
+            &prev_id,
+            &buyer,
+            &cooperative,
+            &warehouse,
+            &token,
+        );
+        let count_key = DataKey::BuyerCount(buyer.clone());
+        let entry_key = DataKey::BuyerEntry(buyer.clone(), 0);
+        let max_ttl = env.storage().max_ttl();
+        env.as_contract(&factory_id, || {
+            assert_eq!(env.storage().persistent().get_ttl(&count_key), max_ttl);
+            assert_eq!(env.storage().persistent().get_ttl(&entry_key), max_ttl);
+        });
+
+        let current = env.ledger().sequence();
+        env.ledger().set_sequence_number(current + max_ttl + 1);
+        // Automatic restoration plus the view's read-path extension.
+        let page = factory.commitments_by_buyer(&buyer, &0, &10);
+        assert_eq!(page.get(0), Some(esc));
+        env.as_contract(&factory_id, || {
+            assert_eq!(env.storage().persistent().get_ttl(&count_key), max_ttl);
+            assert_eq!(env.storage().persistent().get_ttl(&entry_key), max_ttl);
+        });
+    }
+
+    #[test]
+    fn registry_index_reads_stay_within_budget_at_scale() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let max_reads = 200u64; // testnet txMaxDiskReadEntries
+        for count in [10u32, 100, 1_000, 5_000] {
+            let party = Address::generate(&env);
+            let count_key = DataKey::BuyerCount(party.clone());
+            env.cost_estimate().disable_resource_limits();
+            let value = Address::generate(&env);
+            env.as_contract(&factory_id, || {
+                env.storage().persistent().set(&count_key, &count);
+                for i in 0..count {
+                    env.storage()
+                        .persistent()
+                        .set(&DataKey::BuyerEntry(party.clone(), i), &value);
+                }
+            });
+            env.cost_estimate()
+                .enforce_resource_limits(InvocationResourceLimits::mainnet());
+            for limit in [10u32, 50, 100] {
+                env.cost_estimate().budget().reset_default();
+                let page = factory.commitments_by_buyer(&party, &0, &limit);
+                assert_eq!(page.len(), limit.min(count));
+                let used = env.cost_estimate().resources();
+                assert!(
+                    u64::from(used.memory_read_entries) <= max_reads,
+                    "count={count} limit={limit}: {} reads exceeds {max_reads}",
+                    used.memory_read_entries
+                );
+            }
+        }
     }
 }

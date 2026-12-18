@@ -444,6 +444,7 @@ fn build_with_collar(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &Some(OracleConfig {

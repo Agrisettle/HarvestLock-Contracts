@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "52860"
+                        "u64": "76420"
                       }
                     },
                     {
@@ -116,7 +116,7 @@
                         "symbol": "delivery_window_secs"
                       },
                       "val": {
-                        "u64": "867270"
+                        "u64": "412211"
                       }
                     },
                     {
@@ -155,10 +155,16 @@
                     },
                     {
                       "key": {
+                        "symbol": "kyb_attestor"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "82475"
+                        "u64": "76399"
                       }
                     },
                     {
@@ -377,7 +383,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 742273196662,
+    "timestamp": 359878272165,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -651,7 +657,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "742272382252"
+                              "u64": "359877936375"
                             }
                           },
                           {
@@ -683,7 +689,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "742272382252"
+                              "u64": "359877936375"
                             }
                           },
                           {
@@ -715,7 +721,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "52860"
+                              "u64": "76420"
                             }
                           },
                           {
@@ -739,7 +745,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "742272329392"
+                              "u64": "359877859955"
                             }
                           },
                           {
@@ -755,7 +761,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "742273196662"
+                              "u64": "359878272166"
                             }
                           },
                           {
@@ -918,6 +924,12 @@
                           },
                           {
                             "key": {
+                              "symbol": "kyb_attestor"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "meta"
                             },
                             "val": {
@@ -968,7 +980,7 @@
                               "symbol": "remainder_deadline"
                             },
                             "val": {
-                              "u64": "742272499987"
+                              "u64": "359877976764"
                             }
                           },
                           {
@@ -984,7 +996,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "82475"
+                              "u64": "76399"
                             }
                           },
                           {
@@ -1032,6 +1044,18 @@
                             }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
                       }
                     }
                   ]

@@ -56,3 +56,17 @@ a configured network other than testnet.
 The command exits non-zero if an ID cannot be read, an extension command
 fails, or the post-extension read does not show both entries increasing.
 `--dry-run` never invokes the CLI.
+
+## Factory registry entries
+
+The factory contract stores each party's commitment index as persistent
+`BuyerCount`/`BuyerEntry`, `CooperativeCount`/`CooperativeEntry`, and
+`OperatorCount`/`OperatorEntry` entries (#492). Writes extend the TTL of the
+count and new entry to the network maximum. Reads through
+`commitments_by_buyer`, `commitments_by_cooperative`, `commitments_by_operator`,
+and `commitment_index_count` extend the TTL of the count and every entry they
+read, so a party that keeps querying its history keeps those entries alive.
+An archived registry entry is restored when a later call touches it within the
+archive window. This tool still checks only contract-instance and Wasm-code
+entries; include the factory contract ID in your list to keep the contract
+callable.

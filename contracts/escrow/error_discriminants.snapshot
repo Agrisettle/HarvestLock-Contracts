@@ -121,3 +121,7 @@ PanelCommitmentMismatch = 102
 PanelVotingOpen = 103
 PanelNoRuling = 104
 PanelRulingPending = 105
+KybAttestationMissing = 106
+KybAttestationExpired = 107
+EscrowTokenUnauthorized = 108
+RecipientTokenUnauthorized = 109

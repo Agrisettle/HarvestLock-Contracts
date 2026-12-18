@@ -47,6 +47,7 @@ error Error::DisputeWindowNotPassed = 36
 error Error::DraftExpired = 85
 error Error::DraftExpiryNotSet = 83
 error Error::DraftNotExpired = 84
+error Error::EscrowTokenUnauthorized = 108
 error Error::EvidenceCapReached = 49
 error Error::FloorTopupAlreadyFunded = 77
 error Error::FloorTopupUnfunded = 75
@@ -78,6 +79,8 @@ error Error::InvalidTranche = 89
 error Error::InvalidUnwindTerms = 80
 error Error::InvalidWindow = 6
 error Error::InvalidYieldConfig = 62
+error Error::KybAttestationExpired = 107
+error Error::KybAttestationMissing = 106
 error Error::LockAfterDeliveryDeadline = 47
 error Error::NegotiationWindowNotPassed = 68
 error Error::NoFloorTopup = 76
@@ -107,6 +110,7 @@ error Error::PegHoldActive = 93
 error Error::PredecessorNotSettled = 72
 error Error::ReceivableAlreadyAssigned = 64
 error Error::ReceivableNotAssigned = 65
+error Error::RecipientTokenUnauthorized = 109
 error Error::RemainderAlreadyFunded = 13
 error Error::RemainderNotFunded = 16
 error Error::RemainderWindowNotPassed = 15
@@ -224,6 +228,7 @@ fn get_price_index_config() -> Result<Option<PriceIndexConfig>, Error>
 fn get_receivable() -> Result<Option<ReceivableAssignment>, Error>
 fn get_receivable_view() -> Result<Receivable, Error>
 fn get_status() -> Result<Status, Error>
+fn get_token_authorization() -> Result<TokenAuthorization, Error>
 fn get_unwind_terms() -> Result<Option<UnwindTerms>, Error>
 fn get_yield_config() -> Result<Option<YieldConfig>, Error>
 fn get_yield_state() -> Result<YieldState, Error>
@@ -307,6 +312,7 @@ struct Commitment.fx_shortfall_deadline: u64
 struct Commitment.fx_shortfall_funded: bool
 struct Commitment.grade_index: u32
 struct Commitment.grade_price_bps: Vec<u32>
+struct Commitment.kyb_attestor: Option<Address>
 struct Commitment.meta: CommitmentMeta
 struct Commitment.previous_escrow: Option<Address>
 struct Commitment.remainder_deadline: u64
@@ -351,6 +357,7 @@ struct CommitmentTerms.delivery_window_secs: u64
 struct CommitmentTerms.draft_expiry_secs: u64
 struct CommitmentTerms.floor_price_per_unit: i128
 struct CommitmentTerms.grade_price_bps: Vec<u32>
+struct CommitmentTerms.kyb_attestor: Option<Address>
 struct CommitmentTerms.remainder_window_secs: u64
 struct CommitmentTerms.total_amount: i128
 struct CommitmentTranches.advance1: TrancheView
@@ -431,6 +438,9 @@ struct Receivable.settled: i128
 struct ReceivableAssignment.amount_cap: i128
 struct ReceivableAssignment.lender: Address
 struct ReceivableAssignment.paid: i128
+struct TokenAuthorization.available: bool
+struct TokenAuthorization.escrow_authorized: bool
+struct TokenAuthorization.token: Address
 struct TrancheView.claimed: bool
 struct TrancheView.deadline: u64
 struct TrancheView.expired: bool

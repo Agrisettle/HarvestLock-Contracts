@@ -120,6 +120,7 @@ fn scene(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &oracle_config,

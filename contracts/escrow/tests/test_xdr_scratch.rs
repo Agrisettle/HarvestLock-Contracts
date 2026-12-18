@@ -94,6 +94,7 @@ fn test_generate_xdr_fixtures() {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        kyb_attestor: None,
     };
 
     let args_with_oracle: [Val; 8] = [
@@ -251,6 +252,7 @@ fn test_generate_xdr_fixtures() {
         floor_topup_deadline: 0,
         caller_bounty_bps: 0,
         draft_deadline: 0,
+        kyb_attestor: None,
     };
     let scval_commitment = ScVal::try_from_val(
         &env,

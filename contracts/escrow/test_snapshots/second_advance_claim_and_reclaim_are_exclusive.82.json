@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "55575"
+                        "u64": "39110"
                       }
                     },
                     {
@@ -155,10 +155,16 @@
                     },
                     {
                       "key": {
+                        "symbol": "kyb_attestor"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "90466"
+                        "u64": "92797"
                       }
                     },
                     {
@@ -289,7 +295,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 725877894926,
+    "timestamp": 973761823542,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -483,7 +489,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "725877894926"
+                              "u64": "973761823542"
                             }
                           },
                           {
@@ -515,7 +521,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "725877894926"
+                              "u64": "973761823542"
                             }
                           },
                           {
@@ -547,7 +553,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "55575"
+                              "u64": "39110"
                             }
                           },
                           {
@@ -571,7 +577,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "725877797815"
+                              "u64": "973761690271"
                             }
                           },
                           {
@@ -587,7 +593,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "725877997815"
+                              "u64": "973761890271"
                             }
                           },
                           {
@@ -750,6 +756,12 @@
                           },
                           {
                             "key": {
+                              "symbol": "kyb_attestor"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "meta"
                             },
                             "val": {
@@ -816,7 +828,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "90466"
+                              "u64": "92797"
                             }
                           },
                           {
@@ -864,6 +876,18 @@
                             }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
                       }
                     }
                   ]

@@ -218,6 +218,34 @@ no partial extension. The same rollback property is what makes
 `confirm_delivery`'s check-before-mutate ordering (#95) safe under both
 old and hypothetical-new orderings.
 
+## Factory registry indexes (#492, #493)
+
+The factory contract (`contracts/factory/src/lib.rs`) adds persistent storage
+for per-party commitment indexes: three roles, each with a persistent count
+entry and one persistent entry per commitment. Keys are
+`BuyerCount(Address)` / `BuyerEntry(Address, u32)`,
+`CooperativeCount(Address)` / `CooperativeEntry(Address, u32)`, and
+`OperatorCount(Address)` / `OperatorEntry(Address, u32)`.
+
+| Ledger entry / key | Durability | Written at | Read at | TTL behavior |
+|---|---|---|---|---|
+| `BuyerCount`, `BuyerEntry`, `CooperativeCount`, `CooperativeEntry`, `OperatorCount`, `OperatorEntry` | persistent | `deploy_and_initialize` and `finish_rollover` via `index_commitment` | `commitments_by_buyer`, `commitments_by_cooperative`, `commitments_by_operator`, `commitment_index_count` | On write, both the new entry and its count are extended to `max_ttl`. On read, the count and every entry returned in the page are extended when their remaining TTL is below `max_ttl / 2`. |
+
+Reads paginate: `offset` is zero-based and `limit` must be `1..=MAX_PAGE_SIZE`
+(`MAX_PAGE_SIZE = 100`, #493). A page reads the count entry plus at most 100
+entry keys, staying inside the testnet transaction disk-read limit of 200
+entries even when the underlying index has thousands of entries. Invalid page
+sizes return `FactoryError::InvalidPageSize`.
+
+If a party index becomes dormant for longer than `max_ttl`, its persistent
+entries are archived. A later page or count read restores them through
+Soroban's automatic persistent-entry restoration and extends their TTL again
+(`registry_entries_extend_ttl_on_write_and_after_archive_restore`). After the
+network archive window closes, those entries are gone even if the factory
+instance itself is still live. Keep active party indexes warm by querying them
+or with an operational keeper; the TTL keeper tool in `tools/ttl-keeper` still
+tracks only contract-instance and Wasm-code entries.
+
 ## Tests
 
 - `dormant_instance_is_rescued_by_the_first_call` — a deployed instance
@@ -244,3 +272,7 @@ Both live in `contracts/escrow/src/test.rs`; run with `cargo test
 - `docs/minimal-example.md` — the #97 walkthrough, whose step table
   notes storage lifetime as a standing obligation of *any* commitment,
   minimal or not.
+- `contracts/factory/src/lib.rs` — persistent party registry indexes
+  (`DataKey`, `MAX_PAGE_SIZE`, `commitment_index_count`, paginated
+  `commitments_by_*`), TTL bumps on write/read, and archive-restore/budget
+  tests (#492, #493).

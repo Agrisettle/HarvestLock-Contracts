@@ -94,6 +94,7 @@ const PUBLIC_METHODS: &[&str] = &[
     "configure_arbiter",
     "get_escalation_config",
     "get_oracle_config",
+    "get_token_authorization",
     "replace_oracle_config",
     "oracle_rate",
     "set_allocation",
@@ -487,6 +488,7 @@ fn scene(with_oracle: bool) -> Scene {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        kyb_attestor: None,
     };
     contract.initialize(
         &buyer,
@@ -589,6 +591,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            kyb_attestor: None,
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -608,6 +611,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
     {
         let s = scene(true);
         rec.measure(&s, "get_oracle_config", || s.contract.get_oracle_config());
+        rec.measure(&s, "get_token_authorization", || {
+            s.contract.get_token_authorization()
+        });
         rec.measure(&s, "oracle_rate", || s.contract.oracle_rate());
 
         // Replacement is legal only at Delivered with FX unresolved, and it
@@ -662,6 +668,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 100,
+            kyb_attestor: None,
         };
         contract.initialize(
             &buyer,
@@ -831,6 +838,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 900,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            kyb_attestor: None,
         };
         contract.initialize(
             &buyer,
@@ -889,6 +897,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 900,
             caller_bounty_bps: 50,
             draft_expiry_secs: 0,
+            kyb_attestor: None,
         };
         contract.initialize(
             &buyer,
@@ -1133,6 +1142,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            kyb_attestor: None,
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(
