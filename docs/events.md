@@ -82,6 +82,9 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `arbiter_fee_funded` | `AAAADwAAABJhcmJpdGVyX2ZlZV9mdW5kZWQAAA==` |
 | `arbiter_accepted` | `AAAADwAAABBhcmJpdGVyX2FjY2VwdGVk` |
 | `arbiter_bond_forfeited` | `AAAADwAAABZhcmJpdGVyX2JvbmRfZm9yZmVpdGVkAAA=` |
+| `panel_vote_committed` | `AAAADwAAABRwYW5lbF92b3RlX2NvbW1pdHRlZA==` |
+| `panel_vote_revealed` | `AAAADwAAABNwYW5lbF92b3RlX3JldmVhbGVkAA==` |
+| `panel_ruled` | `AAAADwAAAAtwYW5lbF9ydWxlZAA=` |
 | `fx_resolved` | `AAAADwAAAAtmeF9yZXNvbHZlZAA=` |
 | `fx_quote_stale_changed` | `AAAADwAAABZmeF9xdW90ZV9zdGFsZV9jaGFuZ2VkAAA=` |
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
@@ -158,6 +161,9 @@ indexed topic you want to narrow.
 | `receivable_revoked` | `revoke_receivable` | after the assignment is released (#432) |
 | `dispute_escalated` | `escalate_dispute`, `arbiter_rule` | when escalation after the negotiation window is recorded |
 | `dispute_ruled` | `arbiter_rule` | after the configured arbiter's ruling is applied |
+| `panel_vote_committed` | `commit_panel_vote` | when a panel arbiter commits a hidden vote (#442) |
+| `panel_vote_revealed` | `reveal_panel_vote` | when a panel arbiter opens its vote (#442) |
+| `panel_ruled` | `tally_panel` | after the panel's ruling is applied (#442) |
 | `escrow_rolled_over` | `initialize_rollover` (and factory `rollover`/`rollover_into`) | when a new season's commitment links to its settled predecessor |
 | `floor_topup_required` | `confirm_delivery`, `claim_advance_1/2`, `reclaim_advance_1/2` | when a floor-price guarantee requires a buyer top-up (#451) |
 | `floor_topup_funded` | `fund_floor_topup` | after the buyer's floor-price top-up (#451) |
@@ -215,7 +221,7 @@ shortfall refund).
   | `exp_fx` | `expire_fx_shortfall_window`, `expire_fx_shortfall_with_bounty` | cooperative |
   | `forfeit` | `reclaim_on_nondelivery` | buyer |
   | `exp_del` | `expire_delivery_window`, `expire_delivery_with_bounty` | buyer |
-  | `ruling` | `arbiter_rule` | cooperative and/or buyer |
+  | `ruling` | `arbiter_rule`, `tally_panel` | cooperative and/or buyer |
   | `spl_coop` | `resolve_dispute_split`, `arbiter_rule_split` | cooperative |
   | `spl_buy` | `resolve_dispute_split`, `arbiter_rule_split` | buyer |
   | `arb_pay` | `arbiter_rule_split` | configured arbiter (fee + returned bond) |
@@ -407,8 +413,30 @@ shortfall refund).
 - Data: `{ buyer_amount: i128, coop_amount: i128, outcome: RulingOutcome, target_status: Status }`
 - Emitted by `arbiter_rule` after applying a binding ruling and executing any
   payout transfers (`buyer_amount + coop_amount == balance` for terminal
-  outcomes, both `0` for `Resume`).
+  outcomes, both `0` for `Resume`). `balance` is the deal principal: arbitration
+  fees and bond are returned separately.
 - RPC filter (all): `topics: [["AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA"]]`
+
+### `panel_vote_committed`
+
+- Topics: `[symbol("panel_vote_committed"), arbiter: Address @topic]`
+- Data: `{ commitment: BytesN<32> }`
+- The hash reveals nothing about the vote if the arbiter's salt is random.
+- RPC filter (all): `topics: [["AAAADwAAABRwYW5lbF92b3RlX2NvbW1pdHRlZA=="]]`
+
+### `panel_vote_revealed`
+
+- Topics: `[symbol("panel_vote_revealed"), arbiter: Address @topic]`
+- Data: `{ coop_bps: u32, outcome: RulingOutcome }`
+- RPC filter (all): `topics: [["AAAADwAAABNwYW5lbF92b3RlX3JldmVhbGVkAA=="]]`
+
+### `panel_ruled`
+
+- Topics: `[symbol("panel_ruled"), reason: DisputeReason @topic]`
+- Data: `{ buyer_amount: i128, coop_amount: i128, outcome: RulingOutcome, target_status: Status, votes: u32 }`
+- `votes` is the number of matching revealed votes. Amounts follow the same
+  rule as `dispute_ruled`.
+- RPC filter (all): `topics: [["AAAADwAAAAtwYW5lbF9ydWxlZAA="]]`
 
 ### `escrow_rolled_over`
 

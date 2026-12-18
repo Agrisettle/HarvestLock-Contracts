@@ -1097,7 +1097,7 @@ values it reads without renaming a single field.
     { "name": "coop_bps", "type": "u32" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "DisallowedDisputeOutcome", "InvalidBps"],
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "DisallowedDisputeOutcome", "InvalidBps", "DeliveryNotAttested", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded"],
   "state_transition": { "from": "Disputed", "to": "<previous_status>|Cancelled|Forfeited|Defaulted|Settled" },
   "auth_requirement": "arbiter"
 }
@@ -1253,11 +1253,11 @@ values it reads without renaming a single field.
 
 ---
 
-### 47. `get_receivable_view`
+### 74. `get_receivable_view`
 
 ```json
 {
-  "name": "get_receivable",
+  "name": "get_receivable_view",
   "args": [],
   "returns": "Result<Receivable, Error>",
   "errors": ["NotInitialized"],
@@ -1280,7 +1280,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 48. `set_buyer_approval`
+### 75. `set_buyer_approval`
 
 ```json
 {
@@ -1300,7 +1300,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 49. `is_buyer_approved`
+### 76. `is_buyer_approved`
 
 ```json
 {
@@ -1319,7 +1319,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 50. `transfer_buyer`
+### 77. `transfer_buyer`
 
 ```json
 {
@@ -1328,7 +1328,7 @@ values it reads without renaming a single field.
     { "name": "new_buyer", "type": "Address" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved"],
+  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved", "InvalidArbiterConfig"],
   "state_transition": null,
   "auth_requirement": "buyer_and_new_buyer"
 }
@@ -1338,7 +1338,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 51. `set_cover`
+### 78. `set_cover`
 
 ```json
 {
@@ -1357,7 +1357,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 52. `get_cover`
+### 79. `get_cover`
 
 ```json
 {
@@ -1374,14 +1374,125 @@ values it reads without renaming a single field.
 
 ---
 
+### 80. `configure_arbiter_panel`
+
+```json
+{
+  "name": "configure_arbiter_panel",
+  "args": [
+    { "name": "config", "type": "PanelConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterAlreadyConfigured", "InvalidArbiterConfig", "InvalidWindow"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Optional, one-time k-of-n arbiter panel (#442). `Draft` only. Excludes `configure_arbiter` and `configure_arbitration`, and they exclude it.*
+
+---
+
+### 81. `get_panel_config`
+
+```json
+{
+  "name": "get_panel_config",
+  "args": [],
+  "returns": "Result<Option<PanelConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view (#442).*
+
+---
+
+### 82. `get_panel_state`
+
+```json
+{
+  "name": "get_panel_state",
+  "args": [],
+  "returns": "Result<Option<PanelState>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the active dispute's voting windows and ballots (#442); `None` outside a panel dispute.*
+
+---
+
+### 83. `commit_panel_vote`
+
+```json
+{
+  "name": "commit_panel_vote",
+  "args": [
+    { "name": "arbiter", "type": "Address" },
+    { "name": "commitment", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "PanelCommitClosed", "PanelVoteAlreadyCast", "NotAPanelArbiter"],
+  "state_transition": null,
+  "auth_requirement": "arbiter"
+}
+```
+
+*Commits a hidden vote while `commit_opens < now <= commit_deadline` (#442). Final once sent. Emits `PanelVoteCommitted`.*
+
+---
+
+### 84. `reveal_panel_vote`
+
+```json
+{
+  "name": "reveal_panel_vote",
+  "args": [
+    { "name": "arbiter", "type": "Address" },
+    { "name": "vote", "type": "PanelVote" },
+    { "name": "salt", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "PanelRevealNotOpen", "PanelRevealClosed", "NotAPanelArbiter", "PanelVoteNotCommitted", "PanelVoteAlreadyCast", "PanelCommitmentMismatch", "DisallowedDisputeOutcome", "InvalidBps", "DeliveryNotAttested"],
+  "state_transition": null,
+  "auth_requirement": "arbiter"
+}
+```
+
+*Opens a committed vote while `commit_deadline < now <= reveal_deadline` (#442). Emits `PanelVoteRevealed`.*
+
+---
+
+### 85. `tally_panel`
+
+```json
+{
+  "name": "tally_panel",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "PanelVotingOpen", "PanelNoRuling"],
+  "state_transition": { "from": "Disputed", "to": "<previous_status>|Cancelled|Forfeited|Defaulted|Settled" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Applies the panel's ruling once every committed vote is revealed or `reveal_deadline` has passed (#442). With no winner it fails with `PanelNoRuling` and `expire_dispute_window` ends the dispute. Emits any `Payout` legs and `PanelRuled`.*
+
+---
+
 ## Summary
 
-| Total Methods | 73 public methods |
+| Total Methods | 85 public methods |
 |---|---|
-| Auth-gated | 36 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 37 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
-| Error variants | 84 distinct `Error` variants across all methods |
+| Auth-gated | 42 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 43 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
+| Error variants | 95 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

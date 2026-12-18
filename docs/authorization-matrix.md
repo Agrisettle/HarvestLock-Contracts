@@ -81,6 +81,10 @@ calls no `require_auth()` at all.
 | `accept_arbitration` | **Configured arbiter** | Posts `bond_amount`, opens `ruling_deadline`, and extends `dispute_deadline` to at least `ruling_deadline` (#446). |
 | `arbiter_rule_split` | **Configured arbiter** | Issues binding partial-split ruling within `ruling_deadline`, receiving `fee + bond` and settling remaining escrow into `SettledBySplit` (#443, #446). |
 | `forfeit_arbiter_bond` | **Permissionless** | Callable strictly after `ruling_deadline` on arbiter no-show: refunds paid fees and splits forfeited bond 50/50 between buyer and cooperative (#446). |
+| `configure_arbiter_panel` | **Buyer + cooperative** | One-time opt-in k-of-n arbiter panel in `Draft` before `lock` (#442). No panel member may be a named party. |
+| `commit_panel_vote`, `reveal_panel_vote` | **The voting arbiter**, who must be on the panel (strangers rejected `NotAPanelArbiter`) | Commit and open one hidden vote in the active dispute (#442). |
+| `tally_panel` | **Permissionless** | Applies the result the revealed votes already fix; the caller chooses nothing (#442). |
+| `get_panel_config`, `get_panel_state` | **None (views)** | Read-only (#442). |
 | `configure_yield` | **Buyer + cooperative** | One-time opt-in yield strategy, distribution policy and loss-bearer rule in `Draft` before `lock` (#429–#431). |
 | `retry_withdrawal` | **Permissionless** | Pays only payouts already recorded as owed (`PendingWithdrawal`), oldest first; not status-gated so terminal commitments can still collect (#431). |
 | `assign_receivable` | **Cooperative + lender** | Assigns the cooperative's terminal payouts to `lender` up to `amount_cap` (#432). The buyer is notified by event, not asked: its own payouts are untouched. |

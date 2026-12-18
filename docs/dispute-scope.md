@@ -18,11 +18,15 @@ code wins.
 - The PRD assigns **grade/quantity disputes to the warehouse operator's own
   appeals process**, explicitly *not* a HarvestLock dispute. The contract
   follows that: `confirm_delivery` trusts the operator's attestation as-is.
-- What the contract *does* implement — the PRD's must-have "dispute flagging
-  with defined escalation" — is a **bounded, unilateral pause**, not
-  arbitration: any one named party freezes the commitment; unanimous consent
+- **By default** the contract implements only the PRD's must-have "dispute
+  flagging with defined escalation": a **bounded, unilateral pause**, not
+  arbitration. Any one named party freezes the commitment; unanimous consent
   or a timeout resumes it at exactly the pre-dispute status. Nobody's fault is
   decided, no payout is redirected, no outcome is rewritten.
+- **If the buyer and the cooperative both opt in before `lock`**, a third
+  party can break the tie: a single arbiter (#441, #444) or a k-of-n panel
+  (#442). Its powers are a short fixed list, it can pay only the buyer and the
+  cooperative, and it can act only inside an open dispute. See §5.
 - The uncontested failure cases (buyer default, seller non-delivery, mutual
   unwind) never needed the dispute path and still don't — they are
   deadline-triggered or mutually-agreed, not contested-fault claims.
@@ -73,7 +77,7 @@ defined.
 
 ## 2. What the contract implements
 
-Three functions, Deployment 10 (`HANDOFF.md`), 17 unit tests, live-verified
+Without an arbiter or panel: three functions, Deployment 10 (`HANDOFF.md`), 17 unit tests, live-verified
 on testnet:
 
 | Function | Who can call | What it does |
@@ -112,16 +116,18 @@ unneeded complexity for a mechanism nobody has used yet.
 
 ## 3. Covered vs. deliberately not covered
 
+For a commitment with no arbiter or panel configured, unless a row says otherwise.
+
 | Situation | Covered by the dispute path? | Where it actually lives |
 | --- | --- | --- |
 | A party believes something is wrong and needs the state machine to stop moving while it's sorted out off-chain | **Yes — this is the whole of it.** Unilateral freeze, bounded by unanimous-or-timeout resume. | `flag_dispute` / `resolve_dispute` / `expire_dispute_window` |
 | Grade or quantity is contested (operator said Grade B / 500 units, a party says otherwise) | **No.** Operator's grading is authoritative; its appeals process decides. | `confirm_delivery` doc comment; PRD edge-case table. The contract records what the operator attested (`delivered_quantity`, `grade_index` → `settlement_bps`) with no receipt-hash or second-opinion artifact beyond the operator's own `require_auth()`. |
-| Deciding who was at fault, or redirecting the commitment to a different outcome (e.g. straight to `Cancelled`) from inside the dispute call | **No — explicit non-goal.** Both resume paths restore the pre-dispute status verbatim. | `resolve_dispute` / `expire_dispute_window` doc comments: doing otherwise "would be arbitration by another name." |
+| Deciding who was at fault, or redirecting the commitment to a different outcome (e.g. straight to `Cancelled`) from inside the dispute call | **Not by default.** Both resume paths restore the pre-dispute status verbatim. Only an arbiter or panel both economic parties configured can choose another outcome, from the list in §5. | `resolve_dispute` / `expire_dispute_window` doc comments: doing otherwise "would be arbitration by another name." |
 | Buyer never funds the remainder (buyer default) | **No dispute needed.** Uncontested deadline check, permissionless, pays the cooperative, sets `Defaulted` (immediate permanent bar off-chain). | `expire_remainder_window` |
 | Cooperative never delivers (seller non-delivery) | **No dispute needed.** Uncontested deadline check, buyer-gated (it pays the caller's own reclaim right), sets `Forfeited` — deliberately distinct from `Defaulted`. | `reclaim_on_nondelivery` |
 | Both sides agree to unwind | **No dispute needed.** Mutual, not contested. | `cancel` (buyer + cooperative auth) |
 | Member allocation is contested | **No.** Immutable post-`lock` except by joint amendment; resolved off-chain against the recorded list. The ledger is record-only in v1 anyway (`settle` still pays a lump sum to the cooperative wallet, PRD §4.9 Rung 1). | `set_allocation` doc comment; PRD edge-case table |
-| A trusted third party breaks a tie on-chain | **No such role exists in the contract.** There is no arbitration key, no HarvestLock signer, no tiebreak entry point — matching PRD §4.5's separation, and leaving PRD open question 06 open. | Absence is the design; see §4 below. |
+| A trusted third party breaks a tie on-chain | **Only if opted into.** There is no default arbiter and no HarvestLock signer (PRD §4.5). Buyer and cooperative may jointly name a single arbiter or a panel in `Draft`; neither of them can be it. PRD open question 06 (*who* holds the key) stays open. | `configure_arbiter`, `configure_arbitration`, `configure_arbiter_panel`; §5 |
 
 ## 4. Notes for future contributors and integrators
 
@@ -134,7 +140,8 @@ unneeded complexity for a mechanism nobody has used yet.
 - **Don't "improve" `resolve_dispute` into a verdict.** Accepting a
   fault finding, a payout split, or a redirect-to-`Cancelled` parameter
   would be the arbitration the PRD assigns elsewhere. The resume-then-`cancel`
-  two-step is the intended composition — keep it.
+  two-step is the intended composition — keep it. Verdicts have their own
+  entry points (§5), which exist only where both parties asked for one.
 - **Don't gate the forfeiture paths on a dispute.** `expire_remainder_window`
   and `reclaim_on_nondelivery` were built earlier and separately precisely
   because uncontested, deadline-triggered outcomes must not wait on a
@@ -152,11 +159,12 @@ unneeded complexity for a mechanism nobody has used yet.
   participates in are in
   [`dispute-frontrunning.md`](./dispute-frontrunning.md).
 - **The arbitration-key question is still open, and still not this
-  contract's to answer.** If PRD question 06 is ever answered with "party X
-  holds a tiebreak key," that key belongs in custody/off-chain procedure
-  (PRD §4.5), not as a new privileged entry point here — adding one would
-  violate the "no unilateral drain, pause, or redirect" non-custodial
-  property the regulatory posture depends on.
+  contract's to answer.** The contract lets a deal name an arbiter; it does
+  not say who that should be. HarvestLock must not be it (PRD §4.5). The
+  non-custodial property holds because the role is per-deal, agreed by both
+  economic parties before any money is escrowed, limited to an open dispute,
+  and unable to pay anyone but them. Do not add a role that any of those four
+  does not bound.
 
 ## 5. Dispute reason codes, per-reason allowed outcomes, and optional arbiter escalation (#444, #449)
 
@@ -168,10 +176,10 @@ contract records a typed `DisputeReason` in `DisputeContext`:
 | --- | --- | --- |
 | `Grade` | Contested crop quality grade | **None — rejected at flag time with `Error::GradeDisputeUseOperatorAppeals`.** Per §1 above, grade appeals belong exclusively to the warehouse operator's grading appeals process, never on-chain escrow arbitration. |
 | `NonDelivery` | Alleged cooperative failure to deliver | `Resume`, `CancelAndRefund`, `ForfeitToBuyer` |
-| `Quantity` | Contested delivered quantity or shortfall outside standard attestation | `Resume`, `SplitFunds` |
-| `Payment` | Contested remainder, FX top-up, or settlement payment obligation | `Resume`, `DefaultToCooperative`, `SplitFunds` |
-| `CounterpartyConduct` | Alleged bad-faith conduct or contract breach by a counterparty | `Resume`, `CancelAndRefund`, `ForfeitToBuyer`, `DefaultToCooperative`, `SplitFunds` |
-| `Other` | General dispute reason (also default for `flag_dispute`) | `Resume`, `CancelAndRefund`, `SplitFunds` |
+| `Quantity` | Contested delivered quantity or shortfall outside standard attestation | `Resume`, `SplitFunds`, `SettleAsAttested` |
+| `Payment` | Contested remainder, FX top-up, or settlement payment obligation | `Resume`, `DefaultToCooperative`, `SplitFunds`, `SettleAsAttested` |
+| `CounterpartyConduct` | Alleged bad-faith conduct or contract breach by a counterparty | `Resume`, `CancelAndRefund`, `ForfeitToBuyer`, `DefaultToCooperative`, `SplitFunds`, `SettleAsAttested` |
+| `Other` | General dispute reason (also default for `flag_dispute`) | `Resume`, `CancelAndRefund`, `SplitFunds`, `SettleAsAttested` |
 
 Disallowed `(DisputeReason, RulingOutcome)` combinations are rejected on-chain
 with `Error::DisallowedDisputeOutcome`, preserving HarvestLock's asymmetric
@@ -179,12 +187,18 @@ reputation consequences (`Defaulted` carries an immediate buyer bar; `Forfeited`
 carries a cooperative strike) so neither punitive status can be triggered under
 an unrelated dispute reason.
 
-### Optional arbiter escalation and negotiation window (#444)
+`SettleAsAttested` (#441) ends the dispute with exactly the payout `settle`
+would have made from the operator's attestation. It re-grades nothing. It is
+refused with `Error::DeliveryNotAttested` unless the dispute was flagged from
+`Delivered`, and with `settle`'s own errors (unresolved tranche, FX or floor
+shortfall) when `settle` itself could not run.
 
-By default a commitment has **no** arbiter (`get_arbiter_config() == None`) and
+### Optional arbiter escalation and negotiation window (#441, #444)
+
+By default a commitment has **no** arbiter (`get_escalation_config() == None`) and
 the dispute freeze operates purely via `resolve_dispute` / `expire_dispute_window`.
 Buyer and cooperative may mutually opt in before a dispute via
-`configure_arbiter(ArbiterConfig { arbiter, negotiation_window_secs })`
+`configure_arbiter(EscalationConfig { arbiter, negotiation_window_secs })`
 (`negotiation_window_secs > 0`, one-time, immutable):
 
 1. Flagging a dispute sets `escalation_deadline = now + negotiation_window_secs`.
@@ -202,3 +216,62 @@ Buyer and cooperative may mutually opt in before a dispute via
 5. `arbiter_rule` can only transfer escrowed funds to `buyer` and/or
    `cooperative` and strictly conserves the escrow balance (`coop_amount +
    buyer_amount == balance` on terminal rulings; zero transfer on `Resume`).
+6. Arbitration fees and the arbiter's bond (`configure_arbitration`, #446) are
+   not part of that balance. A ruling returns them to whoever paid them.
+
+The arbiter's limits, all enforced on chain:
+
+- **It is nobody's agent by construction.** `configure_arbiter` needs buyer and
+  cooperative auth, in `Draft`, once, and refuses either of them as the arbiter
+  (`Error::InvalidArbiterConfig`). `reassign_buyer` refuses to hand the buyer
+  role to an arbiter. A *different address* controlled by one side cannot be
+  detected; vet the arbiter off chain.
+- **It cannot act outside a dispute.** `arbiter_rule` fails with
+  `Error::InvalidState` in every status but `Disputed`.
+- **Choose a negotiation window shorter than `remainder_window_secs`.** The
+  ordinary timeout still runs, so if the cooling-off period is as long as the
+  dispute window, anyone can expire the dispute before the arbiter may rule.
+
+### Optional arbiter panel: k-of-n, commit-reveal (#442)
+
+`configure_arbiter_panel(PanelConfig)` (buyer + cooperative, `Draft`, once)
+names 1 to 7 distinct arbiters, none of them a named party, and a threshold. A
+commitment has a panel or a single arbiter, never both. One clock runs from the
+flag:
+
+```text
+flag ──negotiation──▶ commit_opens ──commit──▶ commit_deadline ──reveal──▶ reveal_deadline
+       parties only     commit_panel_vote        reveal_panel_vote            tally_panel
+```
+
+Each phase includes its deadline second; the next starts one second later. Each
+window is 1 second to 30 days.
+
+1. **Commit.** Each arbiter sends `sha256("HLPANEL1" ‖ escrow ‖ arbiter ‖
+   commit_deadline ‖ outcome ‖ coop_bps ‖ salt)`. The exact encoding is in the
+   `panel_commitment` doc comment. Compute it off chain with 32 *random* bytes
+   of salt: there are few possible votes, so a guessable salt reveals the vote.
+2. **Reveal.** The arbiter sends vote and salt. A vote this dispute does not
+   allow is refused here. A vote that is not revealed, or is revealed late, does
+   not count.
+3. **Tally.** Anyone calls `tally_panel` once every committed vote is revealed,
+   or after the reveal deadline. The vote with the most supporters wins if it
+   has at least `threshold` of them and no other vote has as many. Two
+   `SplitFunds` votes match only if their shares match.
+4. **No winner** (split vote, tie, too few reveals, or a `SettleAsAttested`
+   that cannot be executed): `tally_panel` fails with `Error::PanelNoRuling`,
+   and the ordinary `expire_dispute_window` timeout restores the pre-dispute
+   status. The dispute window is extended to cover the whole vote.
+5. **With a winner, the timeout is refused** (`Error::PanelRulingPending`), so
+   the losing side cannot race the tally with an expiry.
+
+Copying another arbiter's commitment gains nothing: the arbiter's address is
+inside the hash, so the copier can never open it. The parties can still settle
+with `resolve_dispute` or `resolve_dispute_split` until the tally.
+
+Known limits: panel arbiters are unpaid and post no bond, and arbiters who talk
+off chain can still coordinate. [`arbitration-design.md`](./arbitration-design.md)
+§2.3 explains why, and still recommends no panel for the pilot.
+
+`Resume`, from an arbiter or a panel, is a decision and does not count toward
+`MAX_DISPUTE_FLAGS`; only lapsed windows do.

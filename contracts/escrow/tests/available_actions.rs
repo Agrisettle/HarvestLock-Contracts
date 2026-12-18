@@ -17,9 +17,10 @@ mod common;
 
 use common::*;
 use harvestlock_escrow::{
-    Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty, CommitmentTerms,
-    DisputeReason, Error, EscalationConfig, EscrowContract, EscrowContractClient, LossBearer,
-    OracleConfig, RulingOutcome, Status, YieldConfig, YieldRecipient,
+    panel_commitment, Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty,
+    CommitmentTerms, DisputeReason, Error, EscalationConfig, EscrowContract, EscrowContractClient,
+    LossBearer, OracleConfig, PanelConfig, PanelVote, RulingOutcome, Status, YieldConfig,
+    YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, ConversionError, Env, InvokeError, Symbol, Vec};
@@ -406,6 +407,90 @@ fn disputed_with_arbiter_already_escalated() -> World {
     w
 }
 
+// -- arbiter panel fixtures (#442): a 1-of-1 panel, so one vote decides --
+
+const PANEL_VOTE: PanelVote = PanelVote {
+    outcome: RulingOutcome::CancelAndRefund,
+    coop_bps: 0,
+};
+
+fn panel_config(env: &Env) -> PanelConfig {
+    PanelConfig {
+        arbiters: Vec::from_array(env, [Address::generate(env)]),
+        threshold: 1,
+        negotiation_window_secs: 3_600,
+        commit_window_secs: 3_600,
+        reveal_window_secs: 3_600,
+    }
+}
+
+fn panel_arbiter(w: &World) -> Address {
+    match w.contract.get_panel_config() {
+        Some(cfg) => cfg.arbiters.get_unchecked(0),
+        None => Address::generate(&w.env),
+    }
+}
+
+fn panel_hash(w: &World, arbiter: &Address) -> BytesN<32> {
+    panel_commitment(
+        &w.env,
+        &w.contract.address,
+        arbiter,
+        w.contract
+            .get_panel_state()
+            .map_or(0, |s| s.commit_deadline),
+        PANEL_VOTE,
+        &BytesN::from_array(&w.env, &[9u8; 32]),
+    )
+}
+
+fn panel_commit_open() -> World {
+    let w = plain_world();
+    w.contract.configure_arbiter_panel(&panel_config(&w.env));
+    w.contract.lock();
+    w.contract.flag_dispute(&w.buyer, &None, &None);
+    w.set_time(w.contract.get_panel_state().unwrap().commit_opens + 1);
+    w
+}
+
+fn panel_reveal_open() -> World {
+    let w = panel_commit_open();
+    let arbiter = panel_arbiter(&w);
+    w.contract
+        .commit_panel_vote(&arbiter, &panel_hash(&w, &arbiter));
+    w.set_time(w.contract.get_panel_state().unwrap().commit_deadline + 1);
+    w
+}
+
+fn panel_ruling_reached() -> World {
+    let w = panel_reveal_open();
+    w.contract.reveal_panel_vote(
+        &panel_arbiter(&w),
+        &PANEL_VOTE,
+        &BytesN::from_array(&w.env, &[9u8; 32]),
+    );
+    // Past the dispute deadline too: the timeout must not be advertised.
+    w.set_time(w.contract.get_commitment().dispute_deadline + 1);
+    w
+}
+
+/// The rows every open dispute advertises, then `extra`.
+fn disputed_rows(w: &World, extra: &[Action]) -> Vec<Action> {
+    let mut rows = std::vec![
+        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none(),),
+        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
+        act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+        act(
+            &w.env,
+            "resolve_dispute_split",
+            AuthParty::BuyerAndCooperative,
+            none(),
+        ),
+    ];
+    rows.extend_from_slice(extra);
+    list(w, &rows)
+}
+
 fn oracle_delivered(denominated_amount: i128) -> World {
     let w = oracle_world(denominated_amount);
     w.drive_to_delivered();
@@ -595,6 +680,10 @@ enum Call {
     ExpireDispute,
     EscalateDispute,
     ArbiterRule,
+    ConfigurePanel,
+    CommitVote,
+    RevealVote,
+    TallyPanel,
     ConfigureArbitration,
     ConfigureYield,
     AssignReceivable,
@@ -643,6 +732,10 @@ impl Call {
             Call::ExpireDispute => "expire_dispute_window",
             Call::EscalateDispute => "escalate_dispute",
             Call::ArbiterRule => "arbiter_rule",
+            Call::ConfigurePanel => "configure_arbiter_panel",
+            Call::CommitVote => "commit_panel_vote",
+            Call::RevealVote => "reveal_panel_vote",
+            Call::TallyPanel => "tally_panel",
             Call::ConfigureArbitration => "configure_arbitration",
             Call::ConfigureYield => "configure_yield",
             Call::AssignReceivable => "assign_receivable",
@@ -743,6 +836,21 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         Call::ExpireDispute => outcome(w.contract.try_expire_dispute_window()),
         Call::EscalateDispute => outcome(w.contract.try_escalate_dispute()),
         Call::ArbiterRule => outcome(w.contract.try_arbiter_rule(&RulingOutcome::Resume, &0)),
+        Call::ConfigurePanel => outcome(
+            w.contract
+                .try_configure_arbiter_panel(&panel_config(&w.env)),
+        ),
+        Call::CommitVote => {
+            let arbiter = panel_arbiter(w);
+            let hash = panel_hash(w, &arbiter);
+            outcome(w.contract.try_commit_panel_vote(&arbiter, &hash))
+        }
+        Call::RevealVote => outcome(w.contract.try_reveal_panel_vote(
+            &panel_arbiter(w),
+            &PANEL_VOTE,
+            &BytesN::from_array(&w.env, &[9u8; 32]),
+        )),
+        Call::TallyPanel => outcome(w.contract.try_tally_panel()),
         Call::ConfigureArbitration => {
             let cfg = ArbiterConfig {
                 arbiter: Address::generate(&w.env),
@@ -793,6 +901,15 @@ fn with_yield_and_receivable_rows(w: &World, mut v: Vec<Action>) -> Vec<Action> 
                 none(),
             ),
         );
+    }
+    // #442: `configure_arbiter_panel` follows `configure_arbiter`, `Draft` only.
+    if status == Status::Draft {
+        v.push_back(act(
+            &w.env,
+            "configure_arbiter_panel",
+            AuthParty::BuyerAndCooperative,
+            none(),
+        ));
     }
     if !matches!(
         status,
@@ -1804,6 +1921,65 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             absent: vec![
                 absent(Call::EscalateDispute, Error::DisputeAlreadyEscalated),
                 absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
+            ],
+        },
+        Scenario {
+            name: "Disputed with a panel, commit window open",
+            setup: panel_commit_open,
+            expected: |w| {
+                let d = w.contract.get_panel_state().unwrap().commit_deadline;
+                disputed_rows(
+                    w,
+                    &[act(
+                        &w.env,
+                        "commit_panel_vote",
+                        AuthParty::PanelArbiter,
+                        at(d),
+                    )],
+                )
+            },
+            advertised: vec![Call::ResolveDispute, Call::CommitVote],
+            absent: vec![
+                absent(Call::RevealVote, Error::PanelRevealNotOpen),
+                absent(Call::TallyPanel, Error::PanelVotingOpen),
+                absent(Call::ArbiterRule, Error::ArbiterNotConfigured),
+                absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
+            ],
+        },
+        Scenario {
+            name: "Disputed with a panel, reveal window open",
+            setup: panel_reveal_open,
+            expected: |w| {
+                let d = w.contract.get_panel_state().unwrap().reveal_deadline;
+                disputed_rows(
+                    w,
+                    &[act(
+                        &w.env,
+                        "reveal_panel_vote",
+                        AuthParty::PanelArbiter,
+                        at(d),
+                    )],
+                )
+            },
+            advertised: vec![Call::ResolveDispute, Call::RevealVote],
+            absent: vec![
+                absent(Call::CommitVote, Error::PanelCommitClosed),
+                absent(Call::TallyPanel, Error::PanelVotingOpen),
+                absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
+            ],
+        },
+        Scenario {
+            name: "Disputed with a panel, ruling reached, dispute deadline passed",
+            setup: panel_ruling_reached,
+            expected: |w| {
+                disputed_rows(w, &[act(&w.env, "tally_panel", AuthParty::Anyone, none())])
+            },
+            advertised: vec![Call::ResolveDispute, Call::TallyPanel],
+            absent: vec![
+                absent(Call::CommitVote, Error::PanelCommitClosed),
+                absent(Call::RevealVote, Error::PanelRevealClosed),
+                absent(Call::ExpireDispute, Error::PanelRulingPending),
+                absent(Call::ConfigurePanel, Error::InvalidState),
             ],
         },
         Scenario {

@@ -36,10 +36,11 @@ use harvestlock_escrow::{
     CommitmentMeta, CoverSet, DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged,
     DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
     EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
-    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
-    ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed,
-    TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
-    YieldLossRealized, YieldRecipient,
+    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, PanelRuled,
+    PanelVoteCommitted, PanelVoteRevealed, Payout, ReceivableAssigned, ReceivableRevoked,
+    RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed, TrancheReclaimed,
+    UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
+    YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -391,6 +392,35 @@ fn every_event_matches_the_committed_snapshot() {
                 arbiter: new_party.clone(),
                 reason: DisputeReason::Payment,
                 outcome: RulingOutcome::SplitFunds,
+                target_status: Status::Settled,
+                coop_amount: 600_000,
+                buyer_amount: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PanelVoteCommitted {
+                arbiter: new_party.clone(),
+                commitment: BytesN::from_array(&env, &[3u8; 32]),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PanelVoteRevealed {
+                arbiter: new_party.clone(),
+                outcome: RulingOutcome::SplitFunds,
+                coop_bps: 2_500,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PanelRuled {
+                reason: DisputeReason::Quantity,
+                outcome: RulingOutcome::SettleAsAttested,
+                votes: 2,
                 target_status: Status::Settled,
                 coop_amount: 600_000,
                 buyer_amount: 400_000,

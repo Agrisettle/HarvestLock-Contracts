@@ -32,6 +32,9 @@ budgets), and [`threat-model.md`](./threat-model.md) (contract risk register).
   pilot with few repeat deals, a single unknown arbiter is economically
   bribable; only an institutional arbiter with external reputational capital
   (`R_ext >> L`) makes single-arbiter mode credible.
+- **A commit-reveal panel now exists in the contract (#442).** The
+  recommendation below is about the pilot and is unchanged: having the
+  mechanism does not solve recruiting and paying the arbiters.
 - **Multi-arbiter panels (`k`-of-`n`) raise the bribery cost `k`-fold**, but
   multiply fee overhead, signing latency, and off-chain recruitment complexity
   beyond what a v1 agricultural pilot can absorb.
@@ -222,6 +225,13 @@ or 3-of-5) where arbiters are drawn from an independent pool:
   tie-breaking vote), which requires commit-reveal voting and slashing for
   incoherent votes — major smart-contract and UX complexity.
 
+**What #442 implements:** commit-reveal voting with a threshold and a strict
+plurality, so nobody can see a pivotal vote to buy before the commit phase
+closes, and a copied commitment can never be opened. It does **not** implement
+fees, bonds or slashing: an arbiter that stays silent loses nothing, and one
+that shares its salt with a briber can prove its vote. `k × V_rep` is therefore
+the bound only when the arbiters have reputations of their own to lose.
+
 **Verdict: Accepted risk for single-arbiter mode, bounded by deal size and
 institutional selection.** On-chain code cannot observe off-chain side
 payments. Single-arbiter mode is economically safe *only* when the chosen
@@ -384,7 +394,7 @@ bond to buyer/cooperative or fold fees into `cooperative_bps`.
 | **No-show risk** | None | Defended economically via `B` + `forfeit_arbiter_bond` | Resilient to `< n - k + 1` no-shows, plus per-arbiter bonds |
 | **Direct fee burden on deal** | `0` (gas only) | `F` (e.g. 0.5–2% of `T`), refunded if settled early | `n × F` (3–5× higher fee or diluted per-arbiter pay) |
 | **Settlement latency** | Immediate on mutual consent; bounded by `W_d` | Up to `W_d + W_r` | Longer (panel formation, commit phase, reveal phase) |
-| **Contract & UX complexity** | Minimal (already built: #443 + #445) | Moderate (already built: #446, opt-in) | High (commit-reveal, slashing, tie-breaking, quorum recovery, multi-signer ops) |
+| **Contract & UX complexity** | Minimal (already built: #443 + #445) | Moderate (already built: #446, opt-in) | Moderate on chain (built: #442, commit-reveal with timeout fallback; no fees, bonds or slashing), high off chain (multi-signer ops) |
 | **PRD §4.5 custody separation** | Fully preserved (no third-party key) | Preserved **iff** HarvestLock does not hold the arbiter key | Preserved if independent pool; hard to staff credibly in v1 pilot |
 
 ---
@@ -421,7 +431,7 @@ bond to buyer/cooperative or fold fees into `cooperative_bps`.
      - Record any `ArbiterBondForfeited` event in the off-chain arbiter
        registry and remove repeat no-show arbiters from future recommendations.
 
-3. **Do not build Option C (Panels) for the pilot:**
+3. **Do not use Option C (Panels) for the pilot,** although #442 built it:
    - Recruiting 3–5 independent, KYB'd, funded, Soroban-signing agricultural
      arbiters per dispute is operationally infeasible in a v1 pilot, and
      multiplying `F` by `3–5×` would erase cooperative margins on typical

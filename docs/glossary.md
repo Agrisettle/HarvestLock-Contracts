@@ -87,6 +87,17 @@ file explains what the code means, not what it does.
 | 54 | `DisallowedDisputeOutcome` | `arbiter_rule` requested a `RulingOutcome` that is not in the allowed outcome set for the active dispute's `DisputeReason`. |
 | 55 | `PredecessorNotSettled` | `initialize_rollover` (or factory `rollover`) was given a `previous_escrow` that is self-referential, uninitialized, unreachable, or not in terminal `Status::Settled`. |
 | 56 | `RolloverPartyMismatch` | `initialize_rollover` (or factory `rollover`) was called with a `buyer` or `cooperative` address that does not match the settled predecessor commitment. |
+| 88 | `DeliveryNotAttested` | A `SettleAsAttested` ruling was requested for a dispute that was not flagged from `Delivered`, so there is no attestation to settle on. |
+| 89 | `NotAPanelArbiter` | The caller-supplied `arbiter` is not on the configured panel. |
+| 90 | `PanelCommitClosed` | `commit_panel_vote` was called after `commit_deadline`. |
+| 91 | `PanelVoteAlreadyCast` | This arbiter already committed (or already revealed) its vote. |
+| 92 | `PanelRevealNotOpen` | `reveal_panel_vote` was called at or before `commit_deadline`. |
+| 93 | `PanelRevealClosed` | `reveal_panel_vote` was called after `reveal_deadline`; the vote does not count. |
+| 94 | `PanelVoteNotCommitted` | `reveal_panel_vote` was called by an arbiter that never committed. |
+| 95 | `PanelCommitmentMismatch` | The revealed vote and salt do not hash to the arbiter's commitment. |
+| 96 | `PanelVotingOpen` | `tally_panel` was called while a vote can still be cast or revealed. |
+| 97 | `PanelNoRuling` | No vote reached the threshold with a strict lead. The dispute ends by agreement or by timeout instead. |
+| 98 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
 
 ---
 
@@ -112,3 +123,4 @@ file explains what the code means, not what it does.
 | `ForfeitToBuyer` | Transitions to `Forfeited` and refunds the current escrow balance to `buyer`. |
 | `DefaultToCooperative` | Transitions to `Defaulted` and sweeps the current escrow balance to `cooperative`. |
 | `SplitFunds` | Transitions to `Settled` and splits the current escrow balance between `cooperative` (`coop_bps / 10_000`) and `buyer` (the remainder). |
+| `SettleAsAttested` | Transitions to `Settled` with exactly the payout `settle` computes from the recorded delivery attestation. Only for a dispute flagged from `Delivered`. |

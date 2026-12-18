@@ -704,6 +704,35 @@ fn assert_all_mutators_blocked(w: &World) {
         w.contract.try_arbiter_rule(&RulingOutcome::Resume, &0),
         Err(Ok(Error::InvalidState))
     );
+    let arbiter = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&w.env);
+    let hash = soroban_sdk::BytesN::from_array(&w.env, &[0; 32]);
+    assert_eq!(
+        w.contract
+            .try_configure_arbiter_panel(&harvestlock_escrow::PanelConfig {
+                arbiters: soroban_sdk::Vec::from_array(&w.env, [arbiter.clone()]),
+                threshold: 1,
+                negotiation_window_secs: 1,
+                commit_window_secs: 1,
+                reveal_window_secs: 1,
+            }),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract.try_commit_panel_vote(&arbiter, &hash),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(
+        w.contract.try_reveal_panel_vote(
+            &arbiter,
+            &harvestlock_escrow::PanelVote {
+                outcome: RulingOutcome::Resume,
+                coop_bps: 0,
+            },
+            &hash
+        ),
+        Err(Ok(Error::InvalidState))
+    );
+    assert_eq!(w.contract.try_tally_panel(), Err(Ok(Error::InvalidState)));
 }
 
 #[test]
@@ -884,6 +913,10 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         "fn configure_arbiter(",
         "fn escalate_dispute(",
         "fn arbiter_rule(",
+        "fn configure_arbiter_panel(",
+        "fn commit_panel_vote(",
+        "fn reveal_panel_vote(",
+        "fn tally_panel(",
         "fn configure_arbitration(",
         "fn fund_arbiter_fee(",
         "fn accept_arbitration(",
