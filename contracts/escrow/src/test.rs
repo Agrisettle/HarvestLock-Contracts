@@ -1140,7 +1140,9 @@ fn oracle_rate_accepts_legacy_fiat_and_dex_wire_configs() {
                 Address::generate(&env),
                 Address::generate(&env),
                 commitment_terms(&env, &Terms::default()),
+                crate::testutils::test_meta(&env),
                 config,
+                None::<PriceIndexConfig>,
             )
                 .into_val(&env),
         );

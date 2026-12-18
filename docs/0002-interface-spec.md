@@ -92,6 +92,21 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view, callable by anyone.*
 
+Choose the provider with `oracle_contract`. Set exactly one asset field.
+The other field can be absent on input or encoded as void.
+
+| Reflector feed | `price_asset` | `stellar_asset` | Argument to `lastprice` |
+| --- | --- | --- | --- |
+| Fiat or CEX | Symbol, e.g. EUR | None | `Other(symbol)` |
+| Stellar DEX | None | Token contract address | `Stellar(address)` |
+
+The Protocol 30 decoder accepts the earlier four-field fiat map. Newly
+encoded maps include both keys. Update Rust struct literals to wrap the
+symbol in `Some` and set `stellar_asset: None` for fiat. Regenerate typed
+clients before using the new interface. Older contracts still require
+their original encoders. Choose a provider whose base matches the intended
+settlement units. Selecting the feed does not convert between bases.
+
 ### 3. `replace_oracle_config`
 
 ```json
@@ -107,7 +122,7 @@ values it reads without renaming a single field.
 }
 ```
 
-*Replaces a broken oracle configuration (#215), e.g. an unreachable oracle contract. Only legal in `Delivered` while `fx_resolved` is false, and only on a commitment that already has an oracle configured. The new config is validated like `initialize`'s (`max_age_secs != 0`). Requires both the buyer's and the cooperative's auth. Emits `OracleConfigReplaced`.*
+*Replaces a broken oracle configuration (#215), e.g. an unreachable oracle contract. Only legal in `Delivered` while `fx_resolved` is false, and only on a commitment that already has an oracle configured. The new config must specify exactly one asset, a positive quote age limit and a denomination in `1..=MAX_DENOMINATED_AMOUNT`. A change of provider or asset clears the old delivery quote and staleness flag. Resolution then reads the new feed. Keeping both preserves the recorded rate. Requires both the buyer's and the cooperative's auth. Emits `OracleConfigReplaced`.*
 
 ### 4. `oracle_rate`
 
@@ -1253,11 +1268,11 @@ values it reads without renaming a single field.
 
 ---
 
-### 47. `get_receivable_view`
+### 74. `get_receivable_view`
 
 ```json
 {
-  "name": "get_receivable",
+  "name": "get_receivable_view",
   "args": [],
   "returns": "Result<Receivable, Error>",
   "errors": ["NotInitialized"],
@@ -1280,7 +1295,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 48. `set_buyer_approval`
+### 75. `set_buyer_approval`
 
 ```json
 {
@@ -1300,7 +1315,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 49. `is_buyer_approved`
+### 76. `is_buyer_approved`
 
 ```json
 {
@@ -1319,7 +1334,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 50. `transfer_buyer`
+### 77. `transfer_buyer`
 
 ```json
 {
@@ -1338,7 +1353,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 51. `set_cover`
+### 78. `set_cover`
 
 ```json
 {
@@ -1357,7 +1372,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 52. `get_cover`
+### 79. `get_cover`
 
 ```json
 {
@@ -1374,7 +1389,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 54. `add_tranche`
+### 80. `add_tranche`
 
 ```json
 {
@@ -1392,7 +1407,7 @@ values it reads without renaming a single field.
 
 *Adds a consented mid-season advance tranche (#440) while the commitment is active (`Locked` through `ReadyForDelivery`) and under `MAX_TRANCHES`. Requires both buyer and cooperative auth. Transfers `bps * total_amount / 10_000` from the buyer into escrow in the same call, opens the tranche's claim window immediately, and returns its 1-based index (3, 4, ...). Emits `TrancheAdded`.*
 
-### 55. `claim_advance`
+### 81. `claim_advance`
 
 ```json
 {
@@ -1409,7 +1424,7 @@ values it reads without renaming a single field.
 
 *Cooperative claims any advance tranche by its 1-based index (1/2 fixed, 3+ added by `add_tranche`), within the inclusive deadline boundary. Requires cooperative auth.*
 
-### 56. `reclaim_advance`
+### 82. `reclaim_advance`
 
 ```json
 {
@@ -1426,20 +1441,16 @@ values it reads without renaming a single field.
 
 *Buyer reclaims any advance tranche by its 1-based index after its claim window has passed unclaimed (strictly after the deadline). Requires buyer auth.*
 
+---
+
 ## Summary
 
-| Total Methods | 56 public methods |
+| Total Methods | 82 public methods |
 |---|---|
-| Auth-gated | 32 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter/lender) |
-| Permissionless | 24 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 19 methods declare a `state_transition`, 13 are read-only views |
-| Error variants | 66 distinct `Error` variants across all methods |
-| Total Methods | 73 public methods |
-|---|---|
-| Auth-gated | 36 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 37 methods are permissionless reads or state transitions that don't require auth |
+| Auth-gated | 42 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 40 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
-| Error variants | 84 distinct `Error` variants across all methods |
+| Error variants | 87 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
