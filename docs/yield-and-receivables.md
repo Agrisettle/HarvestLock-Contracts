@@ -49,7 +49,9 @@ A Blend pool sits behind the adapter: `supply`/`withdraw` map onto Blend's
 `submit` with `Supply`/`Withdraw` requests, and `balance` onto the position's
 bToken balance times the reserve's `b_rate`. Keeping that translation in an
 adapter keeps Blend ABI churn out of an escrow WASM that can never be upgraded
-(threat-model entry 26). The escrow does not trust the adapter:
+(threat-model entry 26). That adapter is `contracts/blend-adapter` (#438); what
+a live pool does differently from the test mock is recorded in
+[`blend-testnet-integration.md`](./blend-testnet-integration.md). The escrow does not trust the adapter:
 
 - **Every amount is measured, never taken from a return value.** A supply
   counts what actually left the escrow's token balance (clamped to the amount
@@ -70,7 +72,8 @@ adapter keeps Blend ABI churn out of an escrow WASM that can never be upgraded
   withdrawn here, so accrued yield stays supplied.
 - **Every terminal path** (`settle`, `cancel`, `expire_remainder_window`,
   `expire_fx_shortfall_window`, `reclaim_on_nondelivery`,
-  `expire_delivery_window`, `resolve_dispute_split`, `arbiter_rule_split`)
+  `expire_delivery_window`, `resolve_dispute_split`, `arbiter_rule_split`, and
+  a terminal `arbiter_rule` or `tally_panel`)
   unwinds the whole position, pays principal by that path's existing formula,
   and then distributes the yield.
 
