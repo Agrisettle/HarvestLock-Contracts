@@ -358,7 +358,8 @@ struct EscalationConfig.negotiation_window_secs: u64
 struct OracleConfig.denominated_amount: i128
 struct OracleConfig.max_age_secs: u64
 struct OracleConfig.oracle_contract: Address
-struct OracleConfig.price_asset: Symbol
+struct OracleConfig.price_asset: Option<Symbol>
+struct OracleConfig.stellar_asset: Option<Address>
 struct OracleRate.price: i128
 struct OracleRate.timestamp: u64
 struct PanelBallot.arbiter: Address

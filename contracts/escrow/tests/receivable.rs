@@ -73,7 +73,8 @@ fn fx_deal_with(terms: Terms, denominated_amount: i128, price: i128) -> World {
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: u64::MAX / 2,
             denominated_amount,
         }),

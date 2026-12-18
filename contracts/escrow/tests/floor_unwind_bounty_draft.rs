@@ -408,7 +408,8 @@ fn floor_price_topup_on_confirm_claim_reclaim_and_fx() {
     };
     let oc = OracleConfig {
         oracle_contract: oracle_id,
-        price_asset: symbol_short!("USD"),
+        price_asset: Some(symbol_short!("USD")),
+        stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: TOTAL_AMOUNT,
     };

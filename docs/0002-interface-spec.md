@@ -92,6 +92,21 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view, callable by anyone.*
 
+Choose the provider with `oracle_contract`. Set exactly one asset field.
+The other field can be absent on input or encoded as void.
+
+| Reflector feed | `price_asset` | `stellar_asset` | Argument to `lastprice` |
+| --- | --- | --- | --- |
+| Fiat or CEX | Symbol, e.g. EUR | None | `Other(symbol)` |
+| Stellar DEX | None | Token contract address | `Stellar(address)` |
+
+The Protocol 30 decoder accepts the earlier four-field fiat map. Newly
+encoded maps include both keys. Update Rust struct literals to wrap the
+symbol in `Some` and set `stellar_asset: None` for fiat. Regenerate typed
+clients before using the new interface. Older contracts still require
+their original encoders. Choose a provider whose base matches the intended
+settlement units. Selecting the feed does not convert between bases.
+
 ### 3. `replace_oracle_config`
 
 ```json
@@ -107,7 +122,7 @@ values it reads without renaming a single field.
 }
 ```
 
-*Replaces a broken oracle configuration (#215), e.g. an unreachable oracle contract. Only legal in `Delivered` while `fx_resolved` is false, and only on a commitment that already has an oracle configured. The new config is validated like `initialize`'s (`max_age_secs != 0`). Requires both the buyer's and the cooperative's auth. Emits `OracleConfigReplaced`.*
+*Replaces a broken oracle configuration (#215), e.g. an unreachable oracle contract. Only legal in `Delivered` while `fx_resolved` is false, and only on a commitment that already has an oracle configured. The new config must specify exactly one asset, a positive quote age limit and a denomination in `1..=MAX_DENOMINATED_AMOUNT`. A change of provider or asset clears the old delivery quote and staleness flag. Resolution then reads the new feed. Keeping both preserves the recorded rate. Requires both the buyer's and the cooperative's auth. Emits `OracleConfigReplaced`.*
 
 ### 4. `oracle_rate`
 
@@ -1487,12 +1502,12 @@ values it reads without renaming a single field.
 
 ## Summary
 
-| Total Methods | 85 public methods |
+| Total Methods | 79 public methods |
 |---|---|
-| Auth-gated | 42 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 43 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
-| Error variants | 95 distinct `Error` variants across all methods |
+| Auth-gated | 39 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 40 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
+| Error variants | 85 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

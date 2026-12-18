@@ -63,7 +63,8 @@ fn test_generate_xdr_fixtures() {
 
     let oracle_config = OracleConfig {
         oracle_contract: oracle_contract.clone(),
-        price_asset: Symbol::new(&env, "GBP"),
+        price_asset: Some(Symbol::new(&env, "GBP")),
+        stellar_asset: None,
         max_age_secs: 300,
         denominated_amount: 500000,
     };
@@ -121,6 +122,20 @@ fn test_generate_xdr_fixtures() {
     write_fixture("initialize_with_oracle.json", &json_with);
 
     // ------------------------------------------------------------------
+    // A DEX config uses a Stellar address rather than a currency symbol.
+    let dex = OracleConfig {
+        oracle_contract: Address::from_str(
+            &env,
+            "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP",
+        ),
+        price_asset: None,
+        stellar_asset: Some(token.clone()),
+        ..oracle_config
+    };
+    let dex_val: Val = dex.into_val(&env);
+    let dex_xdr = to_b64(&ScVal::try_from_val(&env, &dex_val).unwrap());
+    write_fixture("dex_oracle.json", &format!(r#"{{"config":"{}"}}"#, dex_xdr));
+
     // 2. Full initialize argument vector, WITHOUT oracle_config.
     // ------------------------------------------------------------------
     let args_without: [Val; 8] = [

@@ -749,7 +749,8 @@ fn yielding_with_oracle(recipient: YieldRecipient) -> Y {
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: u64::MAX / 4,
             denominated_amount: 1_000_000,
         }),

@@ -99,7 +99,8 @@ impl Fixture {
         mock_oracle::MockOracleClient::new(&env, &oracle_id).set_price(&66_700_000_000, &0);
         let oracle = OracleConfig {
             oracle_contract: oracle_id.clone(),
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             // Big enough to create an FX shortfall after a full delivery, so
             // the fund/expire-shortfall states are reachable.
@@ -540,7 +541,8 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::ReplaceOracleConfig => {
                 let new_config = OracleConfig {
                     oracle_contract: f.oracle_id.clone(),
-                    price_asset: Symbol::new(&f.env, "NGN"),
+                    price_asset: Some(Symbol::new(&f.env, "NGN")),
+                    stellar_asset: None,
                     max_age_secs: args.max_age_secs,
                     denominated_amount: args.denominated_amount,
                 };
