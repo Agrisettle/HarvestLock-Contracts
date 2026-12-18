@@ -521,7 +521,53 @@ hash (columns above), and treat "field absent" as a normal old-instance state
 rather than a corrupt record. `docs/versioning.md` §3 maps hash → version label;
 this file maps hash → shape.
 
-## 14. Maintaining this file
+## 14. Next unreleased — commitment metadata and index-linked band (#455–#458)
+
+**WASM:** not uploaded yet. Supersedes §11's 33-field shape for the next
+build; the next upload records its hash and version label here and in
+CHANGELOG.
+
+**Commitment — 34 fields.** Added:
+
+| field | type | set by |
+| --- | --- | --- |
+| `meta` | `CommitmentMeta` | `initialize` (immutable) |
+
+`CommitmentMeta` — 4 fields, first appearance: `crop: Symbol`,
+`region: Symbol`, `season: u32`, `agreement_hash: BytesN<32>`.
+
+ScMap key order (34 fields): `advance1_bps`, `advance1_claimed`,
+`advance1_deadline`, `advance1_expired`, `advance2_bps`, `advance2_claimed`,
+`advance2_deadline`, `advance2_expired`, `buyer`, `claim_window_secs`,
+`contracted_quantity`, `cooperative`, `created_at`, `delivered_quantity`,
+`delivery_deadline`, `dispute_deadline`, `dispute_pre_status`,
+`fx_adjusted_total`, `fx_quote_stale`, `fx_resolved`, `fx_shortfall_amount`,
+`fx_shortfall_deadline`, `fx_shortfall_funded`, `grade_index`,
+`grade_price_bps`, `meta`, `remainder_deadline`, `remainder_funded`,
+`remainder_window_secs`, `settlement_bps`, `status`, `token`, `total_amount`,
+`warehouse_operator`.
+
+**New stored types (instance storage, not `Commitment` fields):**
+`PriceIndexConfig` — 5 fields: `oracle_contract: Address`,
+`price_asset: Symbol`, `max_age_secs: u64`, `participation_bps: u32`,
+`band_bps: u32`. Stored under `DataKey::PriceIndexConfig` only when
+`initialize` set one. `DataKey::PriceIndexBase` stores an `i128` snapshot at
+`lock` (absent when no index is configured or the quote was stale/missing).
+
+**Read view:** `CommitmentView` schema version bumped `2` → `3` (#456) and
+gains top-level `meta: CommitmentMeta`. `get_commitment` also returns the new
+`meta` field (34 fields).
+
+**Error — 1 added:** `InvalidPriceIndexConfig=49`.
+
+**Event added:** `commitment_created` (`CommitmentCreated { meta }`), emitted
+once by `initialize`.
+
+**Functions added (4):** `get_metadata`, `get_price_index_config`,
+`get_price_index_base`, `claim_all_open_tranches`. `initialize` gains `meta`
+and `price_index_config` arguments.
+
+## 15. Maintaining this file
 
 A new deployment that changes any of these five shapes needs a section here in
 the same PR that adds its CHANGELOG entry: the added fields with types, the new

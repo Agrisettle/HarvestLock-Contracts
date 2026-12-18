@@ -72,6 +72,8 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `remainder_funded` | `AAAADwAAABByZW1haW5kZXJfZnVuZGVk` |
 | `fx_shortfall_funded` | `AAAADwAAABNmeF9zaG9ydGZhbGxfZnVuZGVkAA==` |
 | `buyer_reassigned` | `AAAADwAAABBidXllcl9yZWFzc2lnbmVk` |
+| `buyer_approval_set` | `AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA==` |
+| `cover_set` | `AAAADwAAAAljb3Zlcl9zZXQAAAA=` |
 | `dispute_flagged` | `AAAADwAAAA9kaXNwdXRlX2ZsYWdnZWQA` |
 | `dispute_ended` | `AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA` |
 | `evidence_added` | `AAAADwAAAA5ldmlkZW5jZV9hZGRlZAAA` |
@@ -85,6 +87,9 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
 | `allocation_recorded` | `AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA==` |
 | `oracle_config_replaced` | `AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA=` |
+| `dispute_escalated` | `AAAADwAAABFkaXNwdXRlX2VzY2FsYXRlZAAAAA==` |
+| `dispute_ruled` | `AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA` |
+| `escrow_rolled_over` | `AAAADwAAABJlc2Nyb3dfcm9sbGVkX292ZXIAAA==` |
 
 The `Status` values used by `status_changed` filters are the base64 encodings
 in the table above (`Draft`, `Locked`, `Defaulted`, ... are the values at
@@ -122,13 +127,16 @@ indexed topic you want to narrow.
 
 | Event | Emitted by | When |
 | --- | --- | --- |
-| `status_changed` | every status transition via `set_status` | `lock`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `flag_dispute`, `resolve_dispute`, `resolve_dispute_split`, `arbiter_rule_split`, `expire_dispute_window`, `migrate_to` |
-| `payout` | `settle`, `cancel`, `expire_remainder_window`, `expire_fx_shortfall_window`, `reclaim_on_nondelivery`, `expire_delivery_window`, `resolve_dispute`, `resolve_dispute_split`, `expire_dispute_window`, `arbiter_rule_split`, `forfeit_arbiter_bond` | after each non-zero transfer to a party or arbiter |
+| `commitment_created` | `initialize` | once, carrying the immutable `CommitmentMeta` (#456) |
+| `status_changed` | every status transition via `set_status` | `lock`, `expire_draft`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `migrate_to`, `flag_dispute`, `resolve_dispute`, `resolve_dispute_split`, `arbiter_rule_split`, `expire_dispute_window` |
+| `payout` | `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `resolve_dispute`, `resolve_dispute_split`, `expire_dispute_window`, `arbiter_rule_split`, `forfeit_arbiter_bond` | after each non-zero transfer to a party or arbiter |
 | `tranche_claimed` | `claim_advance_1`, `claim_advance_2` | after the tranche transfer |
 | `tranche_reclaimed` | `reclaim_advance_1`, `reclaim_advance_2` | after the refund transfer |
 | `remainder_funded` | `fund_remainder` | after the second deposit |
 | `fx_shortfall_funded` | `fund_fx_shortfall` | after the FX top-up |
-| `buyer_reassigned` | `reassign_buyer` | after the buyer address changes |
+| `buyer_reassigned` | `reassign_buyer`, `transfer_buyer` | after the buyer address changes |
+| `buyer_approval_set` | `set_buyer_approval` | every time the cooperative approves an address or revokes it |
+| `cover_set` | `set_cover` | every time both parties attach or detach a parametric cover |
 | `dispute_flagged` | `flag_dispute` | after entering `Disputed` |
 | `dispute_ended` | `resolve_dispute`, `expire_dispute_window`, `resolve_dispute_split`, `arbiter_rule_split` | after restoring pre-dispute status or settling into `SettledBySplit` |
 | `evidence_added` | `flag_dispute` (when `evidence_hash` is `Some`), `add_evidence` | after anchoring a 32-byte evidence digest |
@@ -144,11 +152,33 @@ indexed topic you want to narrow.
 | `delivery_confirmed` | `confirm_delivery` | after the operator's attestation |
 | `allocation_recorded` | `set_allocation` | after the ledger is stored |
 | `oracle_config_replaced` | `replace_oracle_config` | after the consented swap |
+| `yield_configured` | `configure_yield` | once in `Draft` (#429) |
+| `yield_distributed` | every terminal path of a yield-configured commitment; `retry_withdrawal` | after yield is paid per `YieldRecipient`, zeros included (#430) |
+| `withdrawal_pending` | tranche claims/reclaims, terminal paths | when part of a payout is queued because the pool could not return funds (#431) |
+| `yield_loss_realized` | terminal paths, `retry_withdrawal` | when the pool reports less than the principal supplied (#431) |
+| `receivable_assigned` | `assign_receivable` | the buyer's notice of the assignment (#432) |
+| `receivable_revoked` | `revoke_receivable` | after the assignment is released (#432) |
+| `dispute_escalated` | `escalate_dispute`, `arbiter_rule` | when escalation after the negotiation window is recorded |
+| `dispute_ruled` | `arbiter_rule` | after the configured arbiter's ruling is applied |
+| `escrow_rolled_over` | `initialize_rollover` (and factory `rollover`/`rollover_into`) | when a new season's commitment links to its settled predecessor |
+| `floor_topup_required` | `confirm_delivery`, `claim_advance_1/2`, `reclaim_advance_1/2` | when a floor-price guarantee requires a buyer top-up (#451) |
+| `floor_topup_funded` | `fund_floor_topup` | after the buyer's floor-price top-up (#451) |
+| `cancelled_with_unwind` | `cancel_with_unwind` | after mutual cancellation with PRD §7 unwind terms (no reputation penalty, #452) |
+| `caller_bounty_paid` | `expire_*_with_bounty`, `expire_floor_topup_window` | after paying a non-zero caller bounty out of a swept expiry balance (#453) |
+| `draft_expired` | `expire_draft` | after closing an unlocked `Draft` past `draft_deadline` (#454) |
 
-`initialize` deliberately emits nothing: a commitment created in `Draft` is an
+`initialize` emits `commitment_created` (carrying `CommitmentMeta`, #456) and
+deliberately emits no `status_changed`: a commitment created in `Draft` is an
 initial state, not a transition into one. A transfer that moves zero tokens
 (the #275 fully-prepaid remainder case) also emits no payout/funding event —
 there was no funding.
+
+### `commitment_created`
+
+Published once by `initialize`. `meta` is the immutable `CommitmentMeta`
+(`crop`, `region`, `season`, `agreement_hash`) fixed when the commitment is
+created. The event name is `commitment_created`; the single data field is
+`meta` in the event's data map.
 
 ---
 
@@ -181,17 +211,29 @@ shortfall refund).
   | --- | --- | --- |
   | `coop_pay` | `settle` | cooperative |
   | `refund` | `settle` | buyer |
-  | `cancel` | `cancel` | buyer |
-  | `exp_rem` | `expire_remainder_window` | cooperative |
-  | `exp_fx` | `expire_fx_shortfall_window` | cooperative |
+  | `cancel` | `cancel`, `cancel_with_unwind` | buyer |
+  | `exp_rem` | `expire_remainder_window`, `expire_remainder_with_bounty` | cooperative |
+  | `exp_flr` | `expire_floor_topup_window` | cooperative |
+  | `exp_fx` | `expire_fx_shortfall_window`, `expire_fx_shortfall_with_bounty` | cooperative |
   | `forfeit` | `reclaim_on_nondelivery` | buyer |
-  | `exp_del` | `expire_delivery_window` | buyer |
+  | `exp_del` | `expire_delivery_window`, `expire_delivery_with_bounty` | buyer |
+  | `ruling` | `arbiter_rule` | cooperative and/or buyer |
   | `spl_coop` | `resolve_dispute_split`, `arbiter_rule_split` | cooperative |
   | `spl_buy` | `resolve_dispute_split`, `arbiter_rule_split` | buyer |
   | `arb_pay` | `arbiter_rule_split` | configured arbiter (fee + returned bond) |
   | `fee_ref` | `resolve_dispute`, `resolve_dispute_split`, `expire_dispute_window`, `forfeit_arbiter_bond` | buyer / cooperative (refunded arbiter fee) |
   | `bond_ret` | `resolve_dispute`, `resolve_dispute_split` | configured arbiter (bond returned on early settlement) |
   | `bond_forf` | `forfeit_arbiter_bond` | buyer / cooperative (50/50 split of forfeited no-show bond) |
+  | `yield` | terminal paths, `retry_withdrawal` | buyer / cooperative (yield share per `YieldRecipient`, #430) |
+  | `adv_claim` | `retry_withdrawal`, later money-moving calls | cooperative (a tranche claim that was queued as pending, #431) |
+  | `adv_recl` | `retry_withdrawal`, later money-moving calls | buyer (a tranche reclaim that was queued as pending, #431) |
+
+  Under a receivable assignment (#432) a cooperative leg (`coop_pay`,
+  `spl_coop`, `exp_rem`, `exp_fx`) is split: the lender's part is emitted first
+  with the **same** reason and `to: lender`. A pending payout keeps its
+  original reason when it is finally paid by `retry_withdrawal`. Supplies to
+  and withdrawals from the pool are visible as the settlement token's own
+  `transfer` events between the escrow and the pool address.
 
 - RPC filter (all): `topics: [["AAAADwAAAAZwYXlvdXQAAA=="]]`
 
@@ -228,8 +270,23 @@ shortfall refund).
 
 - Topics: `[symbol("buyer_reassigned"), previous: Address @topic, new_buyer: Address @topic]`
 - Data: empty map
-- Emitted by `reassign_buyer` after the write. No funds move.
+- Emitted by `reassign_buyer` and `transfer_buyer` after the write. No funds move.
 - RPC filter (all): `topics: [["AAAADwAAABBidXllcl9yZWFzc2lnbmVk"]]`
+
+### `buyer_approval_set`
+
+- Topics: `[symbol("buyer_approval_set"), candidate: Address @topic]`
+- Data: `{ approved: bool }`
+- Emitted by `set_buyer_approval`, including when the value does not change.
+- RPC filter (all): `topics: [["AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA=="]]`
+
+### `cover_set`
+
+- Topics: `[symbol("cover_set")]`
+- Data: `{ cover: Option<Address> }`, where `None` means detached
+- Emitted by `set_cover`. No funds move. The cover contract publishes its own
+  `cover_activated` and `cover_paid`.
+- RPC filter (all): `topics: [["AAAADwAAAAljb3Zlcl9zZXQAAAA="]]`
 
 ### `dispute_flagged`
 
@@ -338,6 +395,76 @@ shortfall refund).
   arguments if needed.
 - RPC filter (all): `topics: [["AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA="]]`
 
+### `dispute_escalated`
+
+- Topics: `[symbol("dispute_escalated"), arbiter: Address @topic, reason: DisputeReason @topic]`
+- Data: `{ escalated_at: u64 }`
+- Emitted by `escalate_dispute` once `now > escalation_deadline`, or
+  automatically by `arbiter_rule` if `escalate_dispute` was not called first.
+- RPC filter (all): `topics: [["AAAADwAAABFkaXNwdXRlX2VzY2FsYXRlZAAAAA=="]]`
+
+### `dispute_ruled`
+
+- Topics: `[symbol("dispute_ruled"), arbiter: Address @topic, reason: DisputeReason @topic]`
+- Data: `{ buyer_amount: i128, coop_amount: i128, outcome: RulingOutcome, target_status: Status }`
+- Emitted by `arbiter_rule` after applying a binding ruling and executing any
+  payout transfers (`buyer_amount + coop_amount == balance` for terminal
+  outcomes, both `0` for `Resume`).
+- RPC filter (all): `topics: [["AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA"]]`
+
+### `escrow_rolled_over`
+
+- Topics: `[symbol("escrow_rolled_over"), previous_escrow: Address @topic, new_escrow: Address @topic]`
+- Data: `{ buyer: Address, cooperative: Address }`
+- Emitted by `initialize_rollover` (and by `FactoryContract::rollover` /
+  `rollover_into`) when a new season's commitment links to its settled
+  predecessor escrow.
+- RPC filter (all): `topics: [["AAAADwAAABJlc2Nyb3dfcm9sbGVkX292ZXIAAA=="]]`
+
+### `floor_topup_required`
+
+- Topics: `[symbol("floor_topup_required")]`
+- Data: `{ amount: i128, deadline: u64 }`
+- Emitted when a non-oracle commitment with `floor_price_per_unit > 0` reaches
+  `Delivered` with resolved tranches and the floor guarantee exceeds the
+  currently escrowed balance (#451).
+
+### `floor_topup_funded`
+
+- Topics: `[symbol("floor_topup_funded")]`
+- Data: `{ from: Address, amount: i128 }`
+- Emitted by `fund_floor_topup` after the buyer transfers the floor-price top-up
+  into escrow (#451).
+
+### `cancelled_with_unwind`
+
+- Topics: `[symbol("cancelled_with_unwind")]`
+- Data: `{ unwind: UnwindTerms, claimed_advances: i128, returned_escrow: i128 }`
+- Emitted by `cancel_with_unwind` after mutual cancellation with the PRD §7
+  defined unwind schedule (`Forgiven`, `OffsetAgainstSuccessor(Address)`, or
+  `RepaidByDate(u64)`) (#452). Off-chain reputation indexers treat this outcome
+  as **no penalty** to either party (same as `cancel`).
+
+### `caller_bounty_paid`
+
+- Topics: `[symbol("caller_bounty_paid"), reason: Symbol @topic]`
+- Data: `{ caller: Address, amount: i128 }`
+- Emitted by `expire_remainder_with_bounty`,
+  `expire_fx_shortfall_with_bounty`, `expire_delivery_with_bounty`,
+  and `expire_floor_topup_window` when `caller_bounty_bps > 0` and a non-zero
+  bounty is transferred to `caller` out of the swept balance (#453). `reason`
+  matches the companion `payout` event (`exp_rem`, `exp_fx`, `exp_del`,
+  `exp_flr`). Not emitted when `caller_bounty_bps == 0` or the computed bounty
+  is zero.
+
+### `draft_expired`
+
+- Topics: `[symbol("draft_expired")]`
+- Data: `{ draft_deadline: u64, allocation_released: bool }`
+- Emitted by `expire_draft` when an unlocked `Draft` commitment is closed
+  strictly after `draft_deadline` (#454). `allocation_released` is `true` if a
+  pre-lock `DataKey::Allocation` persistent entry was removed.
+
 ---
 
 ## Reading the stream
@@ -373,3 +500,36 @@ Two notes for indexers:
    [versioning.md](./versioning.md) §2.2, label the deployment MINOR
    **BREAKING**.
 4. Commit the snapshot change in the same PR as the Rust change.
+
+### `yield_configured`
+
+- Topics: `[symbol("yield_configured"), pool: Address @topic]`
+- Data: `{ loss_bearer: LossBearer, max_utilisation_bps: u32, recipient: YieldRecipient }`
+
+### `yield_distributed`
+
+- Topics: `[symbol("yield_distributed")]`
+- Data: `{ buyer_amount: i128, cooperative_amount: i128, recipient: YieldRecipient, total: i128 }`
+- `buyer_amount + cooperative_amount == total`. Emitted on every terminal path
+  of a yield-configured commitment, with zeros if nothing is distributable yet.
+
+### `withdrawal_pending`
+
+- Topics: `[symbol("withdrawal_pending"), reason: Symbol @topic]`
+- Data: `{ amount: i128, to: Address }`
+- `amount` is the part of the payout that was queued, not the whole payout.
+
+### `yield_loss_realized`
+
+- Topics: `[symbol("yield_loss_realized")]`
+- Data: `{ bearer: LossBearer, loss: i128, unabsorbed: i128 }`
+
+### `receivable_assigned`
+
+- Topics: `[symbol("receivable_assigned"), cooperative: Address @topic, lender: Address @topic]`
+- Data: `{ amount_cap: i128 }`
+
+### `receivable_revoked`
+
+- Topics: `[symbol("receivable_revoked"), cooperative: Address @topic, lender: Address @topic]`
+- Data: `{ paid: i128 }`

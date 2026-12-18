@@ -1635,3 +1635,78 @@ advance tranches, a real fairness bug in `settle` caught and fixed
 during self-audit, reentrancy-hardened transfer ordering, 24 passing
 tests at the time. Update the date/context here when you next touch
 this repo.*
+
+*Last updated: 17 Dec 2026 — #433 (`get_receivable_view`), #434 (the buyer
+position as a token) and #435 (parametric cover). All additive: a commitment
+that uses none of them behaves as before. **No workflow files touched.***
+
+- **#433 — what a lender can expect.** `get_receivable_view()` returns
+  `Receivable { min, max, settled, assigned_to, at_risk_reasons }`. `min` and
+  `max` are the extremes of what the cooperative can *still* be paid over
+  every terminal status reachable at the current ledger time; `settled` is
+  what it already has. Decisions behind the shape:
+  - Before `Delivered`, `min` is always 0. `cancel` and the two
+    non-delivery paths return the escrow to the buyer, and a claim window
+    that is open now can still be missed.
+  - `max` is an `Option`. With an oracle configured and unresolved, the
+    buyer's top-up has no ceiling this contract can know, and reporting the
+    escrowed amount would understate a real payout.
+  - `assigned_to` is always `None`. #432 (assign the receivable to a lender)
+    is not built; the field is there so adding it does not change the shape.
+  - It reads storage only, never the token balance, so tokens sent in outside
+    the entry points are not counted even though a sweep would pay them out.
+  - The payout arithmetic repeats `settle`'s instead of sharing it, because
+    `settle` works from the live balance. `tests/receivable.rs` is what keeps
+    the two equal: it compares the bounds with real balances at every stage,
+    and a property test does the same over random call orders.
+- **#434 — the buyer position as a transferable token.** Two parts:
+  - In the escrow, `set_buyer_approval` (cooperative) maintains an allow-list
+    in persistent storage and `transfer_buyer` moves the position to an
+    address on it. It shares `replace_buyer` with `reassign_buyer`, so both
+    routes have the same effect and event. `Error::BuyerNotApproved = 49`.
+  - `contracts/position` is the token: one contract and one `TOKEN_ID` per
+    escrow. It stores only the escrow's address. `owner_of` reads
+    `Commitment::buyer`, so "the buyer equals the token owner" needs no
+    synchronisation and also holds after a direct `reassign_buyer`.
+  - The incoming buyer still signs. #434 asks to replace the *cooperative's*
+    live signature; the reason `reassign_buyer` asks for the third one
+    (nobody is handed an obligation they did not accept) is unaffected.
+  - `set_buyer_approval` is legal while `Disputed`, `transfer_buyer` is not.
+    `expire_dispute_window` is permissionless, so a cooperative that had to
+    wait for the freeze to end could lose the race to revoke.
+  - Not included: `approve`/`transfer_from`. The escrow needs the buyer's own
+    signature, so an operator could not complete a transfer anyway.
+
+- **#435 — parametric drought cover.** `contracts/cover` holds one escrow's
+  cover; `docs/parametric-cover.md` has the payouts and limits. Decisions:
+  - **The pool is not in the escrow.** `settle`, `cancel` and both sweeps pay
+    out `balance()`, so cover money held there would go to the wrong party.
+  - **The terms are the cover's, not `CommitmentTerms`'.** Adding them to
+    `initialize` would break every caller and the factory for an optional
+    feature. `set_cover` records an address both parties sign.
+  - **`lock` fails without the agreed cover.** Otherwise a buyer could skip
+    the premium and leave the cooperative unprotected without noticing.
+  - **The coverage is deposited in full before `lock`,** and the provider
+    cannot withdraw while a claim is possible.
+  - **Readings from before `season_end` never pay.** A cumulative index is
+    below any threshold early in the season; freshness alone would not catch
+    that.
+  - **Still open: #436, who funds cover.** `provider` is only an address, so
+    the code does not settle that question. It needs an answer, and a real
+    index oracle, before any use with real money.
+
+
+---
+
+## Session 2026-12-17 — PR #499 conflict resolution (#455–#458)
+
+Rebased the four feature fixes onto upstream `main` (`7633564`) to clear the
+PR #499 merge conflict. `initialize` now takes `meta` and optional
+`price_index_config`; `Commitment`/`CommitmentView` (schema v3) carry `meta`;
+`Error::InvalidPriceIndexConfig=49`; new views `get_metadata`,
+`get_price_index_config`, `get_price_index_base`; new batch claim
+`claim_all_open_tranches`. Unit tests (`cargo test --lib`, 263 passed, 1
+ignored) and static guards (`check_interface_spec.sh`, `check_auth_docs.sh`,
+`check_error_discriminants.sh`) pass. Remaining before merge: full integration
+suite, regenerate `contracts/escrow/interface.snapshot` and TS bindings/XDR
+fixtures with stellar-cli, and capture the #458 zero-XLM testnet transcript.

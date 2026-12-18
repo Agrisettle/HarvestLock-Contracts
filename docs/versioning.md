@@ -114,12 +114,15 @@ storage struct `Commitment` itself, so adding a field for a storage reason is
 silently an ABI change for every indexer. `get_commitment_view` returns
 `CommitmentView` instead, with:
 
-- an explicit `schema_version` (currently `2`, mirroring
+- an explicit `schema_version` (currently `3`, mirroring
   `COMMITMENT_VIEW_SCHEMA_VERSION` in `lib.rs`). Version `2` is #270:
   `terms.delivery_deadline` became the agreed `terms.delivery_window_secs`,
   making `terms` the very same `CommitmentTerms` type `initialize` accepts;
   version-1 readers recompute the absolute deadline as
-  `created_at + terms.delivery_window_secs`. No other field moved;
+  `created_at + terms.delivery_window_secs`. No other field moved. Version
+  `3` is #456: adds the top-level `meta` (`CommitmentMeta`) field, the
+  immutable crop/region/season/agreement-hash descriptor. Every existing
+  field keeps its name and meaning;
 - semantic sub-structs — `parties`, `terms`, `tranches`, `funding`,
   `delivery`, `fx`, `dispute` — instead of storage order;
 - a documented stability promise: fields are only added, removed, renamed, or

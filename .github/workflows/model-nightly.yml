@@ -1,0 +1,107 @@
+# Nightly differential test of the independent model vs a deployed contract
+# (issue #475).
+#
+# ⚠️ NOT YET VALIDATED. This workflow and the harness it runs
+# (tools/model-ts/harness/differential.ts) were authored without a Stellar
+# network available, so the deploy/invoke/decode details below are a first draft
+# that the first real run is expected to correct. The model's own unit tests
+# (the `model-ts` job in test.yml) ARE validated and gate every push; this job
+# is the next layer and is intentionally scheduled, not on the PR path, so a
+# flaky bring-up never blocks merges.
+#
+# The job: start a stellar/quickstart standalone network, build + deploy the
+# escrow with short time windows, fund the three party accounts, then drive the
+# same action sequence through the model and the live contract and assert they
+# agree on success/failure, status, and balances.
+
+name: model-nightly
+
+on:
+  schedule:
+    # 03:17 UTC daily — an odd minute to avoid the top-of-hour runner crush.
+    - cron: "17 3 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  differential:
+    name: model vs deployed contract
+    runs-on: ubuntu-latest
+    # Don't let a bring-up hang eat the whole runner budget.
+    timeout-minutes: 30
+    services:
+      # Standalone quickstart with the RPC enabled. Pin this to a specific
+      # digest (stellar/quickstart:testnet@sha256:...) on first bring-up so a
+      # surprise image change is a reviewable bump, matching the build-wasm
+      # job's reasoning in test.yml. Left as a floating tag until then.
+      quickstart:
+        image: stellar/quickstart:testnet
+        ports:
+          - 8000:8000
+        options: >-
+          --health-cmd "curl -sf http://localhost:8000/soroban/rpc || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      RPC_URL: http://localhost:8000/soroban/rpc
+      NETWORK_PASSPHRASE: "Standalone Network ; February 2017"
+      # Short windows so the harness's wall-clock waits stay bounded.
+      CLAIM_WINDOW_SECS: "30"
+      REMAINDER_WINDOW_SECS: "60"
+      DELIVERY_WINDOW_SECS: "300"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Install stellar-cli native deps
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config
+
+      - name: Install Stellar CLI
+        run: cargo install --locked stellar-cli
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+
+      - name: Wait for the network to be healthy
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf "$RPC_URL" >/dev/null 2>&1; then echo "RPC up"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::quickstart RPC never became healthy"; exit 1
+
+      # ⚠️ BRING-UP TODO (unvalidated): the exact deploy + account-funding +
+      # constructor-argument wiring depends on the contract's actual
+      # constructor/init signature and on friendbot/root-account funding on the
+      # standalone network. Expected to be filled in and corrected by the first
+      # green run. Kept as an explicit, failing-loud placeholder rather than a
+      # guess that looks authoritative.
+      - name: Build, deploy, fund, and export harness env
+        run: |
+          set -euo pipefail
+          echo "::group::deploy"
+          stellar contract build --locked
+          # The following are the intended steps; the precise flags/keys are to
+          # be confirmed against the deployed contract on first run:
+          #   - create + fund BUYER / COOP / OPERATOR identities
+          #   - deploy the SEP-41 settlement token, mint to the buyer
+          #   - deploy the escrow and initialize the deal with the short windows
+          #   - export CONTRACT_ID / *_SECRET to $GITHUB_ENV for the harness
+          echo "::error::model-nightly deploy wiring is not yet validated — see the step comment and tools/model-ts/README.md"
+          exit 1
+          echo "::endgroup::"
+
+      - name: Run the differential harness
+        run: |
+          cd tools/model-ts
+          npm ci
+          npm run harness

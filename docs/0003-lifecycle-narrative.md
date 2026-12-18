@@ -320,6 +320,53 @@ If a dispute arises mid-deal:
 
 - Status restores to the pre-dispute state.
 
+### 12. Worked Example — Farmer Floor Price (#451)
+
+When a buyer and cooperative agree to a **floor price per unit** (`floor_price_per_unit > 0` in `CommitmentTerms`, expressed in the settlement token's smallest units), settlement guarantees that the cooperative receives at least `floor_price_per_unit × delivered_quantity` (capped at `total_amount`), even if a low attested grade or adverse FX move would otherwise push the payout below the floor.
+
+**Deal parameters (non-FX example):**
+
+| Field | Value |
+|---|---|
+| `total_amount` | `1,000,000` |
+| `advance1_bps` / `advance2_bps` | `1,500` (15%) / `2,000` (20%) → deposit `350,000`, remainder `650,000` |
+| `contracted_quantity` | `1,000` kg (implied full unit price = `1,000` units/kg) |
+| `grade_price_bps` | `[10_000, 9_000, 5_000]` (A = 100%, B = 90%, C = 50%) |
+| `floor_price_per_unit` | `700` units/kg |
+
+**Case A — Full delivery at Grade C (floor beats grade adjustment, no top-up needed):**
+
+1. Buyer locks deposit (`350,000`), cooperative claims both advances (`150,000 + 200,000 = 350,000`), buyer funds remainder (`650,000`). Escrow holds `650,000`.
+2. Warehouse operator calls `confirm_delivery(delivered_quantity = 1_000, grade_index = 2)` (Grade C = `5_000` bps):
+   - Grade-adjusted total = `1,000,000 × 5,000 / 10,000 = 500,000`.
+   - Floor total = `min(700 × 1,000, 1,000,000) = 700,000`.
+   - Effective `adjusted_total = max(500,000, 700,000) = 700,000`.
+   - `owed_from_remainder = 700,000 - 350,000 = 350,000 <= 650,000` (escrow balance) → no top-up required (`floor_topup_amount = 0`).
+3. Anyone calls `settle()`:
+   - Cooperative receives `350,000` from escrow (`350,000` claimed + `350,000` settled = **`700,000`** total — `200,000` more than the unfloored Grade C payout of `500,000`).
+   - Buyer receives `650,000 - 350,000 = 300,000` refund.
+   - Final contract balance = `0`. Conservation: `700,000 + 300,000 = 1,000,000`.
+
+**Case B — Partial delivery at Grade C (`delivered_quantity = 500` kg):**
+
+- `settlement_bps = (500 / 1,000) × 5,000 = 2,500` → grade-adjusted total = `250,000`.
+- Floor total = `min(700 × 500, 1,000,000) = 350,000`.
+- Effective `adjusted_total = max(250,000, 350,000) = 350,000`.
+- Since the cooperative already claimed `350,000` in advances, `owed_from_remainder = 0`; the cooperative keeps `350,000` and the buyer receives the full `650,000` remainder back.
+
+**Case C — Floor top-up window when an advance tranche was reclaimed:**
+
+Suppose instead `floor_price_per_unit = 900`, the cooperative missed advance 1's claim window so the buyer reclaimed `150,000` (`reclaim_advance_1`), the cooperative claimed advance 2 (`200,000`), and the buyer funded the `650,000` remainder (`escrow balance = 650,000`, `claimed_by_coop = 200,000`):
+
+1. `confirm_delivery(delivered_quantity = 1_000, grade_index = 2)` computes `floor_total = 900,000` and `floor_owed = 900,000 - 200,000 = 700,000 > 650,000` (escrow balance).
+2. The contract records `floor_topup_amount = 50,000`, sets `floor_topup_deadline = now + remainder_window_secs`, and emits `FloorTopupRequired`. `settle()` refuses with `FloorTopupUnfunded` until the top-up is paid.
+3. Buyer calls `fund_floor_topup()` within the window (`now <= floor_topup_deadline`), transferring `50,000` into escrow (bringing balance to `700,000`). If the buyer misses the deadline, anyone may call `expire_floor_topup_window` strictly after `floor_topup_deadline` to default the buyer and sweep escrow to the cooperative.
+4. `settle()` pays `700,000` to the cooperative (`200,000 + 700,000 = 900,000` total) and `0` to the buyer. Net buyer outlay: `350,000 - 150,000 + 650,000 + 50,000 = 900,000`.
+
+**Case D — Oracle/FX deal with floor price:**
+
+On an oracle-configured commitment, `resolve_fx_shortfall` applies `fx_adjusted_total = max(fx_converted, min(floor_price_per_unit × delivered_quantity, total_amount))`. If an adverse FX move drops `fx_converted` below the floor, the floor protects the cooperative; if a favourable FX move pushes `fx_converted` above the floor (even above `total_amount`), the full FX obligation applies and the buyer tops up via `fund_fx_shortfall`.
+
 ## Summary of State Transitions
 
 ```

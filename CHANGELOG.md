@@ -30,7 +30,7 @@ anything that depends on one still existing.
   arbiter while a bond is held). There is still no upgrade function.
 - Versioned state snapshot (#468): `CommitmentSnapshot` version 1 with
   `export_snapshot` / `import_snapshot`, strict validation on import and six new
-  `Error` variants (60–65). Pinned fixtures for every status live in
+  `Error` variants (88–93). Pinned fixtures for every status live in
   `contracts/escrow/tests/fixtures/snapshot_v1/`.
 - Factory deprecation list (#469): `deprecate_wasm`, `is_deprecated`, a guardian
   set by the new factory constructor, and `FactoryError::WasmDeprecated` from
@@ -45,6 +45,19 @@ anything that depends on one still existing.
 - `Status` gains `Migrated`, a terminal status; `Status` is name-encoded, so
   existing values keep their meaning. Readers that enumerate statuses should
   handle it.
+
+**Yield-bearing escrow and receivable financing (#429, #430, #431, #432)** —
+new opt-in entry points `configure_yield`, `retry_withdrawal`,
+`assign_receivable`, `revoke_receivable` and views `get_yield_config`,
+`get_yield_state`, `get_receivable`; new error variants 60–87; new events
+`yield_configured`, `yield_distributed`, `withdrawal_pending`,
+`yield_loss_realized`, `receivable_assigned`, `receivable_revoked`; new
+`AuthParty::CooperativeAndLender`. `claim_advance_*` / `reclaim_advance_*` now
+refuse `SettledBySplit` with `InvalidState` (before, they trapped at the token
+layer). Nothing changes for a commitment that uses neither feature. MINOR per
+docs/versioning.md §2 (additive). Design: `docs/yield-and-receivables.md`.
+**The release WASM (149,302 bytes) exceeds the 131,072-byte network
+contract-size cap**; see that doc's §8 before any deployment.
 
 Changes since Deployment 10, none of which uploaded a new WASM: auth-model
 scrutiny of the staged multi-party flow (#138–#141, which surfaced and fixed a
@@ -217,6 +230,63 @@ reassignment test (#273) proves that swapping the buyer before `lock`
 charges the **new** buyer's wallet, leaves the outgoing buyer's balance
 untouched, refuses the outgoing buyer's signature for `lock`, and pays
 both refund paths (`cancel`, `reclaim_on_nondelivery`) to the new buyer.
+
+`get_receivable_view` (#433, additive) reports what the cooperative has already
+been paid and the least and most it can still receive, with the reasons the
+payment is uncertain, so a lender can price it. The bounds are the extremes
+over every terminal status still reachable: `min` is always zero before
+delivery is attested, and `max` is `None` while an unresolved FX rate decides
+the amount. While a dispute is open the range also covers every split
+`resolve_dispute_split` or the arbiter could make of the escrow. `assigned_to`
+is always `None` until #432 adds assignment.
+`tests/receivable.rs` drives each lifecycle stage to its worst and best real
+outcome and compares the balances with the bounds.
+
+The buyer position can be held and moved as a token (#434, additive). The
+cooperative approves addresses ahead of time with `set_buyer_approval`
+(event `buyer_approval_set`, view `is_buyer_approved`), and `transfer_buyer`
+moves the position to an approved one with the outgoing and incoming buyers'
+signatures only; anyone else is refused with `BuyerNotApproved`. The new
+`contracts/position` crate is a one-token contract per escrow whose owner is
+read from the escrow's `buyer`, so the two cannot disagree. `reassign_buyer`
+is unchanged.
+
+A commitment can carry parametric drought cover (#435, additive). The new
+`contracts/cover` crate is a pre-funded pool per escrow that pays the buyer
+and the cooperative, in an agreed split, when an index oracle reports a final
+season value at or below a threshold; `claim_cover` is permissionless. The
+escrow gains `set_cover` (both parties, `Draft` only, event `cover_set`) and
+`get_cover`. With a cover attached, `lock` also pays its premium from the
+buyer and fails with `CoverNotActivated` if it cannot come into force. Without
+one, nothing changes. Payouts and limits: `docs/parametric-cover.md`.
+
+### Added — commitment metadata, index-linked band, batch claims, sponsored claims (#455–#458)
+
+- **#456 — commitment metadata:** `initialize` takes a `CommitmentMeta`
+  (`crop`, `region`, `season`, `agreement_hash`) stored on `Commitment` and
+  exposed as top-level `meta` in `CommitmentView` (schema version `2` → `3`),
+  through the new `get_metadata` view, and in the new `commitment_created`
+  event. `initialize` now emits that event instead of emitting no event.
+- **#455 — index-linked settlement band:** `initialize` accepts an optional
+  `PriceIndexConfig` (`oracle_contract`, `price_asset`, `max_age_secs`,
+  `participation_bps`, `band_bps`), validated at creation and rejected with the
+  new `Error::InvalidPriceIndexConfig=49`. `lock` snapshots the index base
+  (`get_price_index_base` / `get_price_index_config` views); `settle` applies a
+  checked, band-clamped adjustment and falls back to the fixed price when the
+  index quote is stale or missing.
+- **#457 — `claim_all_open_tranches`:** cooperative-gated batch claim for every
+  open, unclaimed tranche, reusing the individual claim guards. Atomic: a bad
+  tranche reverts the batch.
+- **#458 — sponsored member claims:** `scripts/fee-bump-submit.mjs` allows
+  `claim_advance_2` and `claim_all_open_tranches`; `docs/trustline-prerequisites.md`
+  documents sponsored reserves, relayer fee-bumping, per-member abuse limits,
+  and the zero-XLM testnet transcript procedure. The claim methods require only
+  the cooperative's auth, never a sponsor's.
+
+The public interface grows from 36 to 40 methods. The `interface.snapshot`,
+TypeScript bindings and XDR fixtures still need regeneration with a fresh
+`stellar contract build` / `stellar contract bindings`; no live testnet
+transcript for #458 was captured in this environment.
 
 ## [Deployment 11] — 2026-10-20
 

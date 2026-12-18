@@ -89,6 +89,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "caller_bounty_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "claim_window_secs"
                       },
                       "val": {
@@ -109,6 +117,22 @@
                       },
                       "val": {
                         "u64": "10368000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "draft_expiry_secs"
+                      },
+                      "val": {
+                        "u64": "0"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "floor_price_per_unit"
+                      },
+                      "val": {
+                        "i128": "0"
                       }
                     },
                     {
@@ -147,6 +171,43 @@
                     }
                   ]
                 },
+                {
+                  "map": [
+                    {
+                      "key": {
+                        "symbol": "agreement_hash"
+                      },
+                      "val": {
+                        "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "crop"
+                      },
+                      "val": {
+                        "symbol": "MAIZE"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "region"
+                      },
+                      "val": {
+                        "symbol": "KADUNA"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "season"
+                      },
+                      "val": {
+                        "u32": 2026
+                      }
+                    }
+                  ]
+                },
+                "void",
                 "void"
               ]
             }
@@ -292,11 +353,7 @@
                             "symbol": "arbiter_config"
                           },
                           "val": {
-                            "vec": [
-                              {
-                                "symbol": "Absent"
-                              }
-                            ]
+                            "vec": []
                           }
                         },
                         {
@@ -448,6 +505,14 @@
                               },
                               {
                                 "key": {
+                                  "symbol": "caller_bounty_bps"
+                                },
+                                "val": {
+                                  "u32": 0
+                                }
+                              },
+                              {
+                                "key": {
                                   "symbol": "claim_window_secs"
                                 },
                                 "val": {
@@ -520,6 +585,46 @@
                                       "symbol": "CheckpointPassed"
                                     }
                                   ]
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "draft_deadline"
+                                },
+                                "val": {
+                                  "u64": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_price_per_unit"
+                                },
+                                "val": {
+                                  "i128": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_amount"
+                                },
+                                "val": {
+                                  "i128": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_deadline"
+                                },
+                                "val": {
+                                  "u64": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_funded"
+                                },
+                                "val": {
+                                  "bool": false
                                 }
                               },
                               {
@@ -611,6 +716,53 @@
                                     }
                                   ]
                                 }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "meta"
+                                },
+                                "val": {
+                                  "map": [
+                                    {
+                                      "key": {
+                                        "symbol": "agreement_hash"
+                                      },
+                                      "val": {
+                                        "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "crop"
+                                      },
+                                      "val": {
+                                        "symbol": "MAIZE"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "region"
+                                      },
+                                      "val": {
+                                        "symbol": "KADUNA"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "season"
+                                      },
+                                      "val": {
+                                        "u32": 2026
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "previous_escrow"
+                                },
+                                "val": "void"
                               },
                               {
                                 "key": {
@@ -733,11 +885,7 @@
                             "symbol": "oracle_config"
                           },
                           "val": {
-                            "vec": [
-                              {
-                                "symbol": "Absent"
-                              }
-                            ]
+                            "vec": []
                           }
                         },
                         {
@@ -800,11 +948,7 @@
                             "symbol": "arbiter_config"
                           },
                           "val": {
-                            "vec": [
-                              {
-                                "symbol": "Absent"
-                              }
-                            ]
+                            "vec": []
                           }
                         },
                         {
@@ -956,6 +1100,14 @@
                               },
                               {
                                 "key": {
+                                  "symbol": "caller_bounty_bps"
+                                },
+                                "val": {
+                                  "u32": 0
+                                }
+                              },
+                              {
+                                "key": {
                                   "symbol": "claim_window_secs"
                                 },
                                 "val": {
@@ -1028,6 +1180,46 @@
                                       "symbol": "CheckpointPassed"
                                     }
                                   ]
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "draft_deadline"
+                                },
+                                "val": {
+                                  "u64": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_price_per_unit"
+                                },
+                                "val": {
+                                  "i128": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_amount"
+                                },
+                                "val": {
+                                  "i128": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_deadline"
+                                },
+                                "val": {
+                                  "u64": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_funded"
+                                },
+                                "val": {
+                                  "bool": false
                                 }
                               },
                               {
@@ -1119,6 +1311,53 @@
                                     }
                                   ]
                                 }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "meta"
+                                },
+                                "val": {
+                                  "map": [
+                                    {
+                                      "key": {
+                                        "symbol": "agreement_hash"
+                                      },
+                                      "val": {
+                                        "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "crop"
+                                      },
+                                      "val": {
+                                        "symbol": "MAIZE"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "region"
+                                      },
+                                      "val": {
+                                        "symbol": "KADUNA"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "season"
+                                      },
+                                      "val": {
+                                        "u32": 2026
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "previous_escrow"
+                                },
+                                "val": "void"
                               },
                               {
                                 "key": {
@@ -1241,11 +1480,7 @@
                             "symbol": "oracle_config"
                           },
                           "val": {
-                            "vec": [
-                              {
-                                "symbol": "Absent"
-                              }
-                            ]
+                            "vec": []
                           }
                         },
                         {
@@ -1308,11 +1543,7 @@
                             "symbol": "arbiter_config"
                           },
                           "val": {
-                            "vec": [
-                              {
-                                "symbol": "Absent"
-                              }
-                            ]
+                            "vec": []
                           }
                         },
                         {
@@ -1464,6 +1695,14 @@
                               },
                               {
                                 "key": {
+                                  "symbol": "caller_bounty_bps"
+                                },
+                                "val": {
+                                  "u32": 0
+                                }
+                              },
+                              {
+                                "key": {
                                   "symbol": "claim_window_secs"
                                 },
                                 "val": {
@@ -1536,6 +1775,46 @@
                                       "symbol": "CheckpointPassed"
                                     }
                                   ]
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "draft_deadline"
+                                },
+                                "val": {
+                                  "u64": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_price_per_unit"
+                                },
+                                "val": {
+                                  "i128": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_amount"
+                                },
+                                "val": {
+                                  "i128": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_deadline"
+                                },
+                                "val": {
+                                  "u64": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "floor_topup_funded"
+                                },
+                                "val": {
+                                  "bool": false
                                 }
                               },
                               {
@@ -1627,6 +1906,53 @@
                                     }
                                   ]
                                 }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "meta"
+                                },
+                                "val": {
+                                  "map": [
+                                    {
+                                      "key": {
+                                        "symbol": "agreement_hash"
+                                      },
+                                      "val": {
+                                        "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "crop"
+                                      },
+                                      "val": {
+                                        "symbol": "MAIZE"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "region"
+                                      },
+                                      "val": {
+                                        "symbol": "KADUNA"
+                                      }
+                                    },
+                                    {
+                                      "key": {
+                                        "symbol": "season"
+                                      },
+                                      "val": {
+                                        "u32": 2026
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "previous_escrow"
+                                },
+                                "val": "void"
                               },
                               {
                                 "key": {
@@ -1749,11 +2075,7 @@
                             "symbol": "oracle_config"
                           },
                           "val": {
-                            "vec": [
-                              {
-                                "symbol": "Absent"
-                              }
-                            ]
+                            "vec": []
                           }
                         },
                         {
@@ -2283,6 +2605,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "caller_bounty_bps"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "claim_window_secs"
                             },
                             "val": {
@@ -2355,6 +2685,46 @@
                                   "symbol": "Draft"
                                 }
                               ]
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "draft_deadline"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_price_per_unit"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_amount"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_deadline"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_funded"
+                            },
+                            "val": {
+                              "bool": false
                             }
                           },
                           {
@@ -2449,6 +2819,53 @@
                           },
                           {
                             "key": {
+                              "symbol": "meta"
+                            },
+                            "val": {
+                              "map": [
+                                {
+                                  "key": {
+                                    "symbol": "agreement_hash"
+                                  },
+                                  "val": {
+                                    "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "crop"
+                                  },
+                                  "val": {
+                                    "symbol": "MAIZE"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "region"
+                                  },
+                                  "val": {
+                                    "symbol": "KADUNA"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "season"
+                                  },
+                                  "val": {
+                                    "u32": 2026
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "previous_escrow"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "remainder_deadline"
                             },
                             "val": {
@@ -2522,6 +2939,47 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "DisputeContext"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "escalated"
+                            },
+                            "val": {
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "escalation_deadline"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "reason"
+                            },
+                            "val": {
+                              "vec": [
+                                {
+                                  "symbol": "Other"
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "DisputeEvidence"
                           }
                         ]
@@ -2557,18 +3015,6 @@
                             ]
                           }
                         ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "MigratedTo"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                       }
                     }
                   ]
@@ -2679,6 +3125,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "caller_bounty_bps"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "claim_window_secs"
                             },
                             "val": {
@@ -2751,6 +3205,46 @@
                                   "symbol": "Draft"
                                 }
                               ]
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "draft_deadline"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_price_per_unit"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_amount"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_deadline"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_funded"
+                            },
+                            "val": {
+                              "bool": false
                             }
                           },
                           {
@@ -2842,6 +3336,53 @@
                                 }
                               ]
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "meta"
+                            },
+                            "val": {
+                              "map": [
+                                {
+                                  "key": {
+                                    "symbol": "agreement_hash"
+                                  },
+                                  "val": {
+                                    "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "crop"
+                                  },
+                                  "val": {
+                                    "symbol": "MAIZE"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "region"
+                                  },
+                                  "val": {
+                                    "symbol": "KADUNA"
+                                  }
+                                },
+                                {
+                                  "key": {
+                                    "symbol": "season"
+                                  },
+                                  "val": {
+                                    "u32": 2026
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "previous_escrow"
+                            },
+                            "val": "void"
                           },
                           {
                             "key": {
@@ -2953,18 +3494,6 @@
                             ]
                           }
                         ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "MigratedFrom"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                       }
                     }
                   ]
