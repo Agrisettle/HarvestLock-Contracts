@@ -762,6 +762,35 @@ pub enum Error {
     /// A tranche index passed to `add_tranche`'s downstream callers or to
     /// `claim_advance`/`reclaim_advance` does not exist (#440).
     InvalidTranche = 89,
+    /// A `RulingOutcome::SettleAsAttested` was requested for a dispute flagged
+    /// before `Delivered`: there is no attestation to settle on (#441).
+    DeliveryNotAttested = 90,
+    /// `commit_panel_vote` or `reveal_panel_vote` called by an address that is
+    /// not on the configured panel (#442).
+    NotAPanelArbiter = 91,
+    /// `commit_panel_vote` called after `commit_deadline` (#442).
+    PanelCommitClosed = 92,
+    /// The arbiter has already committed (or already revealed) its vote for
+    /// this dispute (#442).
+    PanelVoteAlreadyCast = 93,
+    /// `reveal_panel_vote` called at or before `commit_deadline` (#442).
+    PanelRevealNotOpen = 94,
+    /// `reveal_panel_vote` called after `reveal_deadline` (#442).
+    PanelRevealClosed = 95,
+    /// `reveal_panel_vote` called by an arbiter that never committed (#442).
+    PanelVoteNotCommitted = 96,
+    /// The revealed vote and salt do not hash to the arbiter's commitment
+    /// (#442).
+    PanelCommitmentMismatch = 97,
+    /// `tally_panel` called while a vote can still be cast or revealed (#442).
+    PanelVotingOpen = 98,
+    /// `tally_panel` found no single outcome with enough votes (a tie, a split
+    /// vote, or too few reveals). The dispute ends through `resolve_dispute`,
+    /// `resolve_dispute_split`, or `expire_dispute_window` instead (#442).
+    PanelNoRuling = 99,
+    /// `expire_dispute_window` refused because the panel reached a ruling that
+    /// `tally_panel` has not applied yet (#442).
+    PanelRulingPending = 100,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -4557,20 +4586,7 @@ impl EscrowContract {
     pub fn settle(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_settle(&env, &c)?;
-        let has_oracle = env.storage().instance().has(&DataKey::OracleConfig);
-
-        let base_adjusted_total = if has_oracle {
-            c.fx_adjusted_total
-        } else {
-            Self::bps_amount(c.total_amount, c.settlement_bps).max(Self::floor_amount(&c))
-        };
-        let extra = Self::load_extra_tranches(&env);
-        let claimed_by_coop = Self::claimed_by_coop(&c, &extra);
-        // Index-linked adjustment within the agreed band (#455). Falls back
-        // to the fixed total when no index is configured, no base was
-        // captured at lock, or the current quote is stale/missing.
-        let adjusted_total = Self::adjust_for_price_index(&env, base_adjusted_total);
-        let owed_from_remainder = (adjusted_total - claimed_by_coop).max(0);
+        let owed_from_remainder = Self::settlement_owed(&env, &c);
 
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_status(&env, &mut c, Status::Settled);
@@ -7260,11 +7276,18 @@ impl EscrowContract {
         // to the fixed total when no index is configured, no base was
         // captured at lock, or the current quote is stale/missing.
         let adjusted_total = Self::adjust_for_price_index(env, base_adjusted_total);
-        (adjusted_total - Self::claimed_by_coop(c)).max(0)
+        let extra = Self::load_extra_tranches(env);
+        (adjusted_total - Self::claimed_by_coop(c, &extra)).max(0)
     }
 
     fn can_settle(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::Settle)?;
+        Self::settlement_ready(env, c)
+    }
+
+    /// What `settle` needs beyond its status. Also gates a
+    /// `RulingOutcome::SettleAsAttested` (#441).
+    fn settlement_ready(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::tranches_resolved(env, c)?;
         if env.storage().instance().has(&DataKey::OracleConfig) {
             if !c.fx_resolved {
@@ -9118,8 +9141,15 @@ impl EscrowContract {
 
     /// What the cooperative has been paid so far.
     fn paid_to_coop(env: &Env, c: &Commitment, status: Status) -> i128 {
-        let claimed = Self::claimed_by_coop(c, &Self::load_extra_tranches(env));
-        let reclaimed = Self::reclaimed_by_buyer(c, &Self::load_extra_tranches(env));
+        let extra = Self::load_extra_tranches(env);
+        let claimed = Self::claimed_by_coop(c, &extra);
+        let reclaimed = Self::reclaimed_by_buyer(c, &extra);
+        // The share is chosen when the split is made, so it is recorded then
+        // rather than derived here. A `SplitFunds` ruling ends in `Settled`.
+        let split: Option<i128> = env.storage().instance().get(&DataKey::SplitPaid);
+        if let Some(split) = split {
+            return claimed + split;
+        }
         match status {
             Status::Settled => {
                 let (adjusted_total, top_up) = if c.fx_resolved {

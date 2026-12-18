@@ -87,17 +87,19 @@ file explains what the code means, not what it does.
 | 54 | `DisallowedDisputeOutcome` | `arbiter_rule` requested a `RulingOutcome` that is not in the allowed outcome set for the active dispute's `DisputeReason`. |
 | 55 | `PredecessorNotSettled` | `initialize_rollover` (or factory `rollover`) was given a `previous_escrow` that is self-referential, uninitialized, unreachable, or not in terminal `Status::Settled`. |
 | 56 | `RolloverPartyMismatch` | `initialize_rollover` (or factory `rollover`) was called with a `buyer` or `cooperative` address that does not match the settled predecessor commitment. |
-| 88 | `DeliveryNotAttested` | A `SettleAsAttested` ruling was requested for a dispute that was not flagged from `Delivered`, so there is no attestation to settle on. |
-| 89 | `NotAPanelArbiter` | The caller-supplied `arbiter` is not on the configured panel. |
-| 90 | `PanelCommitClosed` | `commit_panel_vote` was called after `commit_deadline`. |
-| 91 | `PanelVoteAlreadyCast` | This arbiter already committed (or already revealed) its vote. |
-| 92 | `PanelRevealNotOpen` | `reveal_panel_vote` was called at or before `commit_deadline`. |
-| 93 | `PanelRevealClosed` | `reveal_panel_vote` was called after `reveal_deadline`; the vote does not count. |
-| 94 | `PanelVoteNotCommitted` | `reveal_panel_vote` was called by an arbiter that never committed. |
-| 95 | `PanelCommitmentMismatch` | The revealed vote and salt do not hash to the arbiter's commitment. |
-| 96 | `PanelVotingOpen` | `tally_panel` was called while a vote can still be cast or revealed. |
-| 97 | `PanelNoRuling` | No vote reached the threshold with a strict lead. The dispute ends by agreement or by timeout instead. |
-| 98 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
+| 88 | `TrancheCapReached` | `add_tranche` was called when the commitment already has `MAX_TRANCHES` tranches. |
+| 89 | `InvalidTranche` | The tranche index passed to `claim_advance` or `reclaim_advance` does not exist. |
+| 90 | `DeliveryNotAttested` | A `SettleAsAttested` ruling was requested for a dispute that was not flagged from `Delivered`, so there is no attestation to settle on. |
+| 91 | `NotAPanelArbiter` | The caller-supplied `arbiter` is not on the configured panel. |
+| 92 | `PanelCommitClosed` | `commit_panel_vote` was called after `commit_deadline`. |
+| 93 | `PanelVoteAlreadyCast` | This arbiter already committed (or already revealed) its vote. |
+| 94 | `PanelRevealNotOpen` | `reveal_panel_vote` was called at or before `commit_deadline`. |
+| 95 | `PanelRevealClosed` | `reveal_panel_vote` was called after `reveal_deadline`; the vote does not count. |
+| 96 | `PanelVoteNotCommitted` | `reveal_panel_vote` was called by an arbiter that never committed. |
+| 97 | `PanelCommitmentMismatch` | The revealed vote and salt do not hash to the arbiter's commitment. |
+| 98 | `PanelVotingOpen` | `tally_panel` was called while a vote can still be cast or revealed. |
+| 99 | `PanelNoRuling` | No vote reached the threshold with a strict lead. The dispute ends by agreement or by timeout instead. |
+| 100 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
 
 ---
 

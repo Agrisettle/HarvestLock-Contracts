@@ -36,10 +36,11 @@ use harvestlock_escrow::{
     CommitmentMeta, CoverSet, DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged,
     DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
     EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
-    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
-    ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheAdded,
-    TrancheClaimed, TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured,
-    YieldDistributed, YieldLossRealized, YieldRecipient,
+    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, PanelRuled,
+    PanelVoteCommitted, PanelVoteRevealed, Payout, ReceivableAssigned, ReceivableRevoked,
+    RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheAdded, TrancheClaimed,
+    TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
+    YieldLossRealized, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};

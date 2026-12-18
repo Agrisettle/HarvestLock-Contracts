@@ -65,7 +65,13 @@ get_previous_escrow cpu=253615 mem=134730 read_entries=3 write_entries=0 read_by
 flag_dispute_with_reason cpu=432095 mem=179766 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2292
 get_dispute_context cpu=271448 mem=138829 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 escalate_dispute cpu=388548 mem=177125 read_entries=3 write_entries=1 read_bytes=0 write_bytes=2368
-arbiter_rule cpu=723810 mem=267856 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2728
+arbiter_rule cpu=747918 mem=269720 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2728
+configure_arbiter_panel cpu=403256 mem=189308 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2704
+get_panel_config cpu=283596 mem=149643 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+commit_panel_vote cpu=623688 mem=289350 read_entries=5 write_entries=2 read_bytes=0 write_bytes=4032
+reveal_panel_vote cpu=789519 mem=349637 read_entries=5 write_entries=2 read_bytes=0 write_bytes=4648
+get_panel_state cpu=528675 mem=278455 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+tally_panel cpu=1102842 mem=326881 read_entries=6 write_entries=3 read_bytes=0 write_bytes=3012
 initialize_rollover cpu=603357 mem=284462 read_entries=10 write_entries=3 read_bytes=0 write_bytes=2236
 add_evidence cpu=393571 mem=185764 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2504
 get_dispute_evidence cpu=288228 mem=149955 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
