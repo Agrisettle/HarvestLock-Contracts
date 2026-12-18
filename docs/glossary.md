@@ -89,17 +89,22 @@ file explains what the code means, not what it does.
 | 56 | `RolloverPartyMismatch` | `initialize_rollover` (or factory `rollover`) was called with a `buyer` or `cooperative` address that does not match the settled predecessor commitment. |
 | 88 | `TrancheCapReached` | `add_tranche` was called when the commitment already has `MAX_TRANCHES` tranches. |
 | 89 | `InvalidTranche` | The tranche index passed to `claim_advance` or `reclaim_advance` does not exist. |
-| 90 | `DeliveryNotAttested` | A `SettleAsAttested` ruling was requested for a dispute that was not flagged from `Delivered`, so there is no attestation to settle on. |
-| 91 | `NotAPanelArbiter` | The caller-supplied `arbiter` is not on the configured panel. |
-| 92 | `PanelCommitClosed` | `commit_panel_vote` was called after `commit_deadline`. |
-| 93 | `PanelVoteAlreadyCast` | This arbiter already committed (or already revealed) its vote. |
-| 94 | `PanelRevealNotOpen` | `reveal_panel_vote` was called at or before `commit_deadline`. |
-| 95 | `PanelRevealClosed` | `reveal_panel_vote` was called after `reveal_deadline`; the vote does not count. |
-| 96 | `PanelVoteNotCommitted` | `reveal_panel_vote` was called by an arbiter that never committed. |
-| 97 | `PanelCommitmentMismatch` | The revealed vote and salt do not hash to the arbiter's commitment. |
-| 98 | `PanelVotingOpen` | `tally_panel` was called while a vote can still be cast or revealed. |
-| 99 | `PanelNoRuling` | No vote reached the threshold with a strict lead. The dispute ends by agreement or by timeout instead. |
-| 100 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
+| 90 | `DepegAlreadyConfigured` | `configure_depeg_breaker` was called a second time. |
+| 91 | `InvalidDepegConfig` | `configure_depeg_breaker` received invalid parameters. |
+| 92 | `DepegNotConfigured` | `check_peg` was called on a commitment with no depeg breaker. |
+| 93 | `PegHoldActive` | Settlement was attempted while a peg hold is open. |
+| 94 | `DepegDetected` | The settlement token is off its peg and no hold is open yet; call `check_peg`. |
+| 95 | `DeliveryNotAttested` | A `SettleAsAttested` ruling was requested for a dispute that was not flagged from `Delivered`, so there is no attestation to settle on. |
+| 96 | `NotAPanelArbiter` | The caller-supplied `arbiter` is not on the configured panel. |
+| 97 | `PanelCommitClosed` | `commit_panel_vote` was called after `commit_deadline`. |
+| 98 | `PanelVoteAlreadyCast` | This arbiter already committed (or already revealed) its vote. |
+| 99 | `PanelRevealNotOpen` | `reveal_panel_vote` was called at or before `commit_deadline`. |
+| 100 | `PanelRevealClosed` | `reveal_panel_vote` was called after `reveal_deadline`; the vote does not count. |
+| 101 | `PanelVoteNotCommitted` | `reveal_panel_vote` was called by an arbiter that never committed. |
+| 102 | `PanelCommitmentMismatch` | The revealed vote and salt do not hash to the arbiter's commitment. |
+| 103 | `PanelVotingOpen` | `tally_panel` was called while a vote can still be cast or revealed. |
+| 104 | `PanelNoRuling` | No vote reached the threshold with a strict lead. The dispute ends by agreement or by timeout instead. |
+| 105 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
 
 ---
 

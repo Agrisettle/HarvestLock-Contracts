@@ -620,6 +620,8 @@ fn build(snap: &Snapshot) -> Scene {
                     stellar_asset: None,
                     max_age_secs: *max_age,
                     denominated_amount: *denominated,
+                    fx_floor: None,
+                    fx_cap: None,
                 }
             });
 

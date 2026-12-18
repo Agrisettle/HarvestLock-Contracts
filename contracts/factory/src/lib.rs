@@ -189,6 +189,8 @@ pub struct OracleConfig {
     pub stellar_asset: Option<Address>,
     pub max_age_secs: u64,
     pub denominated_amount: i128,
+    pub fx_floor: Option<i128>,
+    pub fx_cap: Option<i128>,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::CommitmentMeta`.
@@ -557,6 +559,8 @@ mod test {
             stellar_asset: None,
             max_age_secs: 300,
             denominated_amount: 500_000,
+            fx_floor: None,
+            fx_cap: None,
         };
         let theirs = harvestlock_escrow::OracleConfig {
             oracle_contract,
@@ -564,6 +568,8 @@ mod test {
             stellar_asset: None,
             max_age_secs: 300,
             denominated_amount: 500_000,
+            fx_floor: None,
+            fx_cap: None,
         };
         assert_eq!(xdr(&env, &Some(ours)), xdr(&env, &Some(theirs)));
     }

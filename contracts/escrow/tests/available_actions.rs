@@ -18,9 +18,9 @@ mod common;
 use common::*;
 use harvestlock_escrow::{
     panel_commitment, Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty,
-    CommitmentTerms, DisputeReason, Error, EscalationConfig, EscrowContract, EscrowContractClient,
-    LossBearer, OracleConfig, PanelConfig, PanelVote, RulingOutcome, Status, YieldConfig,
-    YieldRecipient,
+    CommitmentTerms, DepegConfig, DisputeReason, Error, EscalationConfig, EscrowContract,
+    EscrowContractClient, LossBearer, OracleConfig, PanelConfig, PanelVote, RulingOutcome, Status,
+    YieldConfig, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, ConversionError, Env, InvokeError, Symbol, Vec};
@@ -149,6 +149,8 @@ fn oracle_world(denominated_amount: i128) -> World {
             stellar_asset: None,
             max_age_secs: MAX_QUOTE_AGE,
             denominated_amount,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -706,6 +708,8 @@ enum Call {
     AssignReceivable,
     RevokeReceivable,
     RetryWithdrawal,
+    ConfigureDepegBreaker,
+    CheckPeg,
 }
 
 impl Call {
@@ -759,6 +763,8 @@ impl Call {
             Call::AssignReceivable => "assign_receivable",
             Call::RevokeReceivable => "revoke_receivable",
             Call::RetryWithdrawal => "retry_withdrawal",
+            Call::ConfigureDepegBreaker => "configure_depeg_breaker",
+            Call::CheckPeg => "check_peg",
         }
     }
 }
@@ -895,6 +901,20 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         ),
         Call::RevokeReceivable => outcome(w.contract.try_revoke_receivable()),
         Call::RetryWithdrawal => outcome(w.contract.try_retry_withdrawal()),
+        Call::ConfigureDepegBreaker => {
+            let cfg = DepegConfig {
+                oracle_contract: Address::generate(&w.env),
+                price_asset: Some(Symbol::new(&w.env, "USDC")),
+                stellar_asset: None,
+                max_age_secs: 3_600,
+                peg_price: 100_000_000_000_000,
+                depeg_threshold_bps: 200,
+                max_hold_secs: 86_400,
+                buyer_loss_share_bps: 5_000,
+            };
+            outcome(w.contract.try_configure_depeg_breaker(&cfg))
+        }
+        Call::CheckPeg => outcome(w.contract.try_check_peg()),
     }
 }
 
@@ -903,7 +923,9 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
 /// right after `configure_arbitration` (both Draft-only, two-party), and
 /// `assign_receivable` closes the list everywhere from `Draft` through
 /// `Delivered`. No fixture here configures yield or assigns a receivable, so
-/// `revoke_receivable` and `retry_withdrawal` are never advertised.
+/// `revoke_receivable` and `retry_withdrawal` are never advertised. The
+/// #417 `configure_depeg_breaker` row follows `configure_yield` for the same
+/// reason; no fixture agrees a breaker, so `check_peg` is never advertised.
 fn with_yield_and_receivable_rows(w: &World, mut v: Vec<Action>) -> Vec<Action> {
     let status = w.status();
     if status == Status::Draft {
@@ -916,6 +938,15 @@ fn with_yield_and_receivable_rows(w: &World, mut v: Vec<Action>) -> Vec<Action> 
             act(
                 &w.env,
                 "configure_yield",
+                AuthParty::BuyerAndCooperative,
+                none(),
+            ),
+        );
+        v.insert(
+            at_index + 2,
+            act(
+                &w.env,
+                "configure_depeg_breaker",
                 AuthParty::BuyerAndCooperative,
                 none(),
             ),
@@ -1014,6 +1045,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::SetAllocation,
                 Call::ConfigureArbitration,
                 Call::ConfigureYield,
+                Call::ConfigureDepegBreaker,
                 Call::Lock,
                 Call::Cancel,
                 Call::Reassign,
@@ -1637,6 +1669,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             advertised: vec![Call::Settle, Call::FlagDispute, Call::AssignReceivable],
             absent: vec![
                 absent(Call::ConfigureYield, Error::InvalidState),
+                absent(Call::ConfigureDepegBreaker, Error::InvalidState),
+                absent(Call::CheckPeg, Error::DepegNotConfigured),
                 absent(Call::ResolveFx, Error::OracleNotConfigured),
                 absent(Call::RefreshFx, Error::OracleNotConfigured),
                 absent(Call::FundFx, Error::FxNotResolved),

@@ -88,6 +88,10 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `panel_ruled` | `AAAADwAAAAtwYW5lbF9ydWxlZAA=` |
 | `fx_resolved` | `AAAADwAAAAtmeF9yZXNvbHZlZAA=` |
 | `fx_quote_stale_changed` | `AAAADwAAABZmeF9xdW90ZV9zdGFsZV9jaGFuZ2VkAAA=` |
+| `depeg_breaker_configured` | `AAAADwAAABhkZXBlZ19icmVha2VyX2NvbmZpZ3VyZWQ=` |
+| `peg_hold_entered` | `AAAADwAAABBwZWdfaG9sZF9lbnRlcmVk` |
+| `peg_hold_recovered` | `AAAADwAAABJwZWdfaG9sZF9yZWNvdmVyZWQAAA==` |
+| `depeg_loss_allocated` | `AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA==` |
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
 | `allocation_recorded` | `AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA==` |
 | `oracle_config_replaced` | `AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA=` |
@@ -171,6 +175,10 @@ indexed topic you want to narrow.
 | `cancelled_with_unwind` | `cancel_with_unwind` | after mutual cancellation with PRD §7 unwind terms (no reputation penalty, #452) |
 | `caller_bounty_paid` | `expire_*_with_bounty`, `expire_floor_topup_window` | after paying a non-zero caller bounty out of a swept expiry balance (#453) |
 | `draft_expired` | `expire_draft` | after closing an unlocked `Draft` past `draft_deadline` (#454) |
+| `depeg_breaker_configured` | `configure_depeg_breaker` | once in `Draft` (#417) |
+| `peg_hold_entered` | `check_peg` | when the commitment's one peg hold opens (#417) |
+| `peg_hold_recovered` | `check_peg` | when a fresh in-band quote closes the open hold (#417) |
+| `depeg_loss_allocated` | `settle` | when a peg hold ran out off-peg and the loss-allocation rule moved the payout (#417) |
 
 `initialize` emits `commitment_created` (carrying `CommitmentMeta`, #456) and
 deliberately emits no `status_changed`: a commitment created in `Draft` is an
@@ -368,9 +376,12 @@ shortfall refund).
 ### `fx_resolved`
 
 - Topics: `[symbol("fx_resolved")]`
-- Data: `{ rate: i128, rate_timestamp: u64, fx_adjusted_total: i128, shortfall: i128, deadline: u64 }`
+- Data: `{ rate: i128, raw_rate: i128, rate_timestamp: u64, fx_adjusted_total: i128, shortfall: i128, deadline: u64 }`
 - Emitted once by `resolve_fx_shortfall`. `deadline` is `0` when `shortfall` is
-  `0` (no top-up window needed).
+  `0` (no top-up window needed). `raw_rate` is the oracle's quote; `rate` is
+  the rate the conversion used, i.e. `raw_rate` clamped into the FX collar
+  (`OracleConfig::fx_floor` / `fx_cap`, #421). The two are equal when no
+  collar is set or the quote is inside it.
 - RPC filter (all): `topics: [["AAAADwAAAAtmeF9yZXNvbHZlZAA="]]`
 
 ### `fx_quote_stale_changed`
@@ -498,6 +509,42 @@ shortfall refund).
 - Emitted by `expire_draft` when an unlocked `Draft` commitment is closed
   strictly after `draft_deadline` (#454). `allocation_released` is `true` if a
   pre-lock `DataKey::Allocation` persistent entry was removed.
+
+### `depeg_breaker_configured`
+
+- Topics: `[symbol("depeg_breaker_configured")]`
+- Data: `{ oracle_contract: Address, peg_price: i128, depeg_threshold_bps: u32, max_hold_secs: u64, buyer_loss_share_bps: u32 }`
+- Emitted once by `configure_depeg_breaker`, in `Draft`, after buyer +
+  cooperative agree the breaker (#417).
+- RPC filter (all): `topics: [["AAAADwAAABhkZXBlZ19icmVha2VyX2NvbmZpZ3VyZWQ="]]`
+
+### `peg_hold_entered`
+
+- Topics: `[symbol("peg_hold_entered")]`
+- Data: `{ price: i128, expires_at: u64 }`
+- Emitted by `check_peg` when it opens the commitment's peg hold (#417).
+  `price` is the off-peg quote it read, or `0` if the oracle could not be read.
+  `settle` refuses with `PegHoldActive` while `now <= expires_at`.
+- RPC filter (all): `topics: [["AAAADwAAABBwZWdfaG9sZF9lbnRlcmVk"]]`
+
+### `peg_hold_recovered`
+
+- Topics: `[symbol("peg_hold_recovered")]`
+- Data: `price: i128` (single value)
+- Emitted by `check_peg` when a fresh quote back inside the band closes an open
+  hold (#417) — the oracle-driven exit.
+- RPC filter (all): `topics: [["AAAADwAAABJwZWdfaG9sZF9yZWNvdmVyZWQAAA=="]]`
+
+### `depeg_loss_allocated`
+
+- Topics: `[symbol("depeg_loss_allocated")]`
+- Data: `{ price: i128, unadjusted: i128, adjusted: i128 }`
+- Emitted by `settle` when the hold ran out with the token still off its peg
+  and the agreed loss-allocation rule was applied (#417). `unadjusted` is the
+  cooperative's token payment before the rule, `adjusted` after it; the
+  difference came out of (or went back to) the buyer's refund in the
+  companion `payout` events.
+- RPC filter (all): `topics: [["AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA=="]]`
 
 ---
 

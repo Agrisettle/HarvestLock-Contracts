@@ -191,7 +191,11 @@ an unrelated dispute reason.
 would have made from the operator's attestation. It re-grades nothing. It is
 refused with `Error::DeliveryNotAttested` unless the dispute was flagged from
 `Delivered`, and with `settle`'s own errors (unresolved tranche, FX or floor
-shortfall) when `settle` itself could not run.
+shortfall, peg hold or unhandled depeg) when `settle` itself could not run. An
+agreed depeg loss-allocation rule (#417) applies to the ruling as it does to
+`settle`. `check_peg` runs only in `Delivered`, so if the token leaves its peg
+during a dispute with no hold on record, the ruling is refused until the peg
+recovers or the dispute ends another way.
 
 ### Optional arbiter escalation and negotiation window (#441, #444)
 

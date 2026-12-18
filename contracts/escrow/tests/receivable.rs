@@ -77,6 +77,8 @@ fn fx_deal_with(terms: Terms, denominated_amount: i128, price: i128) -> World {
             stellar_asset: None,
             max_age_secs: u64::MAX / 2,
             denominated_amount,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
