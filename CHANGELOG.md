@@ -21,6 +21,17 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Depeg circuit breaker and FX collar (#417, #421)** — new opt-in entry point
+`configure_depeg_breaker` (buyer + cooperative, `Draft` only), permissionless
+`check_peg`, and views `get_depeg_config`, `get_peg_hold`; `settle` now waits
+in a bounded peg hold while the settlement token is off its peg and applies
+the agreed loss-allocation rule if the hold runs out. `OracleConfig` gains
+`fx_floor` / `fx_cap`, and `resolve_fx_shortfall` converts at the collared
+rate. New error variants 90–94; new events `depeg_breaker_configured`,
+`peg_hold_entered`, `peg_hold_recovered`, `depeg_loss_allocated`;
+`fx_resolved` gains `raw_rate` (**BREAKING** event shape and `OracleConfig`
+shape, per docs/versioning.md §2). See `docs/fx.md`.
+
 **Yield-bearing escrow and receivable financing (#429, #430, #431, #432)** —
 new opt-in entry points `configure_yield`, `retry_withdrawal`,
 `assign_receivable`, `revoke_receivable` and views `get_yield_config`,

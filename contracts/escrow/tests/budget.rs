@@ -406,6 +406,8 @@ impl Scene {
             stellar_asset: None,
             max_age_secs: ORACLE_MAX_AGE,
             denominated_amount: ORACLE_DENOMINATED,
+            fx_floor: None,
+            fx_cap: None,
         }
     }
 }
@@ -463,6 +465,8 @@ fn scene(with_oracle: bool) -> Scene {
         stellar_asset: None,
         max_age_secs: ORACLE_MAX_AGE,
         denominated_amount: ORACLE_DENOMINATED,
+        fx_floor: None,
+        fx_cap: None,
     });
 
     let terms = CommitmentTerms {

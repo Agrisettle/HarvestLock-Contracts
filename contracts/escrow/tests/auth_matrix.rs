@@ -598,6 +598,8 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
         stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 1_500_000,
+        fx_floor: None,
+        fx_cap: None,
     };
 
     let token_admin = Address::generate(&env);

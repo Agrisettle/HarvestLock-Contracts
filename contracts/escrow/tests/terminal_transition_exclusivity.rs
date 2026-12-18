@@ -94,6 +94,8 @@ fn scene(
             stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: FX_DENOMINATED_AMOUNT,
+            fx_floor: None,
+            fx_cap: None,
         })
     } else {
         None
