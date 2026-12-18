@@ -31,6 +31,26 @@
 //! signed auth entry that covers the factory's outer invocation). No factory-
 //! level auth of its own — the factory is a pure deployment helper.
 //!
+//! ## Deprecating a vulnerable build (#469)
+//!
+//! The factory keeps a list of WASM hashes it refuses to deploy. It is an
+//! immediate, one-way list rather than a factory per release or a time-lock:
+//!
+//! - A factory bound to one hash cannot stop deploying it without a key
+//!   anyway, so the old factory would keep creating vulnerable instances.
+//! - A time-lock would keep a known-vulnerable build deployable during the
+//!   delay, which is when it matters.
+//!
+//! The `guardian`, fixed by the constructor, can only add to the list. It
+//! cannot remove an entry, change the guardian, or reach any escrow: the
+//! factory has no authority over what it has deployed. The worst a stolen
+//! guardian key can do is block new deployments through this factory, which a
+//! new factory undoes. Live commitments leave a deprecated build only by their
+//! parties' consent, with the escrow's `migrate_to`.
+//!
+//! The list governs this factory only. Anyone can still deploy an uploaded
+//! WASM directly.
+//!
 //! ## Why the escrow types are restated here
 //!
 //! Linking the `harvestlock-escrow` crate into this cdylib would also link
@@ -44,9 +64,37 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractclient, contractimpl, contracttype, Address, BytesN, ContractExecutable, Env,
-    Symbol, Vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
+    panic_with_error, Address, BytesN, ContractExecutable, Env, Symbol, Vec,
 };
+
+/// Factory failures.
+#[contracterror]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum FactoryError {
+    /// The WASM hash is deprecated: no new commitment may use it.
+    WasmDeprecated = 1,
+    /// The WASM hash is already on the list.
+    AlreadyDeprecated = 2,
+}
+
+#[contracttype]
+enum DataKey {
+    /// The only account that may deprecate a hash. Instance storage.
+    Guardian,
+    /// Present once a hash is deprecated. Persistent storage: an archived
+    /// entry must be restored before use, it never reads as absent.
+    Deprecated(BytesN<32>),
+}
+
+/// A WASM hash was added to the deprecation list.
+#[contractevent]
+pub struct WasmDeprecated {
+    /// The hash no longer deployable through this factory.
+    #[topic]
+    pub wasm_hash: BytesN<32>,
+}
 
 /// Same fields, order and types as `harvestlock_escrow::CommitmentTerms`.
 #[contracttype]
@@ -93,6 +141,43 @@ pub struct FactoryContract;
 
 #[contractimpl]
 impl FactoryContract {
+    /// Fixes the guardian for the life of this factory.
+    pub fn __constructor(env: Env, guardian: Address) {
+        env.storage().instance().set(&DataKey::Guardian, &guardian);
+    }
+
+    /// Stops this factory deploying `wasm_hash`, at once and permanently.
+    /// Existing commitments are not touched. Requires the guardian's auth.
+    pub fn deprecate_wasm(env: Env, wasm_hash: BytesN<32>) {
+        Self::guardian(env.clone()).require_auth();
+        let key = DataKey::Deprecated(wasm_hash.clone());
+        if env.storage().persistent().has(&key) {
+            panic_with_error!(&env, FactoryError::AlreadyDeprecated);
+        }
+        env.storage().persistent().set(&key, &());
+        let max_ttl = env.storage().max_ttl();
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, max_ttl, max_ttl);
+        env.storage().instance().extend_ttl(max_ttl, max_ttl);
+        WasmDeprecated { wasm_hash }.publish(&env);
+    }
+
+    /// Whether `wasm_hash` is deprecated. No auth required.
+    pub fn is_deprecated(env: Env, wasm_hash: BytesN<32>) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::Deprecated(wasm_hash))
+    }
+
+    /// The account that may deprecate hashes. No auth required.
+    pub fn guardian(env: Env) -> Address {
+        env.storage()
+            .instance()
+            .get(&DataKey::Guardian)
+            .expect("set by the constructor")
+    }
+
     /// Deploy a new escrow contract and immediately initialize it, all in one
     /// call. Returns the address of the freshly deployed escrow.
     ///
@@ -106,6 +191,8 @@ impl FactoryContract {
     /// All remaining parameters are forwarded verbatim to `initialize`; see
     /// that function's documentation for their semantics. Auth: none of its
     /// own; `initialize` requires the buyer's.
+    ///
+    /// Fails with [`FactoryError::WasmDeprecated`] for a deprecated hash.
     #[allow(clippy::too_many_arguments)]
     pub fn deploy_and_initialize(
         env: Env,
@@ -118,6 +205,9 @@ impl FactoryContract {
         terms: CommitmentTerms,
         oracle_config: Option<OracleConfig>,
     ) -> Address {
+        if Self::is_deprecated(env.clone(), wasm_hash.clone()) {
+            panic_with_error!(&env, FactoryError::WasmDeprecated);
+        }
         let contract_address = env
             .deployer()
             .with_current_contract(salt)
@@ -186,7 +276,7 @@ mod test {
         let env = Env::default();
         env.mock_all_auths();
         // Smoke test: the factory compiles and can be registered.
-        let _factory_id = env.register(FactoryContract, ());
+        let _factory_id = env.register(FactoryContract, (Address::generate(&env),));
     }
 
     /// The restated types must encode exactly like the escrow's, or
@@ -253,7 +343,7 @@ mod test {
     fn deploy_with_an_unknown_wasm_hash_fails() {
         let env = Env::default();
         env.mock_all_auths();
-        let factory_id = env.register(FactoryContract, ());
+        let factory_id = env.register(FactoryContract, (Address::generate(&env),));
         let factory = FactoryContractClient::new(&env, &factory_id);
         let token = env
             .register_stellar_asset_contract_v2(Address::generate(&env))
@@ -272,5 +362,47 @@ mod test {
             result.is_err(),
             "expected runtime error for unregistered wasm_hash"
         );
+    }
+
+    #[test]
+    fn a_deprecated_hash_is_rejected_and_others_are_not() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let guardian = Address::generate(&env);
+        let factory_id = env.register(FactoryContract, (guardian.clone(),));
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let bad = BytesN::from_array(&env, &[7u8; 32]);
+        let other = BytesN::from_array(&env, &[8u8; 32]);
+
+        factory.deprecate_wasm(&bad);
+        assert_eq!(env.auths()[0].0, guardian);
+        assert!(factory.is_deprecated(&bad));
+        assert!(!factory.is_deprecated(&other));
+        assert_eq!(
+            factory.try_deprecate_wasm(&bad),
+            Err(Ok(FactoryError::AlreadyDeprecated.into()))
+        );
+
+        let result = factory.try_deploy_and_initialize(
+            &bad,
+            &BytesN::from_array(&env, &[1u8; 32]),
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &terms(&env),
+            &None,
+        );
+        assert_eq!(result, Err(Ok(FactoryError::WasmDeprecated.into())));
+    }
+
+    #[test]
+    fn only_the_guardian_can_deprecate() {
+        let env = Env::default();
+        let factory_id = env.register(FactoryContract, (Address::generate(&env),));
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let hash = BytesN::from_array(&env, &[7u8; 32]);
+        assert!(factory.try_deprecate_wasm(&hash).is_err());
+        assert!(!factory.is_deprecated(&hash));
     }
 }
