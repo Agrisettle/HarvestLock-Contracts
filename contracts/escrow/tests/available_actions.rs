@@ -498,6 +498,21 @@ fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
             at(c.delivery_deadline),
         ));
     }
+    if matches!(
+        c.status,
+        Status::Locked
+            | Status::Advance1Released
+            | Status::CheckpointPassed
+            | Status::Advance2Released
+            | Status::ReadyForDelivery
+    ) {
+        v.push_back(act(
+            &w.env,
+            "add_tranche",
+            AuthParty::BuyerAndCooperative,
+            none(),
+        ));
+    }
     v.push_back(act(
         &w.env,
         "cancel",
@@ -568,6 +583,7 @@ enum Call {
     Release2,
     Claim2,
     Reclaim2,
+    AddTranche,
     Ready,
     FundRemainder,
     ExpireRemainder,
@@ -616,6 +632,7 @@ impl Call {
             Call::Release2 => "release_advance_2",
             Call::Claim2 => "claim_advance_2",
             Call::Reclaim2 => "reclaim_advance_2",
+            Call::AddTranche => "add_tranche",
             Call::Ready => "ready_for_delivery",
             Call::FundRemainder => "fund_remainder",
             Call::ExpireRemainder => "expire_remainder_window",
@@ -688,6 +705,7 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         Call::Release2 => outcome(w.contract.try_release_advance_2()),
         Call::Claim2 => outcome(w.contract.try_claim_advance_2()),
         Call::Reclaim2 => outcome(w.contract.try_reclaim_advance_2()),
+        Call::AddTranche => outcome(w.contract.try_add_tranche(&100, &WINDOW)).map(|_| ()),
         Call::Ready => outcome(w.contract.try_ready_for_delivery()),
         Call::FundRemainder => outcome(w.contract.try_fund_remainder()),
         Call::ExpireRemainder => outcome(w.contract.try_expire_remainder_window()),
