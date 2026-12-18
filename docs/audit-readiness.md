@@ -85,10 +85,10 @@ deferred work that an auditor should know about upfront.
 |---|------|--------|-------|
 | 5.1 | Testnet deployment addresses recorded | **Not done** | No testnet contract addresses have been committed to `docs/`. Recommend adding a `docs/deployments.md` with network, contract address, deploy transaction hash, and deployer address for each deployment before the audit engagement begins. |
 | 5.2 | Deployment runbook exists | **Done** | `docs/migration-runbook.md` covers the deploy and upgrade procedure. |
-| 5.3 | WASM hash pinning for audited build | **Not done** | The audited WASM binary's SHA-256 hash has not been committed alongside the source. Recommend computing `sha256sum target/wasm32-unknown-unknown/release/escrow.wasm` for the audited build and committing it to `docs/deployments.md`. |
+| 5.3 | WASM hash pinning for audited build | **Not done** | The audited WASM binary's SHA-256 hash has not been committed alongside the source. The release workflow now publishes and attests each build's hashes ([deployments.md](./deployments.md)); this stays open until the audited tag is released. Recommend computing `sha256sum target/wasm32-unknown-unknown/release/escrow.wasm` for the audited build and committing it to `docs/deployments.md`. |
 | 5.4 | Constructor / initialization batching documented | **Done** | `docs/constructor-batching.md` covers how `initialize` and the initial `lock` can be batched in one transaction. |
 | 5.5 | Upgrade / migration strategy documented | **Done** | `docs/versioning.md` and `docs/migration-runbook.md` both exist. |
-| 5.6 | Audit-scope commit SHA pinned | **Not done** | The exact commit SHA and branch to audit has not been recorded in a `docs/deployments.md` or equivalent. Recommend doing this before handing the repo to auditors. |
+| 5.6 | Audit-scope commit SHA pinned | **Not done** | The exact commit SHA and branch to audit has not been recorded. Each release's manifest records its commit ([deployments.md](./deployments.md)); this stays open until the audited tag is released. Recommend doing this before handing the repo to auditors. |
 
 ---
 

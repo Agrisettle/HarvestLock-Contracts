@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "64047"
+                        "u64": "56329"
                       }
                     },
                     {
@@ -158,7 +158,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "82944"
+                        "u64": "93966"
                       }
                     },
                     {
@@ -319,7 +319,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 541145037201,
+    "timestamp": 841564575458,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -553,7 +553,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "541144944509"
+                              "u64": "841564523993"
                             }
                           },
                           {
@@ -585,7 +585,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "541144944509"
+                              "u64": "841564523993"
                             }
                           },
                           {
@@ -617,7 +617,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "64047"
+                              "u64": "56329"
                             }
                           },
                           {
@@ -641,7 +641,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "541144880462"
+                              "u64": "841564467664"
                             }
                           },
                           {
@@ -657,7 +657,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "541145080462"
+                              "u64": "841564667664"
                             }
                           },
                           {
@@ -870,7 +870,7 @@
                               "symbol": "remainder_deadline"
                             },
                             "val": {
-                              "u64": "541145037202"
+                              "u64": "841564575457"
                             }
                           },
                           {
@@ -886,7 +886,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "82944"
+                              "u64": "93966"
                             }
                           },
                           {
@@ -904,7 +904,7 @@
                             "val": {
                               "vec": [
                                 {
-                                  "symbol": "ReadyForDelivery"
+                                  "symbol": "Defaulted"
                                 }
                               ]
                             }
@@ -1220,5 +1220,38 @@
       }
     ]
   },
-  "events": []
+  "events": [
+    {
+      "event": {
+        "ext": "v0",
+        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+        "type": "contract",
+        "body": {
+          "v0": {
+            "topics": [
+              {
+                "symbol": "status_changed"
+              },
+              {
+                "vec": [
+                  {
+                    "symbol": "ReadyForDelivery"
+                  }
+                ]
+              },
+              {
+                "vec": [
+                  {
+                    "symbol": "Defaulted"
+                  }
+                ]
+              }
+            ],
+            "data": "void"
+          }
+        }
+      },
+      "failed_call": false
+    }
+  ]
 }

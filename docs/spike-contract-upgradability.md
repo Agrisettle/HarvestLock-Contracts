@@ -1,5 +1,12 @@
 # Spike: Contract Upgradability
 
+> **Update (#467):** the recommendation below stands: the escrow still has no
+> `update_current_contract_wasm` and no upgrade key. The unanimous-consent idea
+> in §4 was built differently: `migrate_to` moves a commitment to a *new*
+> instance rather than swapping code in place, so the old instance is untouched
+> and inert, and the parties choose the target hash when they sign. See
+> [migration-runbook.md](./migration-runbook.md) §7.
+
 **Issue Reference:** Closes #47 | Fixes https://github.com/Agrisettle/HarvestLock-Contracts/issues/47  
 **Scope:** Soroban `upgrade_current_contract_wasm` host function, instance-per-commitment model vs. upgradable contract trade-offs.
 

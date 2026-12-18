@@ -64,15 +64,20 @@ error Error::InvalidCallerBounty = 81
 error Error::InvalidFloorPrice = 74
 error Error::InvalidGradeIndex = 20
 error Error::InvalidGradeSchedule = 19
+error Error::InvalidMigrationTarget = 93
 error Error::InvalidOracleConfig = 24
 error Error::InvalidPriceIndexConfig = 67
 error Error::InvalidQuantity = 18
 error Error::InvalidReceivable = 66
+error Error::InvalidSnapshotDeadline = 90
+error Error::InvalidSnapshotFlags = 91
+error Error::InvalidSnapshotStatus = 89
 error Error::InvalidState = 3
 error Error::InvalidUnwindTerms = 80
 error Error::InvalidWindow = 6
 error Error::InvalidYieldConfig = 62
 error Error::LockAfterDeliveryDeadline = 47
+error Error::MigrationBalanceMismatch = 92
 error Error::NegotiationWindowNotPassed = 68
 error Error::NoFloorTopup = 76
 error Error::NoFxShortfall = 31
@@ -98,6 +103,7 @@ error Error::RolloverPartyMismatch = 73
 error Error::RulingWindowNotPassed = 58
 error Error::RulingWindowPassed = 57
 error Error::TrancheUnresolved = 12
+error Error::UnsupportedSnapshotVersion = 88
 error Error::YieldAlreadyConfigured = 60
 error Error::YieldNotConfigured = 61
 error Error::ZeroAmount = 5
@@ -126,6 +132,8 @@ event FloorTopupRequired(topics: [floor_topup_required]; amount: i128 @data, dea
 event FxQuoteStaleChanged(topics: [fx_quote_stale_changed]; stale: bool @data; data: single)
 event FxResolved(topics: [fx_resolved]; rate: i128 @data, rate_timestamp: u64 @data, fx_adjusted_total: i128 @data, shortfall: i128 @data, deadline: u64 @data; data: map)
 event FxShortfallFunded(topics: [fx_shortfall_funded]; from: Address @data, amount: i128 @data; data: map)
+event MigratedIn(topics: [migrated_in]; from: Address @topic, version: u32 @data; data: map)
+event MigratedOut(topics: [migrated_out]; to: Address @topic, amount: i128 @data; data: map)
 event OracleConfigReplaced(topics: [oracle_config_replaced]; new_oracle_contract: Address @data; data: map)
 event Payout(topics: [payout]; reason: Symbol @topic, to: Address @data, amount: i128 @data; data: map)
 event ReceivableAssigned(topics: [receivable_assigned]; cooperative: Address @topic, lender: Address @topic, amount_cap: i128 @data; data: map)
@@ -163,6 +171,7 @@ fn expire_fx_shortfall_window() -> Result<(), Error>
 fn expire_fx_shortfall_with_bounty(caller: Address) -> Result<(), Error>
 fn expire_remainder_window() -> Result<(), Error>
 fn expire_remainder_with_bounty(caller: Address) -> Result<(), Error>
+fn export_snapshot() -> Result<CommitmentSnapshot, Error>
 fn extend_delivery_deadline(new_deadline: u64) -> Result<(), Error>
 fn flag_dispute(flagger: Address, reason_code: Option<u32>, evidence_hash: Option<BytesN<32>>) -> Result<(), Error>
 fn flag_dispute_with_reason(flagger: Address, reason: DisputeReason) -> Result<(), Error>
@@ -191,11 +200,13 @@ fn get_status() -> Result<Status, Error>
 fn get_unwind_terms() -> Result<Option<UnwindTerms>, Error>
 fn get_yield_config() -> Result<Option<YieldConfig>, Error>
 fn get_yield_state() -> Result<YieldState, Error>
+fn import_snapshot(source: Address, snapshot: CommitmentSnapshot) -> Result<(), Error>
 fn initialize(buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>) -> Result<(), Error>
 fn initialize_rollover(previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>) -> Result<(), Error>
 fn is_buyer_approved(candidate: Address) -> bool
 fn lock() -> Result<(), Error>
 fn mark_checkpoint() -> Result<(), Error>
+fn migrate_to(new_escrow: Address, wasm_hash: BytesN<32>) -> Result<(), Error>
 fn oracle_rate() -> Result<OracleRate, Error>
 fn ready_for_delivery() -> Result<(), Error>
 fn reassign_buyer(new_buyer: Address) -> Result<(), Error>
@@ -303,6 +314,14 @@ struct CommitmentParties.buyer: Address
 struct CommitmentParties.cooperative: Address
 struct CommitmentParties.token: Address
 struct CommitmentParties.warehouse_operator: Address
+struct CommitmentSnapshot.allocation: Vec<AllocationMember>
+struct CommitmentSnapshot.arbiter_config: Vec<ArbiterConfig>
+struct CommitmentSnapshot.arbitration: ArbitrationState
+struct CommitmentSnapshot.commitment: Commitment
+struct CommitmentSnapshot.escrow_balance: i128
+struct CommitmentSnapshot.evidence: Vec<DisputeEvidence>
+struct CommitmentSnapshot.oracle_config: Vec<OracleConfig>
+struct CommitmentSnapshot.version: u32
 struct CommitmentTerms.advance1_bps: u32
 struct CommitmentTerms.advance2_bps: u32
 struct CommitmentTerms.caller_bounty_bps: u32
@@ -429,6 +448,7 @@ union Status::Disputed
 union Status::Draft
 union Status::Forfeited
 union Status::Locked
+union Status::Migrated
 union Status::ReadyForDelivery
 union Status::Settled
 union Status::SettledBySplit

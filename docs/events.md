@@ -128,7 +128,7 @@ indexed topic you want to narrow.
 | Event | Emitted by | When |
 | --- | --- | --- |
 | `commitment_created` | `initialize` | once, carrying the immutable `CommitmentMeta` (#456) |
-| `status_changed` | every status transition via `set_status` | `lock`, `expire_draft`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `flag_dispute`, `resolve_dispute`, `resolve_dispute_split`, `arbiter_rule_split`, `expire_dispute_window` |
+| `status_changed` | every status transition via `set_status` | `lock`, `expire_draft`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `migrate_to`, `flag_dispute`, `resolve_dispute`, `resolve_dispute_split`, `arbiter_rule_split`, `expire_dispute_window` |
 | `payout` | `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `resolve_dispute`, `resolve_dispute_split`, `expire_dispute_window`, `arbiter_rule_split`, `forfeit_arbiter_bond` | after each non-zero transfer to a party or arbiter |
 | `tranche_claimed` | `claim_advance_1`, `claim_advance_2` | after the tranche transfer |
 | `tranche_reclaimed` | `reclaim_advance_1`, `reclaim_advance_2` | after the refund transfer |
@@ -145,6 +145,8 @@ indexed topic you want to narrow.
 | `arbiter_fee_funded` | `fund_arbiter_fee` | after a party funds its share of the arbiter fee |
 | `arbiter_accepted` | `accept_arbitration` | after the arbiter posts the no-show bond and opens `ruling_deadline` |
 | `arbiter_bond_forfeited` | `forfeit_arbiter_bond` | after a no-show arbiter's bond is forfeited and fees are refunded |
+| `migrated_out` | `migrate_to` | on the old instance, after the balance moved; topic: the successor |
+| `migrated_in` | `import_snapshot` | on the successor, once the snapshot is adopted; topic: the predecessor |
 | `fx_resolved` | `resolve_fx_shortfall` | once, after the oracle conversion is recorded |
 | `fx_quote_stale_changed` | `refresh_fx_quote_status` | only when the stale flag actually flips |
 | `delivery_confirmed` | `confirm_delivery` | after the operator's attestation |

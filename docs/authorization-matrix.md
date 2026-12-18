@@ -66,6 +66,8 @@ calls no `require_auth()` at all.
 | `refresh_fx_quote_status` | **Permissionless** | #1 — records the answer of the same staleness check (`Commitment::fx_quote_stale`, the "waiting on a fresh quote" signal). Informational only: takes no outcome parameter, moves nothing, and no guard reads the flag back. |
 | `fund_fx_shortfall` | **Buyer** | §4.2 option (b) — "buyer tops up" at settlement when the rate moved. Fund-mover, correctly gated to the payer. |
 | `expire_fx_shortfall_window` | **Permissionless** | Buyer-default path if the top-up never funds; same uncontested deadline logic as `expire_remainder_window`. |
+| `migrate_to` | **Buyer + cooperative + warehouse operator** (+ the arbiter while a bond is held) | #467 — moving funds to new code is the unanimous act; the signatures cover the target address and WASM hash. |
+| `import_snapshot` | **`source` + buyer + cooperative + warehouse operator** (+ the arbiter while a bond is held) | #467 — no instance can be built around a party who did not consent. |
 | `cancel` | **Buyer + cooperative** | Edge table — "Mutual cancellation: defined unwind… no penalty, logged". Mutual by definition, both signatures required. |
 | `reassign_buyer` | **Current buyer + cooperative + incoming buyer** | §4.8 — "transferable to another KYB-verified buyer with cooperative consent". The *incoming buyer's* signature is deliberately beyond the PRD (see §3.1). |
 | `set_buyer_approval` | **Cooperative** | §4.8 "with cooperative consent", given ahead of time (#434). Decides which addresses `transfer_buyer` accepts; moves nothing. Also legal while `Disputed`, so an approval can be withdrawn before a lapsed freeze lets the position move again. |

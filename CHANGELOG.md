@@ -21,10 +21,35 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+### Added
+
+- Consented migration (#467): `migrate_to(new_escrow, wasm_hash)` moves a live
+  commitment, with its funds and state, to a freshly deployed instance of the
+  WASM the parties name, and marks the old one `Migrated`. It needs the
+  signatures of the buyer, the cooperative and the warehouse operator (and the
+  arbiter while a bond is held). There is still no upgrade function.
+- Versioned state snapshot (#468): `CommitmentSnapshot` version 1 with
+  `export_snapshot` / `import_snapshot`, strict validation on import and six new
+  `Error` variants (88–93). Pinned fixtures for every status live in
+  `contracts/escrow/tests/fixtures/snapshot_v1/`.
+- Factory deprecation list (#469): `deprecate_wasm`, `is_deprecated`, a guardian
+  set by the new factory constructor, and `FactoryError::WasmDeprecated` from
+  `deploy_and_initialize`. **Breaking for factory deployers:** the factory now
+  takes a `guardian` constructor argument.
+- Release provenance (#470): `release.yml` builds the WASM twice, attests it and
+  publishes it with a deployments manifest; `scripts/verify-deployment.sh`
+  checks a deployed contract against the attestation.
+
+### Changed
+
+- `Status` gains `Migrated`, a terminal status; `Status` is name-encoded, so
+  existing values keep their meaning. Readers that enumerate statuses should
+  handle it.
+
 **Yield-bearing escrow and receivable financing (#429, #430, #431, #432)** —
 new opt-in entry points `configure_yield`, `retry_withdrawal`,
 `assign_receivable`, `revoke_receivable` and views `get_yield_config`,
-`get_yield_state`, `get_receivable`; new error variants 60–66; new events
+`get_yield_state`, `get_receivable`; new error variants 60–87; new events
 `yield_configured`, `yield_distributed`, `withdrawal_pending`,
 `yield_loss_realized`, `receivable_assigned`, `receivable_revoked`; new
 `AuthParty::CooperativeAndLender`. `claim_advance_*` / `reclaim_advance_*` now

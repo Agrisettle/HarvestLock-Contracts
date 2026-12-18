@@ -192,6 +192,8 @@
 extern crate std;
 
 mod reflector;
+mod snapshot;
+pub use snapshot::{CommitmentSnapshot, SNAPSHOT_VERSION};
 
 /// The shared test harness (#274): one copy of the fixtures, constants and
 /// clock helpers behind every suite — the in-crate unit tests in
@@ -206,7 +208,7 @@ use reflector::{Asset as ReflectorAsset, ReflectorPulseClient};
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
-    Address, BytesN, Env, IntoVal, Symbol, Val, Vec,
+    Address, BytesN, Env, Executable, IntoVal, Symbol, Val, Vec,
 };
 
 // Build metadata embedded in the WASM's `contractmetav0` custom section (#246),
@@ -328,20 +330,24 @@ pub enum Status {
     /// deadline. Also uncontested by construction. Deliberately a
     /// separate variant from `Defaulted`, not a reuse of it — the two
     /// represent opposite parties' failure, and collapsing them into one
-    /// status would make an already-settled commitment's history
-    /// ambiguous about who actually failed to perform.
+    // status would make an already-settled commitment's history
+    // ambiguous about who actually failed to perform.
     Forfeited,
     /// Commitment frozen by `flag_dispute`. Blocks every other
     /// state-changing call by construction (none of them accept `Disputed`
     /// as a required status). Lifted by `resolve_dispute` (unanimous
     /// three-party consent), `expire_dispute_window` (timeout), or terminated
-    /// by `resolve_dispute_split` / `arbiter_rule_split` into `SettledBySplit`.
+    // by `resolve_dispute_split` / `arbiter_rule_split` into `SettledBySplit`.
     Disputed,
     /// Dispute terminated by an agreed or arbitrated partial split of the
     /// remaining escrow balance (#443). Terminal state — no further
     /// state-changing calls are accepted. Set by `resolve_dispute_split`
     /// (buyer + cooperative consent) or `arbiter_rule_split` (arbiter ruling).
     SettledBySplit,
+    // Terminal: this instance holds no funds and accepts no state-changing
+    // call. Set by `migrate_to`, with every party's consent.
+    /// Moved to a successor instance by `migrate_to`. Terminal.
+    Migrated,
 }
 
 /// Whose authorization a callable action needs, as advertised by
@@ -447,7 +453,7 @@ pub enum Error {
     /// `expire_remainder_window` called at or before
     /// `remainder_deadline` — the deadline second itself still belongs to
     /// the buyer's funding window, so expiry needs strictly more than the
-    /// deadline, not merely the deadline.
+    // deadline, not merely the deadline.
     RemainderWindowNotPassed = 15,
     /// `confirm_delivery` called while `ReadyForDelivery` but the buyer
     /// hasn't funded the remainder yet.
@@ -475,11 +481,11 @@ pub enum Error {
     /// `initialize`'s `oracle_config` was `Some` with either:
     /// - `max_age_secs == 0`: a zero staleness bound would reject every
     ///   real quote, which is never what a caller actually wants (that's
-    ///   what leaving `oracle_config` as `None` is for); or
-    /// - `denominated_amount <= 0` or `> MAX_DENOMINATED_AMOUNT` (#247):
-    ///   a non-positive value would make `resolve_fx_shortfall` owe the
-    ///   cooperative nothing after a full delivery, and an oversized one
-    ///   would overflow `bps_amount` and trap at settlement.
+    //   what leaving `oracle_config` as `None` is for); or
+    // - `denominated_amount <= 0` or `> MAX_DENOMINATED_AMOUNT` (#247):
+    //   a non-positive value would make `resolve_fx_shortfall` owe the
+    //   cooperative nothing after a full delivery, and an oversized one
+    //   would overflow `bps_amount` and trap at settlement.
     InvalidOracleConfig = 24,
     /// `oracle_rate` or `resolve_fx_shortfall` called but `initialize`
     /// never set an `oracle_config` for this commitment — the only two
@@ -492,12 +498,12 @@ pub enum Error {
     /// The most recent quote is older than `oracle_config.max_age_secs`
     /// allows (PRD §16.3's staleness bound) — refused rather than
     /// returned, since a caller silently getting a too-old rate is worse
-    /// than getting no rate at all.
+    // than getting no rate at all.
     OracleStale = 27,
     /// `resolve_fx_shortfall` called a second time — one-time and
     /// immutable, same reasoning as `set_allocation`: re-resolving later
     /// against a different rate would let either side game the number
-    /// by choosing when to call it.
+    // by choosing when to call it.
     FxAlreadyResolved = 28,
     /// `fund_fx_shortfall`/`expire_fx_shortfall_window`/`settle` called
     /// before `resolve_fx_shortfall` has run for an oracle-configured
@@ -508,7 +514,7 @@ pub enum Error {
     /// `fund_fx_shortfall`/`expire_fx_shortfall_window` called but
     /// `resolve_fx_shortfall` found no shortfall at all (the escrowed
     /// amount already covered the fresh-rate-converted obligation) —
-    /// there's nothing to fund or expire.
+    // there's nothing to fund or expire.
     NoFxShortfall = 31,
     /// `fund_fx_shortfall` called a second time.
     FxShortfallAlreadyFunded = 32,
@@ -520,7 +526,7 @@ pub enum Error {
     /// `expire_fx_shortfall_window` called at or before
     /// `fx_shortfall_deadline` — the deadline second itself still belongs
     /// to the buyer's funding window, matching `fund_fx_shortfall`'s own
-    /// inclusive cut-off (`now > deadline`).
+    // inclusive cut-off (`now > deadline`).
     FxShortfallWindowNotPassed = 34,
     /// `flag_dispute`'s `flagger` argument wasn't the buyer, cooperative,
     /// or warehouse operator — only a named party to the deal can flag
@@ -613,7 +619,7 @@ pub enum Error {
     /// `configure_arbitration` received invalid parameters: negative or
     /// oversized `fee_amount` / `bond_amount` (`> MAX_TOTAL_AMOUNT`),
     /// `buyer_fee_bps > 10_000`, `ruling_window_secs == 0`, or `arbiter`
-    /// equal to `buyer` or `cooperative` (#446).
+    // equal to `buyer` or `cooperative` (#446).
     InvalidArbiterConfig = 52,
     /// `fund_arbiter_fee` called by a party whose share is already funded, or
     /// after the full arbitration fee has already been escrowed (#446).
@@ -637,7 +643,7 @@ pub enum Error {
     /// `expire_dispute_window` called while an accepted arbitration holds an
     /// active arbiter bond — the arbitration must conclude via
     /// `arbiter_rule_split`, party settlement (`resolve_dispute` /
-    /// `resolve_dispute_split`), or `forfeit_arbiter_bond` first (#446).
+    // `resolve_dispute_split`), or `forfeit_arbiter_bond` first (#446).
     ArbitrationActive = 59,
     /// `configure_yield` called a second time — the yield strategy, its
     /// distribution policy and its loss-bearer rule are one-time and immutable
@@ -732,6 +738,12 @@ pub enum Error {
     /// `lock` could not put the attached cover in force: its provider has not
     /// funded it, its season is over, or the premium transfer failed.
     CoverNotActivated = 87,
+    UnsupportedSnapshotVersion = 88,
+    InvalidSnapshotStatus = 89,
+    InvalidSnapshotDeadline = 90,
+    InvalidSnapshotFlags = 91,
+    MigrationBalanceMismatch = 92,
+    InvalidMigrationTarget = 93,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1303,9 +1315,9 @@ pub struct OracleRate {
 /// member. The salt and the phone-number mapping live only in the API's
 /// Postgres, which is what makes this genuinely erasable per NDPA s.34:
 /// delete the off-chain row and this hash becomes permanently
-/// unlinkable to a real person, since the salt is gone and brute-
-/// forcing a random salt is infeasible regardless of how small the
-/// phone-number keyspace is.
+// unlinkable to a real person, since the salt is gone and brute-
+// forcing a random salt is infeasible regardless of how small the
+// phone-number keyspace is.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllocationMember {
@@ -1380,7 +1392,7 @@ struct TrancheRef<'a> {
 // WASM pays nothing for it — a matching-logic trait that will never be
 // invoked at runtime shouldn't widen the on-chain binary (docs/gas-costs.md
 // treats every reserved byte as a product cost).
-#[cfg_attr(test, derive(PartialEq, Eq, Debug))]
+#[cfg_attr(any(test, feature = "testutils"), derive(PartialEq, Eq, Debug))]
 pub struct Commitment {
     /// Account that funded the deposit and receives settlement shortfall
     /// refunds.
@@ -1783,25 +1795,25 @@ pub struct CommitmentParties {
 }
 
 /// The deal's agreed terms and windows, fixed at `initialize`.
-///
-/// **The one definition of "the terms" (#270).** `initialize` takes this
-/// struct instead of a run of eight positional arguments, and
-/// `get_commitment_view` returns the same struct as `terms` — so the
-/// generated bindings, the read model, and `docs/0002-interface-spec.md`
-/// all name the same fields. That is the whole point: `advance1_bps` and
-/// `advance2_bps` are adjacent `u32`s, and `claim_window_secs`,
-/// `remainder_window_secs` and `delivery_window_secs` are adjacent `u64`s,
-/// so a positional swap type-checked and silently produced a different
-/// deal. A named field cannot be swapped silently, and generated clients
-/// carry the names through.
-///
-/// `delivery_window_secs` is the *window length*, not the absolute
-/// deadline: `initialize` computes `delivery_deadline = created_at +
-/// delivery_window_secs` once and stores that absolute value in
-/// [`Commitment`]. The view reconstructs the window as
-/// `delivery_deadline - created_at`, which is exactly the value passed
-/// here, so the read shape reports the *agreed term* rather than a
-/// clock-derived one. Every other field is stored verbatim.
+//
+// **The one definition of "the terms" (#270).** `initialize` takes this
+// struct instead of a run of eight positional arguments, and
+// `get_commitment_view` returns the same struct as `terms` — so the
+// generated bindings, the read model, and `docs/0002-interface-spec.md`
+// all name the same fields. That is the whole point: `advance1_bps` and
+// `advance2_bps` are adjacent `u32`s, and `claim_window_secs`,
+// `remainder_window_secs` and `delivery_window_secs` are adjacent `u64`s,
+// so a positional swap type-checked and silently produced a different
+// deal. A named field cannot be swapped silently, and generated clients
+// carry the names through.
+//
+// `delivery_window_secs` is the *window length*, not the absolute
+// deadline: `initialize` computes `delivery_deadline = created_at +
+// delivery_window_secs` once and stores that absolute value in
+// [`Commitment`]. The view reconstructs the window as
+// `delivery_deadline - created_at`, which is exactly the value passed
+// here, so the read shape reports the *agreed term* rather than a
+// clock-derived one. Every other field is stored verbatim.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitmentTerms {
@@ -2606,6 +2618,26 @@ pub struct DraftExpired {
     pub allocation_released: bool,
 }
 
+/// Published by `migrate_to`.
+#[contractevent]
+pub struct MigratedOut {
+    /// Successor.
+    #[topic]
+    pub to: Address,
+    /// Balance moved.
+    pub amount: i128,
+}
+
+/// Published by `import_snapshot`.
+#[contractevent]
+pub struct MigratedIn {
+    /// Predecessor.
+    #[topic]
+    pub from: Address,
+    /// Snapshot version.
+    pub version: u32,
+}
+
 /// The pre-delivery range: every status `cancel` and `reassign_buyer`
 /// accept. Past `Delivered` the buyer no longer gates any remaining action,
 /// so moving a position or unwinding the deal there would be a no-op
@@ -2643,6 +2675,18 @@ const DRAFT_THROUGH_DELIVERED: &[Status] = &[
     Status::Advance2Released,
     Status::ReadyForDelivery,
     Status::Delivered,
+];
+
+/// Every non-terminal status: a live commitment can be migrated from any.
+const MIGRATABLE: &[Status] = &[
+    Status::Draft,
+    Status::Locked,
+    Status::Advance1Released,
+    Status::CheckpointPassed,
+    Status::Advance2Released,
+    Status::ReadyForDelivery,
+    Status::Delivered,
+    Status::Disputed,
 ];
 
 /// The dispute window: everything the three named parties can freeze — from
@@ -2758,6 +2802,7 @@ enum Method {
     AcceptArbitration,
     ArbiterRuleSplit,
     ForfeitArbiterBond,
+    MigrateTo,
     ConfigureYield,
     RetryWithdrawal,
     AssignReceivable,
@@ -2825,6 +2870,7 @@ impl Method {
             | Method::AcceptArbitration
             | Method::ArbiterRuleSplit
             | Method::ForfeitArbiterBond => Some(&[Status::Disputed]),
+            Method::MigrateTo => Some(MIGRATABLE),
         }
     }
 }
@@ -5775,6 +5821,149 @@ impl EscrowContract {
         Ok(env.storage().instance().get(&DataKey::Receivable))
     }
 
+    // Moves a live commitment, with its funds, to a freshly deployed successor
+    // instance, and marks this one `Migrated` (#467). There is no upgrade: this
+    // instance's code never changes.
+    //
+    // Each signature covers `new_escrow` and `wasm_hash`, so the parties approve
+    // the exact code they are moving to; no other account can add to what may be
+    // migrated to. `new_escrow` must be deployed, uninitialized and running
+    // `wasm_hash`.
+    //
+    // Allowed from every non-terminal status, including `Disputed`, which stays
+    // disputed on the successor. Deadlines carry over unchanged. The whole token
+    // balance moves, and the successor validates the snapshot and the balance in
+    // the same transaction, so a failure leaves this instance exactly as it was.
+    // Errors: `NotInitialized`, `InvalidState` (already ended),
+    // `InvalidMigrationTarget`, and whatever `import_snapshot` returns.
+    // Full procedure: docs/migration-runbook.md §7.
+    /// Moves the commitment and its funds to `new_escrow`, a fresh instance of
+    /// `wasm_hash`, and ends this one as `Migrated`. Requires the auth of the
+    /// buyer, cooperative and warehouse operator (and the arbiter while a bond
+    /// is held), each over both arguments.
+    pub fn migrate_to(env: Env, new_escrow: Address, wasm_hash: BytesN<32>) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::require_status(&c, Method::MigrateTo)?;
+        let current = env.current_contract_address();
+        if new_escrow == current || new_escrow.executable() != Some(Executable::Wasm(wasm_hash)) {
+            return Err(Error::InvalidMigrationTarget);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative, &c.warehouse_operator]);
+        Self::require_bonded_arbiter(&env, &c, &Self::load_arbitration(&env));
+
+        let token_client = token::Client::new(&env, &c.token);
+        let balance = token_client.balance(&current);
+        let snapshot = Self::snapshot_of(&env, &c, balance);
+
+        // Effects before interaction — see `lock`'s comment for why. The
+        // dispute, if any, now lives on the successor.
+        c.dispute_pre_status = Status::Draft;
+        c.dispute_deadline = 0;
+        Self::save_arbitration(&env, &ArbitrationState::inactive());
+        Self::set_status(&env, &mut c, Status::Migrated);
+        Self::save(&env, &c);
+
+        if balance > 0 {
+            token_client.transfer(&current, &new_escrow, &balance);
+        }
+        EscrowContractClient::new(&env, &new_escrow).import_snapshot(&current, &snapshot);
+        MigratedOut {
+            to: new_escrow,
+            amount: balance,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    // Adopts a predecessor's commitment; called by `migrate_to`. `source`'s auth
+    // is satisfied automatically when the predecessor is the caller. Requiring
+    // the named parties' auth too means no instance can be given state that
+    // names a party who did not consent to it.
+    // Errors: `AlreadyInitialized`, `UnsupportedSnapshotVersion`, the
+    // `InvalidSnapshot*` errors, `initialize`'s term errors, `InvalidAllocation`,
+    // `AllocationTooLarge`, `MigrationBalanceMismatch`.
+    /// Adopts a predecessor's commitment from a snapshot. Requires the auth of
+    /// `source` and of the buyer, cooperative and warehouse operator it names
+    /// (and the arbiter while a bond is held).
+    pub fn import_snapshot(
+        env: Env,
+        source: Address,
+        snapshot: CommitmentSnapshot,
+    ) -> Result<(), Error> {
+        if env.storage().instance().has(&DataKey::Commitment) {
+            return Err(Error::AlreadyInitialized);
+        }
+        snapshot::validate(&env, &snapshot)?;
+        let version = snapshot.version;
+        let commitment = snapshot.commitment;
+        // One call, so an account that is both `source` and a party is asked
+        // once: a second `require_auth` in the same frame fails.
+        Self::require_once_each(&[
+            &source,
+            &commitment.buyer,
+            &commitment.cooperative,
+            &commitment.warehouse_operator,
+        ]);
+        if snapshot.arbitration.phase == ArbitrationPhase::Accepted {
+            if let Some(cfg) = snapshot.arbiter_config.get(0) {
+                Self::require_once_each_new(
+                    &cfg.arbiter,
+                    &[
+                        &source,
+                        &commitment.buyer,
+                        &commitment.cooperative,
+                        &commitment.warehouse_operator,
+                    ],
+                );
+            }
+        }
+        // `<`, not `!=`: anyone can send a token to a fresh instance, and
+        // that must not be able to block a migration.
+        let held =
+            token::Client::new(&env, &commitment.token).balance(&env.current_contract_address());
+        if held < snapshot.escrow_balance {
+            return Err(Error::MigrationBalanceMismatch);
+        }
+
+        if let Some(oc) = snapshot.oracle_config.get(0) {
+            env.storage().instance().set(&DataKey::OracleConfig, &oc);
+        }
+        if !snapshot.allocation.is_empty() {
+            env.storage()
+                .persistent()
+                .set(&DataKey::Allocation, &snapshot.allocation);
+        }
+        if !snapshot.evidence.is_empty() {
+            env.storage()
+                .instance()
+                .set(&DataKey::DisputeEvidence, &snapshot.evidence);
+        }
+        if let Some(cfg) = snapshot.arbiter_config.get(0) {
+            env.storage().instance().set(&DataKey::ArbiterConfig, &cfg);
+        }
+        if snapshot.arbitration.phase != ArbitrationPhase::None {
+            Self::save_arbitration(&env, &snapshot.arbitration);
+        }
+        Self::save(&env, &commitment);
+        Self::bump_instance_ttl(&env);
+        MigratedIn {
+            from: source,
+            version,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The commitment as an import snapshot. No auth required — read-only view.
+    pub fn export_snapshot(env: Env) -> Result<CommitmentSnapshot, Error> {
+        let c = Self::load(&env)?;
+        if c.status == Status::Migrated {
+            return Err(Error::InvalidState);
+        }
+        let balance = token::Client::new(&env, &c.token).balance(&env.current_contract_address());
+        Ok(Self::snapshot_of(&env, &c, balance))
+    }
+
     /// No auth required — read-only view, callable by anyone.
     pub fn get_status(env: Env) -> Result<Status, Error> {
         Ok(Self::load(&env)?.status)
@@ -6406,7 +6595,76 @@ impl EscrowContract {
     fn save(env: &Env, c: &Commitment) {
         #[cfg(any(test, feature = "testutils"))]
         c.check_invariants();
+        // Every live state must be exportable, or it could not be migrated:
+        // the importer's validator runs on every write. Unit tests only
+        // (`cfg(test)`, not the `testutils` feature), so the integration
+        // suites that meter this contract (`tests/budget.rs`) see no extra cost.
+        #[cfg(test)]
+        if c.status != Status::Migrated {
+            let oracle = env.storage().instance().get(&DataKey::OracleConfig);
+            if let Err(e) = snapshot::validate_commitment(env, c, &oracle) {
+                panic!("invariant: state is not importable: {e:?}");
+            }
+        }
         env.storage().instance().set(&DataKey::Commitment, c);
+    }
+
+    /// While arbitration is accepted this contract holds the arbiter's
+    /// bond, so moving it needs the arbiter's consent as well.
+    fn require_bonded_arbiter(env: &Env, c: &Commitment, arb: &ArbitrationState) {
+        if arb.phase != ArbitrationPhase::Accepted {
+            return;
+        }
+        if let Some(cfg) = env
+            .storage()
+            .instance()
+            .get::<_, ArbiterConfig>(&DataKey::ArbiterConfig)
+        {
+            Self::require_once_each_new(
+                &cfg.arbiter,
+                &[&c.buyer, &c.cooperative, &c.warehouse_operator],
+            );
+        }
+    }
+
+    /// Requires `address`'s auth unless it is one of `already`, so that one
+    /// account holding several roles signs once.
+    fn require_once_each_new(address: &Address, already: &[&Address]) {
+        if already.iter().all(|seen| *seen != address) {
+            address.require_auth();
+        }
+    }
+
+    /// A snapshot's optional records are zero-or-one element vectors: an `Option`
+    /// of a struct cannot be encoded inside one here, and a vector is the
+    /// smallest substitute.
+    fn zero_or_one<T>(env: &Env, key: &DataKey) -> Vec<T>
+    where
+        T: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>
+            + soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
+    {
+        let mut out = Vec::new(env);
+        if let Some(value) = env.storage().instance().get::<_, T>(key) {
+            out.push_back(value);
+        }
+        out
+    }
+
+    fn snapshot_of(env: &Env, c: &Commitment, escrow_balance: i128) -> CommitmentSnapshot {
+        CommitmentSnapshot {
+            version: SNAPSHOT_VERSION,
+            commitment: c.clone(),
+            oracle_config: Self::zero_or_one(env, &DataKey::OracleConfig),
+            allocation: env
+                .storage()
+                .persistent()
+                .get(&DataKey::Allocation)
+                .unwrap_or_else(|| Vec::new(env)),
+            evidence: Self::load_evidence(env),
+            arbiter_config: Self::zero_or_one(env, &DataKey::ArbiterConfig),
+            arbitration: Self::load_arbitration(env),
+            escrow_balance,
+        }
     }
 
     // -- shared guard predicates --
@@ -8410,6 +8668,10 @@ impl EscrowContract {
         // an opened window stays claimable whatever the status has since
         // become) so every public method's rule is consulted in one place.
         Self::require_status(c, Self::claim_tranche_method(t))?;
+        // The window moved to the successor with the rest of the deal.
+        if c.status == Status::Migrated {
+            return Err(Error::InvalidState);
+        }
         let tranche = Self::tranche_mut(c, t);
         if *tranche.deadline == 0 {
             return Err(Error::NotYetOpened);
@@ -8429,6 +8691,10 @@ impl EscrowContract {
     fn can_reclaim_tranche(c: &mut Commitment, t: Tranche, now: u64) -> Result<(), Error> {
         // Ungated row, same reasoning as `can_claim_tranche` above.
         Self::require_status(c, Self::reclaim_tranche_method(t))?;
+        // The window moved to the successor with the rest of the deal.
+        if c.status == Status::Migrated {
+            return Err(Error::InvalidState);
+        }
         let tranche = Self::tranche_mut(c, t);
         if *tranche.deadline == 0 {
             return Err(Error::NotYetOpened);
