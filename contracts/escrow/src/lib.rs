@@ -86,7 +86,7 @@
 //! resolved, so the comparison uses final, settled figures rather than
 //! a snapshot that could still change — reads a fresh oracle rate,
 //! converts `oracle_config.denominated_amount` (the deal's true value
-//! in `price_asset`, adjusted by `confirm_delivery`'s `settlement_bps`)
+//! in the selected asset, adjusted by `confirm_delivery`'s `settlement_bps`)
 //! into the settlement token, and compares it against what's actually
 //! escrowed. A shortfall (the settlement currency strengthened enough
 //! since funding that the escrowed amount no longer covers the
@@ -479,7 +479,8 @@ pub enum Error {
     InvalidAllocation = 22,
     /// `get_allocation` called before `set_allocation` ever ran.
     AllocationNotSet = 23,
-    /// `initialize`'s `oracle_config` was `Some` with either:
+    /// The supplied oracle config has one of these problems:
+    /// - both asset fields are present or both are missing;
     /// - `max_age_secs == 0`: a zero staleness bound would reject every
     ///   real quote, which is never what a caller actually wants (that's
     ///   what leaving `oracle_config` as `None` is for); or
@@ -493,7 +494,7 @@ pub enum Error {
     /// functions that read the oracle at all (#124).
     OracleNotConfigured = 25,
     /// The configured Reflector oracle returned `None` for
-    /// `oracle_config.price_asset` — it doesn't quote that asset at all
+    /// the configured asset — it doesn't quote that asset at all
     /// (call the oracle's own `assets()` to check what it does quote).
     OraclePriceUnavailable = 26,
     /// The most recent quote is older than `oracle_config.max_age_secs`
@@ -668,12 +669,6 @@ pub enum Error {
     /// `assign_receivable` received an `amount_cap` outside
     /// `1..=MAX_TOTAL_AMOUNT`, or a `lender` equal to the cooperative (#432).
     InvalidReceivable = 66,
-    /// `add_tranche` called when the commitment already has [`MAX_TRANCHES`]
-    /// tranches (the two fixed tranches plus the extra ones) (#440).
-    TrancheCapReached = 67,
-    /// A tranche index passed to `add_tranche`'s downstream callers or to
-    /// `claim_advance`/`reclaim_advance` does not exist (#440).
-    InvalidTranche = 68,
     /// `initialize`'s `price_index_config` was `Some` with
     /// `max_age_secs == 0` or a `participation_bps`/`band_bps` over
     /// 10_000.
@@ -745,6 +740,12 @@ pub enum Error {
     /// `lock` could not put the attached cover in force: its provider has not
     /// funded it, its season is over, or the premium transfer failed.
     CoverNotActivated = 87,
+    /// `add_tranche` called when the commitment already has [`MAX_TRANCHES`]
+    /// tranches (the two fixed tranches plus the extra ones) (#440).
+    TrancheCapReached = 88,
+    /// A tranche index passed to `add_tranche`'s downstream callers or to
+    /// `claim_advance`/`reclaim_advance` does not exist (#440).
+    InvalidTranche = 89,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1208,10 +1209,11 @@ pub struct ReceivableAssignment {
     pub paid: i128,
 }
 
-/// Which Reflector oracle instance and asset symbol `oracle_rate` and
+/// Which Reflector oracle instance and asset `oracle_rate` and
 /// `resolve_fx_shortfall` read from, how old a quote they'll accept, and
-/// what the deal is actually worth in that currency. Set once, at
-/// `initialize`.
+/// what the deal is actually worth in that currency. Exactly one asset
+/// field selects the feed. A legacy map with only `price_asset` still
+/// decodes as a symbol quote on Protocol 30.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OracleConfig {
@@ -1219,42 +1221,62 @@ pub struct OracleConfig {
     /// "Fiat exchange rates" instance, `CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W`
     /// (see `reflector.rs`).
     pub oracle_contract: Address,
-    /// The asset symbol to quote against that oracle's `base()` — e.g.
-    // `NGN`. Always queried as `ReflectorAsset::Other`, since this
-    // contract's use case is fiat/FX symbols, not Stellar-native assets.
-    pub price_asset: Symbol,
+    /// Fiat/CEX feed, e.g. `Other(EUR)`. Leave unset for a DEX quote.
+    pub price_asset: Option<Symbol>,
+    /// DEX feed, quoted as `Stellar(token_contract)`.
+    pub stellar_asset: Option<Address>,
     /// Maximum age, in seconds, a quote may have and still be accepted —
     /// PRD §16.3's oracle staleness bound.
     // Must be > 0.
     pub max_age_secs: u64,
-    /// The deal's true value in `price_asset`, in the same "smallest unit,
-    /// 7 decimal places" convention `total_amount` already uses for the
-    /// settlement token (so e.g.
-    // 1 NGN == 10_000_000 units here, matching how 1 XLM == 10_000_000
-    // stroops) — **not** the same number as `total_amount`, which is
-    // `denominated_amount`'s value *at whatever rate happened to hold when
-    // the deal was funded*. `resolve_fx_shortfall` reprices this at a fresh
-    // rate; the gap between that and what's actually escrowed is PRD §4.2's
-    // FX risk, make concrete. This field always uses the 7-decimal
-    // convention; `resolve_fx_shortfall` converts the result to the
-    // settlement token's own `decimals()` (which is not necessarily 7 — see
-    // #258) before comparing it with the escrowed balance. See that
-    // function's doc comment for the worked example.
-    //
-    // **Not** the oracle's `decimals()` — that is a property of the oracle,
-    // read live at settlement and assumed immutable (see
-    // `docs/reflector-decimals-assumption.md`, issue #63); this field is
-    // the deal's value in the same 7-decimal units as `total_amount`.
-    //
-    // **Must be in `1..=MAX_DENOMINATED_AMOUNT`** (#247), or `initialize`
-    // refuses with `InvalidOracleConfig`. Zero or negative would make
-    // `resolve_fx_shortfall`'s `fx_adjusted_total <= 0`, so `settle` would
-    // pay the cooperative nothing and refund everything to the buyer after
-    // a full delivery. Above `MAX_DENOMINATED_AMOUNT` (`i128::MAX /
-    // 10_000`), `bps_amount(denominated_amount, settlement_bps)` would
-    // overflow and trap at settlement. Both mistakes are caught at deploy
-    // time instead of only showing up when the deal settles.
+    /// The deal's true value in the selected asset, in the same "smallest
+    /// unit, 7 decimal places" convention `total_amount` already uses
+    /// for the settlement token (so e.g. 1 NGN == 10_000_000 units here,
+    /// matching how 1 XLM == 10_000_000 stroops) — **not** the same
+    /// number as `total_amount`, which is `denominated_amount`'s value
+    /// *at whatever rate happened to hold when the deal was funded*.
+    /// `resolve_fx_shortfall` reprices this at a fresh rate; the gap
+    /// between that and what's actually escrowed is PRD §4.2's FX risk,
+    /// make concrete. This field always uses the 7-decimal convention;
+    /// `resolve_fx_shortfall` converts the result to the settlement token's
+    /// own `decimals()` (which is not necessarily 7 — see #258) before
+    /// comparing it with the escrowed balance. See that function's doc
+    /// comment for the worked example.
+    ///
+    /// **Not** the oracle's `decimals()` — that is a property of the
+    /// oracle, read live at settlement and assumed immutable (see
+    /// `docs/reflector-decimals-assumption.md`, issue #63); this field is
+    /// the deal's value in the same 7-decimal units as `total_amount`.
+    ///
+    /// **Must be in `1..=MAX_DENOMINATED_AMOUNT`** (#247), or `initialize`
+    /// refuses with `InvalidOracleConfig`. Zero or negative would make
+    /// `resolve_fx_shortfall`'s `fx_adjusted_total <= 0`, so `settle` would
+    /// pay the cooperative nothing and refund everything to the buyer after
+    /// a full delivery. Above `MAX_DENOMINATED_AMOUNT` (`i128::MAX / 10_000`),
+    /// `bps_amount(denominated_amount, settlement_bps)` would overflow and
+    /// trap at settlement. Both mistakes are caught at deploy time instead
+    /// of only showing up when the deal settles.
     pub denominated_amount: i128,
+}
+
+impl OracleConfig {
+    fn asset(&self) -> Result<ReflectorAsset, Error> {
+        match (&self.price_asset, &self.stellar_asset) {
+            (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
+            (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+            _ => Err(Error::InvalidOracleConfig),
+        }
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        if self.max_age_secs == 0
+            || !(1..=MAX_DENOMINATED_AMOUNT).contains(&self.denominated_amount)
+        {
+            return Err(Error::InvalidOracleConfig);
+        }
+        self.asset()?;
+        Ok(())
+    }
 }
 
 /// Commitment metadata set once at `initialize` and never changed:
@@ -2998,7 +3020,7 @@ impl EscrowContract {
     /// - [`Error::InvalidQuantity`] — `contracted_quantity` is zero.
     /// - [`Error::InvalidGradeSchedule`] — `grade_price_bps` is empty or contains an entry exceeding 10_000.
     /// - [`Error::GradeScheduleTooLong`] — `grade_price_bps` has more than `MAX_GRADE_ENTRIES` entries.
-    /// - [`Error::InvalidOracleConfig`] — `oracle_config` is `Some` with `max_age_secs == 0`.
+    /// - [`Error::InvalidOracleConfig`] — invalid asset selection, quote age or denomination.
     /// - [`Error::InvalidPriceIndexConfig`] — `price_index_config` is `Some` with `max_age_secs == 0` or a bps value over 10_000.
     /// **Signature (#270)**: the eight numeric/list terms travel as one
     /// named [`CommitmentTerms`] struct rather than eight positional
@@ -3205,22 +3227,27 @@ impl EscrowContract {
     ///
     /// Only legal in `Status::Delivered` while `fx_resolved` is false.
     /// The new config is validated the same way `initialize` does
-    /// (`max_age_secs != 0`). Requires buyer and cooperative to co-sign.
+    /// (one asset, positive age and bounded denomination). Requires buyer
+    /// and cooperative to co-sign. Switching provider or asset discards the
+    /// previous delivery quote so it cannot be priced in the new units.
     pub fn replace_oracle_config(env: Env, new_config: OracleConfig) -> Result<(), Error> {
-        let c = Self::load(&env)?;
-        if c.status != Status::Delivered {
-            return Err(Error::InvalidState);
-        }
-        if c.fx_resolved {
-            return Err(Error::FxAlreadyResolved);
-        }
-        if !env.storage().instance().has(&DataKey::OracleConfig) {
-            return Err(Error::OracleNotConfigured);
-        }
-        if new_config.max_age_secs == 0 {
-            return Err(Error::InvalidOracleConfig);
-        }
+        let mut c = Self::load(&env)?;
+        Self::can_replace_oracle_config(&env, &c)?;
+        new_config.validate()?;
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        let old: OracleConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::OracleConfig)
+            .unwrap();
+        if old.oracle_contract != new_config.oracle_contract
+            || old.asset()? != new_config.asset()?
+        {
+            c.fx_recorded_price = 0;
+            c.fx_recorded_timestamp = 0;
+            c.fx_quote_stale = false;
+            Self::save(&env, &c);
+        }
         let new_oracle_contract = new_config.oracle_contract.clone();
         env.storage()
             .instance()
@@ -3263,7 +3290,7 @@ impl EscrowContract {
         Self::read_sep40_rate(
             env,
             &config.oracle_contract,
-            &config.price_asset,
+            &config.asset()?,
             config.max_age_secs,
         )
     }
@@ -3276,11 +3303,11 @@ impl EscrowContract {
     fn read_sep40_rate(
         env: &Env,
         oracle_contract: &Address,
-        price_asset: &Symbol,
+        price_asset: &ReflectorAsset,
         max_age_secs: u64,
     ) -> Result<OracleRate, Error> {
         let client = ReflectorPulseClient::new(env, oracle_contract);
-        let quote = match client.try_lastprice(&ReflectorAsset::Other(price_asset.clone())) {
+        let quote = match client.try_lastprice(price_asset) {
             Ok(Ok(quote)) => quote,
             // Outer `Err`: the call itself failed (no contract there, the
             // callee panicked or returned an error). Inner `Err`: it
@@ -3447,9 +3474,12 @@ impl EscrowContract {
             .instance()
             .get::<_, PriceIndexConfig>(&DataKey::PriceIndexConfig)
         {
-            if let Ok(rate) =
-                Self::read_sep40_rate(&env, &pc.oracle_contract, &pc.price_asset, pc.max_age_secs)
-            {
+            if let Ok(rate) = Self::read_sep40_rate(
+                &env,
+                &pc.oracle_contract,
+                &ReflectorAsset::Other(pc.price_asset.clone()),
+                pc.max_age_secs,
+            ) {
                 env.storage()
                     .instance()
                     .set(&DataKey::PriceIndexBase, &rate.price);
@@ -4206,14 +4236,15 @@ impl EscrowContract {
         // #451: if a floor price is active on a non-oracle deal and tranches
         // are already resolved, check whether escrowed funds cover the floor
         // obligation; if not, open a remainder-style top-up window.
-        let floor_topup_event =
-            if !has_oracle && c.floor_price_per_unit > 0 && Self::tranches_resolved(&c).is_ok() {
-                let bal =
-                    token::Client::new(&env, &c.token).balance(&env.current_contract_address());
-                Self::maybe_open_floor_topup(&env, &mut c, bal)?
-            } else {
-                None
-            };
+        let floor_topup_event = if !has_oracle
+            && c.floor_price_per_unit > 0
+            && Self::tranches_resolved(&env, &c).is_ok()
+        {
+            let bal = token::Client::new(&env, &c.token).balance(&env.current_contract_address());
+            Self::maybe_open_floor_topup(&env, &mut c, bal)?
+        } else {
+            None
+        };
         Self::set_status(&env, &mut c, Status::Delivered);
         Self::save(&env, &c);
         DeliveryConfirmed {
@@ -4365,7 +4396,6 @@ impl EscrowContract {
         // to the fixed total when no index is configured, no base was
         // captured at lock, or the current quote is stale/missing.
         let adjusted_total = Self::adjust_for_price_index(&env, base_adjusted_total);
-        let claimed_by_coop = Self::claimed_by_coop(&c);
         let owed_from_remainder = (adjusted_total - claimed_by_coop).max(0);
 
         // Effects before interaction — see `lock`'s comment for why.
@@ -4525,7 +4555,6 @@ impl EscrowContract {
         // charge the buyer a shortfall for funds they already recovered.
         let reclaimed_by_buyer = Self::reclaimed_by_buyer(&c, &extra);
         let owed_from_remainder = (fx_adjusted_total - claimed_by_coop - reclaimed_by_buyer).max(0);
-        let reclaimed_by_buyer = Self::reclaimed_by_buyer(&c);
         let fx_owed = (fx_converted - claimed_by_coop - reclaimed_by_buyer).max(0);
         let floor_owed = if c.floor_price_per_unit > 0 {
             (floor_total - claimed_by_coop).max(0)
@@ -4804,7 +4833,7 @@ impl EscrowContract {
         }
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
 
-        let claimed_advances = Self::claimed_by_coop(&c);
+        let claimed_advances = Self::claimed_by_coop(&c, &Self::load_extra_tranches(&env));
         env.storage().instance().set(&DataKey::UnwindTerms, &unwind);
         Self::set_status(&env, &mut c, Status::Cancelled);
         Self::save(&env, &c);
@@ -6538,7 +6567,8 @@ impl EscrowContract {
         };
         // A split divides what is in escrow now, in any proportion.
         let (min, max) = if c.status == Status::Disputed {
-            let all = Self::funded_total(&c) - Self::reclaimed_by_buyer(&c);
+            let all = Self::funded_total(&c)
+                - Self::reclaimed_by_buyer(&c, &Self::load_extra_tranches(&env));
             (settled, max.map(|max| max.max(all)))
         } else {
             (min, max)
@@ -7290,12 +7320,7 @@ impl EscrowContract {
             return Err(Error::InvalidWindow);
         }
         if let Some(oc) = oracle_config {
-            if oc.max_age_secs == 0 {
-                return Err(Error::InvalidOracleConfig);
-            }
-            if oc.denominated_amount <= 0 || oc.denominated_amount > MAX_DENOMINATED_AMOUNT {
-                return Err(Error::InvalidOracleConfig);
-            }
+            oc.validate()?;
         }
         if let Some(pc) = price_index_config {
             if pc.max_age_secs == 0 || pc.participation_bps > 10_000 || pc.band_bps > 10_000 {
@@ -8061,9 +8086,12 @@ impl EscrowContract {
         if base <= 0 || total <= 0 {
             return total;
         }
-        let Ok(current) =
-            Self::read_sep40_rate(env, &pc.oracle_contract, &pc.price_asset, pc.max_age_secs)
-        else {
+        let Ok(current) = Self::read_sep40_rate(
+            env,
+            &pc.oracle_contract,
+            &ReflectorAsset::Other(pc.price_asset.clone()),
+            pc.max_age_secs,
+        ) else {
             return total;
         };
         if current.price <= 0 {
@@ -8112,12 +8140,12 @@ impl EscrowContract {
     ) -> Result<Option<(i128, u64)>, Error> {
         if c.floor_price_per_unit <= 0
             || c.floor_topup_amount > 0
-            || Self::tranches_resolved(c).is_err()
+            || Self::tranches_resolved(env, c).is_err()
         {
             return Ok(None);
         }
         let floor_total = Self::floor_amount(c);
-        let claimed_by_coop = Self::claimed_by_coop(c);
+        let claimed_by_coop = Self::claimed_by_coop(c, &Self::load_extra_tranches(env));
         let floor_owed = (floor_total - claimed_by_coop).max(0);
         let topup = (floor_owed - available_balance).max(0);
         if topup > 0 {
@@ -8422,8 +8450,8 @@ impl EscrowContract {
 
     /// What the cooperative has been paid so far.
     fn paid_to_coop(env: &Env, c: &Commitment, status: Status) -> i128 {
-        let claimed = Self::claimed_by_coop(c);
-        let reclaimed = Self::reclaimed_by_buyer(c);
+        let claimed = Self::claimed_by_coop(c, &Self::load_extra_tranches(env));
+        let reclaimed = Self::reclaimed_by_buyer(c, &Self::load_extra_tranches(env));
         match status {
             Status::Settled => {
                 let (adjusted_total, top_up) = if c.fx_resolved {
@@ -8500,8 +8528,8 @@ impl EscrowContract {
         c: &Commitment,
         fx_pending: bool,
     ) -> (i128, Option<i128>) {
-        let claimed = Self::claimed_by_coop(c);
-        let pot = c.total_amount - Self::reclaimed_by_buyer(c);
+        let claimed = Self::claimed_by_coop(c, &Self::load_extra_tranches(env));
+        let pot = c.total_amount - Self::reclaimed_by_buyer(c, &Self::load_extra_tranches(env));
 
         if c.fx_resolved {
             let funded = Self::coop_total_at_settlement(
@@ -8554,8 +8582,8 @@ impl EscrowContract {
         }
 
         let (claimable, lapsed) = Self::open_advances(env, c);
-        let claimed = Self::claimed_by_coop(c) + claimable;
-        let reclaimed = Self::reclaimed_by_buyer(c);
+        let claimed = Self::claimed_by_coop(c, &Self::load_extra_tranches(env)) + claimable;
+        let reclaimed = Self::reclaimed_by_buyer(c, &Self::load_extra_tranches(env));
         let mut best = claimed;
 
         // The buyer defaults on the remainder. The sweep includes a lapsed
@@ -8594,7 +8622,7 @@ impl EscrowContract {
             (c.status == Status::Disputed, RiskReason::Disputed),
             (status == Status::Draft, RiskReason::NotFunded),
             (
-                live && Self::tranches_resolved(c).is_err(),
+                live && Self::tranches_resolved(env, c).is_err(),
                 RiskReason::AdvanceUnresolved,
             ),
             (
@@ -8831,7 +8859,7 @@ impl EscrowContract {
         let floor_topup_event = if c.status == Status::Delivered
             && c.floor_price_per_unit > 0
             && !env.storage().instance().has(&DataKey::OracleConfig)
-            && Self::tranches_resolved(&c).is_ok()
+            && Self::tranches_resolved(env, &c).is_ok()
         {
             let cur_bal = Self::escrow_principal(env, &c);
             let post_bal = (cur_bal - amount).max(0);
@@ -8896,7 +8924,7 @@ impl EscrowContract {
         let floor_topup_event = if c.status == Status::Delivered
             && c.floor_price_per_unit > 0
             && !env.storage().instance().has(&DataKey::OracleConfig)
-            && Self::tranches_resolved(c).is_ok()
+            && Self::tranches_resolved(env, c).is_ok()
         {
             let cur_bal = Self::escrow_principal(env, c);
             let post_bal = (cur_bal - amount).max(0);
@@ -8972,7 +9000,7 @@ impl EscrowContract {
         let floor_topup_event = if c.status == Status::Delivered
             && c.floor_price_per_unit > 0
             && !env.storage().instance().has(&DataKey::OracleConfig)
-            && Self::tranches_resolved(&c).is_ok()
+            && Self::tranches_resolved(env, &c).is_ok()
         {
             let cur_bal =
                 token::Client::new(env, &c.token).balance(&env.current_contract_address());

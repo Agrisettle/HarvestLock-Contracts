@@ -402,7 +402,8 @@ impl Scene {
     fn oracle_config(&self, oracle: &Address) -> OracleConfig {
         OracleConfig {
             oracle_contract: oracle.clone(),
-            price_asset: Symbol::new(&self.env, "NGN"),
+            price_asset: Some(Symbol::new(&self.env, "NGN")),
+            stellar_asset: None,
             max_age_secs: ORACLE_MAX_AGE,
             denominated_amount: ORACLE_DENOMINATED,
         }
@@ -458,7 +459,8 @@ fn scene(with_oracle: bool) -> Scene {
 
     let config = oracle.as_ref().map(|id| OracleConfig {
         oracle_contract: id.clone(),
-        price_asset: Symbol::new(&env, "NGN"),
+        price_asset: Some(Symbol::new(&env, "NGN")),
+        stellar_asset: None,
         max_age_secs: ORACLE_MAX_AGE,
         denominated_amount: ORACLE_DENOMINATED,
     });

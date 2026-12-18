@@ -293,7 +293,8 @@ fn build_with(
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs,
             denominated_amount,
         }),
