@@ -8,5 +8,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["cancel-multiparty.ts", "bindings/dist/index.d.ts"]
+  "include": ["cancel-multiparty.ts"]
 }

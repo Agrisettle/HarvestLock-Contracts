@@ -27,7 +27,7 @@
  */
 import { Keypair, Networks } from '@stellar/stellar-sdk';
 import type { AssembledTransaction } from '@stellar/stellar-sdk/contract';
-import { Client } from './bindings/dist/index.js';
+import { createHarvestLockClient, type Client } from '@agrisettle/harvestlock-sdk';
 
 type Identity = {
   label: string;
@@ -58,7 +58,7 @@ function clientFor(
   networkPassphrase: string,
   invoker: Identity,
 ): Client {
-  return new Client({
+  return createHarvestLockClient({
     contractId,
     rpcUrl,
     networkPassphrase,

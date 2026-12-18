@@ -13,8 +13,8 @@ once. This is issue #139/#140, and it is where hand-written clients usually go
 wrong: they either ask for two signatures when one is enough, or they sign both
 auth entries with one keypair when the roles are actually distinct.
 
-This example shows the correct pattern with the generated TypeScript bindings
-and `@stellar/stellar-sdk`:
+This example uses the published SDK `@agrisettle/harvestlock-sdk` (built from
+`bindings/typescript/`) and `@stellar/stellar-sdk`:
 
 1. simulate the call with the generated `Client`,
 2. ask `tx.needsNonInvokerSigningBy()` which addresses still need auth,
@@ -84,8 +84,9 @@ hold a small balance of it. Friendbot-funded accounts on testnet already do.
 
 ## 2. Run the example
 
-The generated bindings are committed under `bindings/`. `npm start` rebuilds
-them from `bindings/src/index.ts` and then runs the example with `tsx`:
+The example depends on the local SDK package via
+`"@agrisettle/harvestlock-sdk": "file:../../bindings/typescript"`. Install and
+build it, then run the example with `tsx`:
 
 ```sh
 cd examples/ts
@@ -149,13 +150,10 @@ The shared-address `cancel` has one auth entry and one signature even though
 two named roles required consent — that is `require_once_each` deduplicating
 (#139/#140), observed through `needsNonInvokerSigningBy()`.
 
-## Regenerating the bindings
+## Regenerating the bindings (SDK package)
 
 After changing the contract, regenerate from the repo root:
 
 ```sh
-stellar contract build --locked
-stellar contract bindings typescript \
-  --wasm target/wasm32v1-none/release/harvestlock_escrow.wasm \
-  --output-dir examples/ts/bindings --overwrite
+scripts/gen-bindings.sh
 ```
