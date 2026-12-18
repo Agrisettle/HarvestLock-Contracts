@@ -231,6 +231,13 @@ pub const MAX_GRADE_ENTRIES: u32 = 16;
 /// `AllocationTooLarge` error.
 pub const MAX_ALLOCATION_MEMBERS: u32 = 200;
 
+/// Maximum number of advance tranches, including the two fixed tranches
+/// (tranche 1 and tranche 2). Caps consented extra tranches (#440) at two
+/// mid-season top-ups while keeping every per-tranche loop in `settle`,
+/// `resolve_fx_shortfall`, `available_actions` and `get_commitment_view`
+/// bounded and cheap. See `Error::TrancheCapReached`.
+pub const MAX_TRANCHES: u32 = 4;
+
 /// Largest `OracleConfig::denominated_amount` `initialize` accepts (#247):
 /// the biggest value for which `bps_amount(denominated_amount, 10_000)` —
 /// `denominated_amount * 10_000`, the largest multiply `resolve_fx_shortfall`
@@ -632,6 +639,12 @@ pub enum Error {
     /// `assign_receivable` received an `amount_cap` outside
     /// `1..=MAX_TOTAL_AMOUNT`, or a `lender` equal to the cooperative (#432).
     InvalidReceivable = 66,
+    /// `add_tranche` called when the commitment already has [`MAX_TRANCHES`]
+    /// tranches (the two fixed tranches plus the extra ones) (#440).
+    TrancheCapReached = 67,
+    /// A tranche index passed to `add_tranche`'s downstream callers or to
+    /// `claim_advance`/`reclaim_advance` does not exist (#440).
+    InvalidTranche = 68,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -670,6 +683,11 @@ pub enum DataKey {
     /// The cooperative's receivable assignment (`ReceivableAssignment`), if
     /// any (#432).
     Receivable,
+    /// Consented extra advance tranches beyond the two fixed tranches (#440).
+    /// Stores a `Vec<ExtraTranche>` in the same instance entry as
+    /// `Commitment`, so it shares the instance TTL. Absence means the
+    /// commitment has only its two fixed tranches.
+    ExtraTranches,
 }
 
 /// One on-chain anchored dispute evidence digest (#445).
@@ -6515,6 +6533,7 @@ impl EscrowContract {
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_tranche_claimed(&mut c, &mut extra, num)?;
         Self::save(env, &c);
+        Self::save_extra_tranches(env, &extra);
         Self::pay_tranche(
             env,
             &c,
@@ -6573,6 +6592,7 @@ impl EscrowContract {
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_tranche_expired(&mut c, &mut extra, num)?;
         Self::save(env, &c);
+        Self::save_extra_tranches(env, &extra);
         Self::pay_tranche(
             env,
             &c,

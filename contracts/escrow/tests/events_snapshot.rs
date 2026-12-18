@@ -35,8 +35,9 @@ use harvestlock_escrow::{
     BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeFlagged, DisputeOutcome,
     DisputeSplitSettled, EscrowContract, EvidenceAdded, FxQuoteStaleChanged, FxResolved,
     FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
-    ReceivableRevoked, RemainderFunded, Status, StatusChanged, TrancheClaimed, TrancheReclaimed,
-    WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized, YieldRecipient,
+    ReceivableRevoked, RemainderFunded, Status, StatusChanged, TrancheAdded, TrancheClaimed,
+    TrancheReclaimed, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
+    YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};

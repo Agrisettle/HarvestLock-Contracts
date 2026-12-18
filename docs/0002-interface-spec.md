@@ -897,7 +897,7 @@ values it reads without renaming a single field.
 
 ---
 
-### 37. `add_tranche`
+### 54. `add_tranche`
 
 ```json
 {
@@ -915,7 +915,7 @@ values it reads without renaming a single field.
 
 *Adds a consented mid-season advance tranche (#440) while the commitment is active (`Locked` through `ReadyForDelivery`) and under `MAX_TRANCHES`. Requires both buyer and cooperative auth. Transfers `bps * total_amount / 10_000` from the buyer into escrow in the same call, opens the tranche's claim window immediately, and returns its 1-based index (3, 4, ...). Emits `TrancheAdded`.*
 
-### 38. `claim_advance`
+### 55. `claim_advance`
 
 ```json
 {
@@ -932,7 +932,7 @@ values it reads without renaming a single field.
 
 *Cooperative claims any advance tranche by its 1-based index (1/2 fixed, 3+ added by `add_tranche`), within the inclusive deadline boundary. Requires cooperative auth.*
 
-### 39. `reclaim_advance`
+### 56. `reclaim_advance`
 
 ```json
 {
@@ -951,12 +951,12 @@ values it reads without renaming a single field.
 
 ## Summary
 
-| Total Methods | 53 public methods |
+| Total Methods | 56 public methods |
 |---|---|
-| Auth-gated | 29 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter/lender) |
+| Auth-gated | 32 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/flagger/arbiter/lender) |
 | Permissionless | 24 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 19 methods declare a `state_transition`, 13 are read-only views |
-| Error variants | 64 distinct `Error` variants across all methods |
+| Error variants | 66 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
