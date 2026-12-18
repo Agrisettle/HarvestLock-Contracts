@@ -103,5 +103,5 @@ DraftNotExpired = 84
 DraftExpired = 85
 BuyerNotApproved = 86
 CoverNotActivated = 87
-OraclePricesDiverged = 88
-OracleHistoryTooThin = 89
+TrancheCapReached = 88
+InvalidTranche = 89

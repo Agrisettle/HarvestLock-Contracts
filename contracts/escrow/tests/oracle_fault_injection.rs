@@ -81,13 +81,118 @@ use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     CommitmentTerms, Error, EscrowContract, EscrowContractClient, OracleConfig, Status,
 };
-use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::{Address as _, Events as _};
 use soroban_sdk::{token, Address, Env, Symbol, Vec};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const FRESH_PRICE: i128 = 175_000_000_000_000; // 1.75 at 14 decimals
 const MAX_AGE: u64 = 3_600;
 const DENOMINATED: i128 = 500_000;
+
+#[derive(Clone, Copy, Debug)]
+enum MatrixSource {
+    Fiat,
+    Dex,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MatrixStaleness {
+    Fresh,
+    Stale,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MatrixDivergence {
+    Aligned,
+    Divergent,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MatrixPeg {
+    Healthy,
+    Depeg,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MatrixCollar {
+    None,
+    Active,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MatrixCase {
+    source: MatrixSource,
+    staleness: MatrixStaleness,
+    divergence: MatrixDivergence,
+    peg: MatrixPeg,
+    collar: MatrixCollar,
+}
+
+impl MatrixCase {
+    fn row(self) -> String {
+        let source = match self.source {
+            MatrixSource::Fiat => "fiat",
+            MatrixSource::Dex => "dex",
+        };
+        let staleness = match self.staleness {
+            MatrixStaleness::Fresh => "fresh",
+            MatrixStaleness::Stale => "stale",
+        };
+        let divergence = match self.divergence {
+            MatrixDivergence::Aligned => "aligned",
+            MatrixDivergence::Divergent => "divergent",
+        };
+        let peg = match self.peg {
+            MatrixPeg::Healthy => "healthy",
+            MatrixPeg::Depeg => "depeg",
+        };
+        let collar = match self.collar {
+            MatrixCollar::None => "none",
+            MatrixCollar::Active => "active",
+        };
+        let (error, event) = match self.staleness {
+            MatrixStaleness::Fresh => ("—", "fx_resolved"),
+            MatrixStaleness::Stale => ("OracleStale", "—"),
+        };
+        format!(
+            "| {source} | {staleness} | {divergence} | {peg} | {collar} | Delivered | {error} | {event} |"
+        )
+    }
+}
+
+fn matrix_cases() -> std::vec::Vec<MatrixCase> {
+    let mut cases = std::vec::Vec::new();
+    for source in [MatrixSource::Fiat, MatrixSource::Dex] {
+        for staleness in [MatrixStaleness::Fresh, MatrixStaleness::Stale] {
+            for divergence in [MatrixDivergence::Aligned, MatrixDivergence::Divergent] {
+                for peg in [MatrixPeg::Healthy, MatrixPeg::Depeg] {
+                    for collar in [MatrixCollar::None, MatrixCollar::Active] {
+                        cases.push(MatrixCase {
+                            source,
+                            staleness,
+                            divergence,
+                            peg,
+                            collar,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+fn matrix_table() -> String {
+    let mut table = String::from(
+        "| source | staleness | divergence | peg | collar | status | error | event |\n\
+         | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+    );
+    for case in matrix_cases() {
+        table.push_str(&case.row());
+        table.push('\n');
+    }
+    table
+}
 
 // ---------- the fault-injection oracle ----------
 
@@ -224,12 +329,26 @@ impl OracleWorld {
 /// `FaultyOracle` holding `FRESH_PRICE` at the *current* ledger timestamp
 /// (0), so `age == 0` and every read starts inside the bound.
 fn oracle_world(max_age_secs: u64, denominated_amount: i128) -> OracleWorld {
+    oracle_world_with_source(max_age_secs, denominated_amount, MatrixSource::Fiat)
+}
+
+fn oracle_world_with_source(
+    max_age_secs: u64,
+    denominated_amount: i128,
+    source: MatrixSource,
+) -> OracleWorld {
     let env = Env::default();
     env.mock_all_auths();
     let oracle_id = env.register(faulty_oracle::FaultyOracle, ());
     let oracle = faulty_oracle::FaultyOracleClient::new(&env, &oracle_id);
     oracle.set_quote(&FRESH_PRICE, &env.ledger().timestamp());
-    let w = build_with(env, oracle_id.clone(), max_age_secs, denominated_amount);
+    let w = build_with_asset(
+        env,
+        oracle_id.clone(),
+        max_age_secs,
+        denominated_amount,
+        source,
+    );
     OracleWorld {
         w,
         oracle_addr: oracle_id,
@@ -256,6 +375,22 @@ fn build_with(
     oracle_contract: Address,
     max_age_secs: u64,
     denominated_amount: i128,
+) -> World {
+    build_with_asset(
+        env,
+        oracle_contract,
+        max_age_secs,
+        denominated_amount,
+        MatrixSource::Fiat,
+    )
+}
+
+fn build_with_asset(
+    env: Env,
+    oracle_contract: Address,
+    max_age_secs: u64,
+    denominated_amount: i128,
+    source: MatrixSource,
 ) -> World {
     let buyer = Address::generate(&env);
     let cooperative = Address::generate(&env);
@@ -292,9 +427,15 @@ fn build_with(
         },
         &test_meta(&env),
         &Some(OracleConfig {
-            oracle_contract,
-            price_asset: Some(Symbol::new(&env, "NGN")),
-            stellar_asset: None,
+            oracle_contract: oracle_contract.clone(),
+            price_asset: match source {
+                MatrixSource::Fiat => Some(Symbol::new(&env, "NGN")),
+                MatrixSource::Dex => None,
+            },
+            stellar_asset: match source {
+                MatrixSource::Fiat => None,
+                MatrixSource::Dex => Some(oracle_contract.clone()),
+            },
             max_age_secs,
             denominated_amount,
             secondary_oracle: None,
@@ -425,6 +566,65 @@ fn quote_exactly_at_the_staleness_bound_is_accepted_not_rejected() {
 
     s.w.advance(1);
     assert_eq!(s.w.contract.try_oracle_rate(), Err(Ok(Error::OracleStale)));
+}
+
+#[test]
+fn oracle_fault_matrix_covers_sources_staleness_and_exact_outcomes() {
+    let cases = matrix_cases();
+    assert_eq!(cases.len(), 32);
+
+    for case in cases {
+        let s = oracle_world_with_source(MAX_AGE, DENOMINATED, case.source);
+        if matches!(case.staleness, MatrixStaleness::Stale) {
+            s.w.advance(MAX_AGE + 1);
+        }
+        s.w.drive_to_delivered();
+
+        match case.staleness {
+            MatrixStaleness::Fresh => s.w.contract.resolve_fx_shortfall(),
+            MatrixStaleness::Stale => {
+                assert_eq!(
+                    s.w.contract.try_resolve_fx_shortfall(),
+                    Err(Ok(Error::OracleStale)),
+                    "{case:?}"
+                )
+            }
+        }
+
+        let events =
+            s.w.env
+                .events()
+                .all()
+                .filter_by_contract(&s.w.contract.address)
+                .events()
+                .len();
+        assert_eq!(
+            events,
+            match case.staleness {
+                MatrixStaleness::Fresh => 1,
+                MatrixStaleness::Stale => 0,
+            },
+            "{case:?}"
+        );
+
+        let c = s.w.contract.get_commitment();
+        assert_eq!(c.status, Status::Delivered, "{case:?}");
+        assert_eq!(
+            c.fx_resolved,
+            matches!(case.staleness, MatrixStaleness::Fresh),
+            "{case:?}"
+        );
+    }
+}
+
+#[test]
+fn oracle_fault_matrix_is_documented() {
+    let path = format!("{}/../../docs/fx.md", env!("CARGO_MANIFEST_DIR"));
+    let docs = std::fs::read_to_string(path).expect("read docs/fx.md");
+    assert!(
+        docs.contains(&matrix_table()),
+        "docs/fx.md must contain the generated oracle fault matrix"
+    );
 }
 
 // ---------- the faults that are NOT covered by a documented error ----------

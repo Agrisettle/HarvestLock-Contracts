@@ -25,6 +25,10 @@ Options:
   -s, --stranger <IDENTITY>         Stranger/third-party identity (default: e2e-stranger, or $STRANGER)
   -d, --deployer <IDENTITY>         Deployer identity (default: e2e-deployer, or $DEPLOYER)
   -t, --token <CONTRACT_ID>         Token SAC address (default: issued classic asset via test-asset.sh)
+  -a, --asset-code <CODE>           Issued test asset code (default: HLUSD, or $ASSET_CODE)
+      --oracle-config <JSON>        Oracle config JSON for the commitment (default: null)
+      --wasm-hash <HASH>            Use an already-installed escrow WASM hash
+      --legacy-interface            Use the pre-terms legacy initialize interface
       --native-token                Use native XLM SAC instead of an issued asset
   -o, --output <PATH>               Transcript output file (default: transcripts/e2e-testnet-<timestamp>.json)
       --scenario <all|happy|default|non-delivery> Scenario to run (default: all)
@@ -38,7 +42,11 @@ COOP="${COOPERATIVE:-e2e-coop}"
 WAREHOUSE="${WAREHOUSE:-e2e-wh}"
 STRANGER="${STRANGER:-e2e-stranger}"
 DEPLOYER="${DEPLOYER:-e2e-deployer}"
+ASSET_CODE="${ASSET_CODE:-HLUSD}"
 TOKEN=""
+ORACLE_CONFIG=""
+WASM_HASH=""
+LEGACY_INTERFACE=0
 USE_NATIVE_TOKEN=0
 OUTPUT_PATH=""
 SELECTED_SCENARIO="all"
@@ -69,9 +77,25 @@ while [[ $# -gt 0 ]]; do
       DEPLOYER="$2"
       shift 2
       ;;
+    -a|--asset-code)
+      ASSET_CODE="$2"
+      shift 2
+      ;;
     -t|--token)
       TOKEN="$2"
       shift 2
+      ;;
+    --oracle-config)
+      ORACLE_CONFIG="$2"
+      shift 2
+      ;;
+    --wasm-hash)
+      WASM_HASH="$2"
+      shift 2
+      ;;
+    --legacy-interface)
+      LEGACY_INTERFACE=1
+      shift
       ;;
     --native-token)
       USE_NATIVE_TOKEN=1
@@ -124,6 +148,11 @@ ensure_identity() {
 }
 
 log "============================================================================="
+
+DEPLOY_INTERFACE_ARGS=()
+if [[ "$LEGACY_INTERFACE" -eq 1 ]]; then
+  DEPLOY_INTERFACE_ARGS+=(--legacy-interface)
+fi
 log "HarvestLock Escrow E2E Live Lifecycle Suite"
 log "============================================================================="
 log "Network:        $NETWORK"
@@ -150,10 +179,10 @@ DEPLOYER_ADDR="$(stellar keys address "$DEPLOYER")"
 
 # Setup token: use issued asset by default (exact zero-dust balances) or native XLM SAC
 if [[ -z "$TOKEN" ]]; then
-  log "==> Setting up test asset (HLUSD) with trustlines and buyer mint (300,000,000 stroops)..."
+  log "==> Setting up test asset ($ASSET_CODE) with trustlines and buyer mint (300,000,000 stroops)..."
   TOKEN="$("$SCRIPT_DIR/test-asset.sh" \
     --network "$NETWORK" \
-    --asset-code HLUSD \
+    --asset-code "$ASSET_CODE" \
     --buyer "$BUYER" \
     --cooperative "$COOP" \
     --amount 300000000 \
@@ -198,6 +227,17 @@ get_contract_status() {
   echo "Unknown"
 }
 
+get_fx_resolved() {
+  local contract_id="$1"
+  local raw
+  raw="$(stellar contract invoke --id "$contract_id" --source-account "$DEPLOYER" --network "$NETWORK" --send=no -- get_commitment 2>&1 || true)"
+  if echo "$raw" | grep -q '"fx_resolved":true'; then
+    echo "true"
+  else
+    echo "false"
+  fi
+}
+
 # Extract transaction hash from CLI output
 extract_tx_hash() {
   local output="$1"
@@ -222,14 +262,16 @@ invoke_step() {
 
   log "    [Step $step_num] $caller -> $action (${call_args[*]:-})..."
   local out=""
+  local tx_hash="unknown"
   local success=0
   for attempt in {1..3}; do
     if [[ ${#call_args[@]} -gt 0 ]]; then
-      out="$(stellar contract invoke --id "$contract_id" --source-account "$caller" --network "$NETWORK" -- "$action" "${call_args[@]}" 2>&1 || true)"
+      out="$(stellar contract invoke --id "$contract_id" --source-account "$caller" --network "$NETWORK" --send=yes -- "$action" "${call_args[@]}" 2>&1 || true)"
     else
-      out="$(stellar contract invoke --id "$contract_id" --source-account "$caller" --network "$NETWORK" -- "$action" 2>&1 || true)"
+      out="$(stellar contract invoke --id "$contract_id" --source-account "$caller" --network "$NETWORK" --send=yes -- "$action" 2>&1 || true)"
     fi
-    if echo "$out" | grep -q "Transaction submitted successfully"; then
+    tx_hash="$(extract_tx_hash "$out")"
+    if echo "$out" | grep -q "Transaction submitted successfully" && [[ "$tx_hash" != "unknown" ]]; then
       success=1
       break
     fi
@@ -237,8 +279,15 @@ invoke_step() {
     local check_st
     check_st="$(get_contract_status "$contract_id")"
     if [[ "$check_st" == "$expect_status" ]]; then
-      success=1
-      break
+      if [[ "$action" == "resolve_fx_shortfall" ]]; then
+        if [[ "$(get_fx_resolved "$contract_id")" == "true" ]]; then
+          success=1
+          break
+        fi
+      else
+        success=1
+        break
+      fi
     fi
     log "      [attempt $attempt failed: $(echo "$out" | grep -oE '(Request timeout|error:.*)' | head -n1 || echo 'retrying...'), retrying in 3s...]"
     sleep 3
@@ -250,8 +299,10 @@ invoke_step() {
     return 1
   fi
 
-  local tx_hash
-  tx_hash="$(extract_tx_hash "$out")"
+  if [[ "$tx_hash" == "unknown" ]]; then
+    echo "error: call $action returned no transaction hash" >&2
+    return 1
+  fi
   log "      tx: $tx_hash"
 
   sleep 2
@@ -335,6 +386,9 @@ run_happy_path() {
     --cooperative "$COOP" \
     --warehouse-operator "$WAREHOUSE" \
     --token "$TOKEN" \
+    --oracle-config "$ORACLE_CONFIG" \
+    --wasm-hash "$WASM_HASH" \
+    "${DEPLOY_INTERFACE_ARGS[@]}" \
     --total-amount "$total_amount" \
     --advance1-bps "$adv1_bps" \
     --advance2-bps "$adv2_bps" \
@@ -435,10 +489,15 @@ run_happy_path() {
   s10="$(invoke_step 10 "confirm_delivery" "$WAREHOUSE" "$contract_id" "Delivered" 65000000 --delivered-quantity 1000 --grade-index 0)" || return 1
   steps="$(echo "$steps" | jq ". + [$s10]")"
 
-  # Step 11: settle (sweeps remaining 65,000,000 to cooperative)
+  # Step 11: resolve FX shortfall (no top-up when the quote is 1:1)
   local s11
-  s11="$(invoke_step 11 "settle" "$COOP" "$contract_id" "Settled" 0)" || return 1
+  s11="$(invoke_step 11 "resolve_fx_shortfall" "$COOP" "$contract_id" "Delivered" 65000000)" || return 1
   steps="$(echo "$steps" | jq ". + [$s11]")"
+
+  # Step 12: settle (sweeps remaining 65,000,000 to cooperative)
+  local s12
+  s12="$(invoke_step 12 "settle" "$COOP" "$contract_id" "Settled" 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s12]")"
 
   local params_json='{"total_amount":100000000,"advance1_bps":1500,"advance2_bps":2000,"claim_window_secs":300,"remainder_window_secs":300,"delivery_window_secs":600,"contracted_quantity":1000,"grade_price_bps":[10000,9000,7500]}'
 
@@ -485,6 +544,9 @@ run_buyer_default() {
     --cooperative "$COOP" \
     --warehouse-operator "$WAREHOUSE" \
     --token "$TOKEN" \
+    --oracle-config "$ORACLE_CONFIG" \
+    --wasm-hash "$WASM_HASH" \
+    "${DEPLOY_INTERFACE_ARGS[@]}" \
     --total-amount "$total_amount" \
     --advance1-bps "$adv1_bps" \
     --advance2-bps "$adv2_bps" \
@@ -615,6 +677,9 @@ run_seller_nondelivery() {
     --cooperative "$COOP" \
     --warehouse-operator "$WAREHOUSE" \
     --token "$TOKEN" \
+    --oracle-config "$ORACLE_CONFIG" \
+    --wasm-hash "$WASM_HASH" \
+    "${DEPLOY_INTERFACE_ARGS[@]}" \
     --total-amount "$total_amount" \
     --advance1-bps "$adv1_bps" \
     --advance2-bps "$adv2_bps" \
@@ -713,10 +778,17 @@ if [[ "$SELECTED_SCENARIO" == "all" || "$SELECTED_SCENARIO" == "non-delivery" ]]
 fi
 
 # Write final JSON transcript
+ORACLE_CONFIG_JSON="null"
+if [[ -n "$ORACLE_CONFIG" ]]; then
+  ORACLE_CONFIG_JSON="$ORACLE_CONFIG"
+fi
+
 FINAL_TRANSCRIPT="$(jq -n \
   --arg network "$NETWORK" \
   --arg timestamp "$TIMESTAMP" \
   --arg token "$TOKEN" \
+  --arg asset_code "$ASSET_CODE" \
+  --argjson oracle_config "$ORACLE_CONFIG_JSON" \
   --arg buyer "$BUYER ($BUYER_ADDR)" \
   --arg coop "$COOP ($COOP_ADDR)" \
   --arg wh "$WAREHOUSE ($WAREHOUSE_ADDR)" \
@@ -727,6 +799,8 @@ FINAL_TRANSCRIPT="$(jq -n \
     network: $network,
     timestamp: $timestamp,
     token: $token,
+    asset_code: $asset_code,
+    oracle_config: $oracle_config,
     identities: {
       buyer: $buyer,
       cooperative: $coop,
