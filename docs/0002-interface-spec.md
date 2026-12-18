@@ -1502,12 +1502,12 @@ settlement units. Selecting the feed does not convert between bases.
 
 ## Summary
 
-| Total Methods | 79 public methods |
+| Total Methods | 85 public methods |
 |---|---|
-| Auth-gated | 39 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 40 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
-| Error variants | 85 distinct `Error` variants across all methods |
+| Auth-gated | 42 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 43 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
+| Error variants | 95 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
