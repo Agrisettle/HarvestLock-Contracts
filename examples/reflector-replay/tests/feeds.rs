@@ -48,6 +48,8 @@ fn escrow_reads_both_reflector_feeds_offline() {
                     stellar_asset,
                     max_age_secs: 300,
                     denominated_amount: 500_000,
+                    fx_floor: None,
+                    fx_cap: None,
                 };
                 let id = fork.deploy(escrow::WASM, ());
                 let client = escrow::Client::new(env, &id);

@@ -675,6 +675,8 @@ fn instance_storage_layout_stays_well_below_the_entry_size_limit() {
         stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 2_000_000,
+        fx_floor: None,
+        fx_cap: None,
     };
     set_oracle_config_for_size_measurement(&s, &oracle_config);
     let with_oracle_size = stored_instance_entry_size(&s.env);
@@ -1065,6 +1067,8 @@ fn setup_with_oracle_denomination(
             stellar_asset: None,
             max_age_secs,
             denominated_amount,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1167,6 +1171,8 @@ fn oracle_config_requires_exactly_one_asset() {
             stellar_asset,
             max_age_secs: 300,
             denominated_amount: 500_000,
+            fx_floor: None,
+            fx_cap: None,
         };
         let result = contract.try_initialize(
             &Address::generate(&env),
@@ -1288,6 +1294,8 @@ fn oracle_rate_fails_when_the_oracle_has_never_quoted_this_asset() {
             stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: 500_000,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1364,6 +1372,8 @@ fn initialize_rejects_a_zero_max_age_secs_oracle_config() {
             stellar_asset: None,
             max_age_secs: 0,
             denominated_amount: 500_000,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1416,6 +1426,8 @@ fn try_initialize_with_denominated_amount(
             stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1600,6 +1612,8 @@ fn resolve_fx_with_token_decimals(token_decimals: u32, total_amount: i128) -> Se
             stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: 4_000_000,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -7463,6 +7477,8 @@ mod oracle_identity_rate_differential {
                 stellar_asset: None,
                 max_age_secs: IDENTITY_MAX_AGE_SECS,
                 denominated_amount: TOTAL_AMOUNT,
+                fx_floor: None,
+                fx_cap: None,
             };
             let oracle_twin = build_twin(
                 env_oracle,

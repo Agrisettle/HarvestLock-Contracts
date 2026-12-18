@@ -412,6 +412,8 @@ fn floor_price_topup_on_confirm_claim_reclaim_and_fx() {
         stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: TOTAL_AMOUNT,
+        fx_floor: None,
+        fx_cap: None,
     };
     contract.initialize(
         &buyer,

@@ -67,6 +67,8 @@ fn test_generate_xdr_fixtures() {
         stellar_asset: None,
         max_age_secs: 300,
         denominated_amount: 500000,
+        fx_floor: None,
+        fx_cap: None,
     };
     let meta = CommitmentMeta {
         crop: Symbol::new(&env, "MAIZE"),

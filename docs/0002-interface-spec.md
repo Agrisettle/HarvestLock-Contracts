@@ -414,13 +414,13 @@ settlement units. Selecting the feed does not convert between bases.
   "name": "settle",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
   "state_transition": { "from": "Delivered", "to": "Settled" },
   "auth_requirement": "permissionless"
 }
 ```
 
-*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded.*
+*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded. With a depeg circuit breaker agreed (#417), `settle` also reads the settlement token's price: off-peg with no hold yet returns `DepegDetected` (call `check_peg`), an unreadable feed returns the oracle error, an open hold returns `PegHoldActive`, and once the hold has run out with the token still off-peg the agreed loss-allocation rule moves part of the payout between the two legs (emitting `DepegLossAllocated`).*
 
 ### 23. `resolve_fx_shortfall`
 
@@ -1447,16 +1447,78 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Buyer reclaims any advance tranche by its 1-based index after its claim window has passed unclaimed (strictly after the deadline). Requires buyer auth.*
 
+### 83. `configure_depeg_breaker`
+
+```json
+{
+  "name": "configure_depeg_breaker",
+  "args": [
+    { "name": "config", "type": "DepegConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "DepegAlreadyConfigured", "InvalidDepegConfig"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*One-time, `Draft`-only agreement of the depeg circuit breaker (#417, PRD §16.3): the oracle feed for the settlement token (exactly one of `price_asset` / `stellar_asset`), `peg_price`, `depeg_threshold_bps` (`1..=10_000`), `max_hold_secs` (`1..=MAX_PEG_HOLD_SECS`) and the loss-allocation rule `buyer_loss_share_bps` (`0..=10_000`). Requires buyer and cooperative auth. Emits `DepegBreakerConfigured`. See `docs/fx.md` §"Depeg circuit breaker".*
+
+### 84. `get_depeg_config`
+
+```json
+{
+  "name": "get_depeg_config",
+  "args": [],
+  "returns": "Result<Option<DepegConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the agreed depeg circuit breaker, if any (#417). No auth required.*
+
+### 85. `get_peg_hold`
+
+```json
+{
+  "name": "get_peg_hold",
+  "args": [],
+  "returns": "Result<Option<PegHold>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the commitment's peg hold, if `check_peg` ever opened one (#417): `started_at`, `expires_at`, the last off-peg `observed_price`, and whether it is still `active`. No auth required.*
+
+### 86. `check_peg`
+
+```json
+{
+  "name": "check_peg",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "DepegNotConfigured"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds.*
+
 ---
 
 ## Summary
 
-| Total Methods | 82 public methods |
+| Total Methods | 86 public methods |
 |---|---|
-| Auth-gated | 42 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 40 methods are permissionless reads or state transitions that don't require auth |
+| Auth-gated | 43 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
+| Permissionless | 43 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
-| Error variants | 87 distinct `Error` variants across all methods |
+| Error variants | 92 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

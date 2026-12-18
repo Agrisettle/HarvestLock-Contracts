@@ -307,6 +307,8 @@ fn escrow_at_delivered(
             stellar_asset: None,
             max_age_secs: MAX_AGE_SECS,
             denominated_amount: DENOMINATED,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );

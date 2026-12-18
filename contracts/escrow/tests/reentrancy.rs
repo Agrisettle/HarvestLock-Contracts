@@ -566,6 +566,8 @@ fn oracle_harness() -> Harness {
         stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 2_000_000_000,
+        fx_floor: None,
+        fx_cap: None,
     };
     harness_with(env, Terms::default(), Some(oracle))
 }

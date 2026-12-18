@@ -746,6 +746,28 @@ pub enum Error {
     /// A tranche index passed to `add_tranche`'s downstream callers or to
     /// `claim_advance`/`reclaim_advance` does not exist (#440).
     InvalidTranche = 89,
+    /// `configure_depeg_breaker` called a second time — the depeg circuit
+    /// breaker is agreed once, in `Draft`, and never changed (#417).
+    DepegAlreadyConfigured = 90,
+    /// `configure_depeg_breaker` received invalid parameters: not exactly
+    /// one asset selector, `max_age_secs == 0`, `peg_price <= 0`,
+    /// `depeg_threshold_bps` outside `1..=10_000`, `max_hold_secs` outside
+    /// `1..=MAX_PEG_HOLD_SECS`, or `buyer_loss_share_bps > 10_000`, or an
+    /// oracle address that is the settlement token or this escrow (#417).
+    InvalidDepegConfig = 91,
+    /// `check_peg` called on a commitment with no depeg circuit breaker
+    /// configured (#417).
+    DepegNotConfigured = 92,
+    /// `settle` called while a peg hold is open (`now <= expires_at`): the
+    /// settlement token is off its peg and the agreed hold has not yet run
+    /// out. Wait for `check_peg` to record a recovery, or for the hold to
+    /// expire (#417).
+    PegHoldActive = 93,
+    /// `settle` read the settlement token's price outside the agreed depeg
+    /// band and no peg hold has been opened yet. Call `check_peg` to open
+    /// the hold; this error cannot record it itself, since a failed call
+    /// writes nothing (#417).
+    DepegDetected = 94,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -816,6 +838,13 @@ pub enum DataKey {
     /// configured or the feed was stale/missing at lock time, in which
     /// case `settle` falls back to the fixed price.
     PriceIndexBase,
+    /// Optional depeg circuit breaker (`DepegConfig`) agreed once in `Draft`
+    /// by buyer + cooperative consent (#417). Absence means `settle` never
+    /// checks the settlement token's peg.
+    DepegConfig,
+    /// The commitment's one peg hold (`PegHold`), present once `check_peg`
+    /// has seen the settlement token off its peg (#417).
+    PegHold,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -1257,6 +1286,18 @@ pub struct OracleConfig {
     /// trap at settlement. Both mistakes are caught at deploy time instead
     /// of only showing up when the deal settles.
     pub denominated_amount: i128,
+    /// Lowest rate `resolve_fx_shortfall` will convert at — the FX collar's
+    /// floor (#421, PRD §4.2). Same units as `OracleRate::price` (the
+    /// oracle's raw price, scaled by the oracle's own `decimals()`). A
+    /// quote below the floor is clamped up to it, which caps the
+    /// cooperative's downside. `None` leaves the rate unbounded below.
+    /// Must be > 0 when set, and no greater than `fx_cap`.
+    pub fx_floor: Option<i128>,
+    /// Highest rate `resolve_fx_shortfall` will convert at — the FX
+    /// collar's cap (#421). Same units as `fx_floor`. A quote above the cap
+    /// is clamped down to it, which caps the buyer's top-up. `None` leaves
+    /// the rate unbounded above. Must be > 0 when set.
+    pub fx_cap: Option<i128>,
 }
 
 impl OracleConfig {
@@ -1274,9 +1315,116 @@ impl OracleConfig {
         {
             return Err(Error::InvalidOracleConfig);
         }
+        // #421: a collar bound must be a usable rate, and the band must not
+        // be inverted (floor == cap is allowed: a fixed agreed rate).
+        if self.fx_floor.is_some_and(|f| f <= 0) || self.fx_cap.is_some_and(|c| c <= 0) {
+            return Err(Error::InvalidOracleConfig);
+        }
+        if let (Some(floor), Some(cap)) = (self.fx_floor, self.fx_cap) {
+            if floor > cap {
+                return Err(Error::InvalidOracleConfig);
+            }
+        }
         self.asset()?;
         Ok(())
     }
+
+    /// Clamps `raw` into the agreed FX collar (#421). Without a collar the
+    /// raw rate passes through unchanged.
+    fn clamp_rate(&self, raw: i128) -> i128 {
+        let mut rate = raw;
+        if let Some(floor) = self.fx_floor {
+            rate = rate.max(floor);
+        }
+        if let Some(cap) = self.fx_cap {
+            rate = rate.min(cap);
+        }
+        rate
+    }
+}
+
+/// Largest `DepegConfig::max_hold_secs` `configure_depeg_breaker` accepts
+/// (#417): 30 days. The hold exists to ride out a short depeg, not to park
+/// a delivered deal's money indefinitely.
+pub const MAX_PEG_HOLD_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// The optional depeg circuit breaker (#417, PRD §16.3 "Stablecoin depeg or
+/// issuer failure"). Agreed once, in `Draft`, by `configure_depeg_breaker`
+/// with buyer + cooperative consent, so both sides know the threshold, the
+/// hold and the loss-allocation rule before any money is escrowed.
+///
+/// `settle` compares the settlement token's oracle price with `peg_price`.
+/// Outside `depeg_threshold_bps` of it, settlement waits in a peg hold of at
+/// most `max_hold_secs`; see `check_peg` for how a hold opens and closes.
+/// No admin key exists: every exit is a fresh in-band quote (oracle-driven)
+/// or the hold running out (time-driven).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepegConfig {
+    /// The SEP-40 oracle quoting the settlement token.
+    pub oracle_contract: Address,
+    /// Fiat/CEX feed for the settlement token, e.g. `Other(USDC)`. Leave
+    /// unset for a DEX quote.
+    pub price_asset: Option<Symbol>,
+    /// DEX feed, quoted as `Stellar(token_contract)`.
+    pub stellar_asset: Option<Address>,
+    /// Maximum age, in seconds, a quote may have and still be used. Must be
+    /// > 0.
+    pub max_age_secs: u64,
+    /// The price the token is meant to hold, in the oracle's raw units —
+    /// e.g. `10^14` for $1.00 on a 14-decimal oracle. Must be > 0.
+    pub peg_price: i128,
+    /// Largest deviation from `peg_price`, in basis points of it, that still
+    /// counts as on-peg (`1..=10_000`).
+    pub depeg_threshold_bps: u32,
+    /// How long, in seconds, a peg hold may last before settlement goes
+    /// ahead under the loss-allocation rule (`1..=MAX_PEG_HOLD_SECS`).
+    pub max_hold_secs: u64,
+    /// The loss-allocation rule, applied only when a hold expires with the
+    /// token still off its peg: the share of the depeg, in basis points,
+    /// the buyer bears (`0..=10_000`). `0` leaves the cooperative's token
+    /// payment unchanged (it bears the depeg); `10_000` grosses the payment
+    /// up to its on-peg value, out of the buyer's refund. Symmetric: a token
+    /// trading above its peg scales the payment down by the same rule.
+    pub buyer_loss_share_bps: u32,
+}
+
+impl DepegConfig {
+    fn asset(&self) -> Result<ReflectorAsset, Error> {
+        match (&self.price_asset, &self.stellar_asset) {
+            (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
+            (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+            _ => Err(Error::InvalidDepegConfig),
+        }
+    }
+
+    /// Whether `price` lies inside the agreed band around `peg_price`.
+    fn on_peg(&self, price: i128) -> bool {
+        let deviation = price.abs_diff(self.peg_price);
+        // `peg_price > 0` and `depeg_threshold_bps <= 10_000` are checked at
+        // configuration, so the band is at most `peg_price` wide.
+        let band =
+            (self.peg_price as u128).saturating_mul(u128::from(self.depeg_threshold_bps)) / 10_000;
+        deviation <= band
+    }
+}
+
+/// The commitment's peg hold (#417). At most one is ever opened, so the
+/// whole delay a depeg can add to settlement is bounded by `max_hold_secs`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PegHold {
+    /// When `check_peg` opened the hold.
+    pub started_at: u64,
+    /// The last second of the hold: `settle` refuses while
+    /// `now <= expires_at` and the hold is still `active`.
+    pub expires_at: u64,
+    /// The last fresh off-peg price `check_peg` read, used by the
+    /// loss-allocation rule if the hold expires. `0` when the hold opened on
+    /// an unreadable oracle, or once the peg recovered.
+    pub observed_price: i128,
+    /// `false` once a fresh in-band quote has closed the hold.
+    pub active: bool,
 }
 
 /// Commitment metadata set once at `initialize` and never changed:
@@ -2450,11 +2598,57 @@ pub struct ArbiterBondForfeited {
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FxResolved {
+    /// The rate the conversion actually used: `raw_rate` clamped into the
+    /// FX collar (#421). Equal to `raw_rate` when no collar is set.
     pub rate: i128,
+    /// The oracle's own rate, before the collar (#421).
+    pub raw_rate: i128,
     pub rate_timestamp: u64,
     pub fx_adjusted_total: i128,
     pub shortfall: i128,
     pub deadline: u64,
+}
+
+/// Emitted by `configure_depeg_breaker` when both parties agree the depeg
+/// circuit breaker in `Draft` (#417).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegBreakerConfigured {
+    pub oracle_contract: Address,
+    pub peg_price: i128,
+    pub depeg_threshold_bps: u32,
+    pub max_hold_secs: u64,
+    pub buyer_loss_share_bps: u32,
+}
+
+/// Emitted by `check_peg` when it opens the commitment's peg hold (#417).
+/// `price` is the off-peg quote it read, or `0` if the oracle could not be
+/// read at all.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PegHoldEntered {
+    pub price: i128,
+    pub expires_at: u64,
+}
+
+/// Emitted by `check_peg` when a fresh in-band quote closes an open peg hold
+/// (#417). Carries the on-peg price that closed it.
+#[contractevent(data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PegHoldRecovered {
+    pub price: i128,
+}
+
+/// Emitted by `settle` when it applies the depeg loss-allocation rule after a
+/// peg hold ran out with the token still off its peg (#417). `unadjusted` is
+/// the cooperative's token payment before the rule, `adjusted` after it; the
+/// difference came out of (or went back to) the buyer's refund.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegLossAllocated {
+    pub price: i128,
+    pub unadjusted: i128,
+    pub adjusted: i128,
 }
 
 /// Emitted by `refresh_fx_quote_status` when `fx_quote_stale` changes (#210).
@@ -2873,6 +3067,8 @@ enum Method {
     RetryWithdrawal,
     AssignReceivable,
     RevokeReceivable,
+    ConfigureDepegBreaker,
+    CheckPeg,
 }
 
 impl Method {
@@ -2890,7 +3086,8 @@ impl Method {
             | Method::Lock
             | Method::ExpireDraft
             | Method::ConfigureArbitration
-            | Method::ConfigureYield => Some(&[Status::Draft]),
+            | Method::ConfigureYield
+            | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
             // #431: a pending payout must stay collectable whatever the
             // status — including every terminal one, where nothing else runs.
@@ -2920,7 +3117,8 @@ impl Method {
             | Method::RefreshFxQuoteStatus
             | Method::ReplaceOracleConfig
             | Method::FundFxShortfall
-            | Method::ExpireFxShortfallWindow => Some(&[Status::Delivered]),
+            | Method::ExpireFxShortfallWindow
+            | Method::CheckPeg => Some(&[Status::Delivered]),
             Method::Cancel
             | Method::CancelWithUnwind
             | Method::ReassignBuyer
@@ -4384,6 +4582,9 @@ impl EscrowContract {
         let mut c = Self::load(&env)?;
         Self::can_settle(&env, &c)?;
         let has_oracle = env.storage().instance().has(&DataKey::OracleConfig);
+        // #417: the depeg circuit breaker, if configured. `Some` only when a
+        // peg hold has run out with the token still off its peg.
+        let depeg = Self::settlement_depeg(&env)?;
 
         let base_adjusted_total = if has_oracle {
             c.fx_adjusted_total
@@ -4403,7 +4604,18 @@ impl EscrowContract {
         Self::save(&env, &c);
 
         let remainder_balance = Self::escrow_principal(&env, &c);
-        let coop_payment = owed_from_remainder.min(remainder_balance);
+        let mut coop_payment = owed_from_remainder.min(remainder_balance);
+        if let Some((cfg, price)) = depeg {
+            let adjusted =
+                Self::depeg_adjusted_payment(&cfg, price, coop_payment, remainder_balance);
+            DepegLossAllocated {
+                price,
+                unadjusted: coop_payment,
+                adjusted,
+            }
+            .publish(&env);
+            coop_payment = adjusted;
+        }
         let buyer_refund = remainder_balance - coop_payment;
 
         Self::disburse(
@@ -4527,8 +4739,11 @@ impl EscrowContract {
         // `10^token_decimals` and dividing at the end) keeps an 18-decimal
         // token's conversion from overflowing i128 on realistic amounts; the
         // cost is flooring once at 7-decimal precision before scaling.
+        // #421: convert at the collared rate, never at a rate outside the
+        // band both parties agreed at lock.
+        let clamped_rate = oracle_config.clamp_rate(rate.price);
         let fx_in_denominated_decimals =
-            Self::checked_fx_conversion(ngn_owed, rate.price, oracle_decimals)?;
+            Self::checked_fx_conversion(ngn_owed, clamped_rate, oracle_decimals)?;
         let fx_converted = if token_decimals >= 7 {
             fx_in_denominated_decimals
                 .checked_mul(
@@ -4580,7 +4795,8 @@ impl EscrowContract {
         }
         Self::save(&env, &c);
         FxResolved {
-            rate: rate.price,
+            rate: clamped_rate,
+            raw_rate: rate.price,
             rate_timestamp: rate.timestamp,
             fx_adjusted_total,
             shortfall,
@@ -5810,6 +6026,130 @@ impl EscrowContract {
         Ok(())
     }
 
+    // # Errors
+    //
+    // - [`Error::NotInitialized`] — `initialize` has not run yet.
+    // - [`Error::InvalidState`] — commitment is not in `Draft`.
+    // - [`Error::DepegAlreadyConfigured`] — already configured.
+    // - [`Error::InvalidDepegConfig`] — see that variant.
+    /// Agrees the optional depeg circuit breaker (#417, PRD §16.3): the
+    /// oracle feed for the settlement token, its peg, the deviation that
+    /// counts as a depeg, the longest settlement may wait in a peg hold,
+    /// and the loss-allocation rule applied if the hold runs out. Requires
+    /// both the buyer's and the cooperative's auth (two-party consent), in
+    /// `Draft` only, once — the rule is agreed up front, before any money
+    /// is escrowed, and has no setter or admin override afterwards.
+    pub fn configure_depeg_breaker(env: Env, config: DepegConfig) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_configure_depeg_breaker(&env, &c)?;
+        config.asset()?;
+        if config.max_age_secs == 0
+            || config.peg_price <= 0
+            || !(1..=10_000).contains(&config.depeg_threshold_bps)
+            || !(1..=MAX_PEG_HOLD_SECS).contains(&config.max_hold_secs)
+            || config.buyer_loss_share_bps > 10_000
+            || config.oracle_contract == c.token
+            || config.oracle_contract == env.current_contract_address()
+        {
+            return Err(Error::InvalidDepegConfig);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        env.storage().instance().set(&DataKey::DepegConfig, &config);
+        DepegBreakerConfigured {
+            oracle_contract: config.oracle_contract,
+            peg_price: config.peg_price,
+            depeg_threshold_bps: config.depeg_threshold_bps,
+            max_hold_secs: config.max_hold_secs,
+            buyer_loss_share_bps: config.buyer_loss_share_bps,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The depeg circuit breaker, if `configure_depeg_breaker` set one. No
+    /// auth required — read-only view.
+    pub fn get_depeg_config(env: Env) -> Result<Option<DepegConfig>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::DepegConfig))
+    }
+
+    /// The commitment's peg hold, if `check_peg` ever opened one. No auth
+    /// required — read-only view.
+    pub fn get_peg_hold(env: Env) -> Result<Option<PegHold>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::PegHold))
+    }
+
+    // # Errors
+    //
+    // - [`Error::NotInitialized`] — `initialize` has not run yet.
+    // - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    // - [`Error::DepegNotConfigured`] — no depeg circuit breaker agreed.
+    /// Reads the settlement token's price and opens or closes the peg hold
+    /// (#417). Permissionless — no auth required: it records an oracle fact
+    /// and moves nothing, the same reasoning as `refresh_fx_quote_status`.
+    ///
+    /// - No hold yet, token off its peg — or the oracle cannot be read at
+    ///   all — opens the hold until `now + max_hold_secs` (`PegHoldEntered`).
+    ///   An unreadable oracle opens one too, so a dead feed delays
+    ///   settlement by at most the hold rather than forever.
+    /// - Hold open, fresh quote back inside the band: closes it
+    ///   (`PegHoldRecovered`) — the oracle-driven exit.
+    /// - Hold open, still off its peg: records the latest price for the
+    ///   loss-allocation rule. The expiry never moves.
+    /// - Anything else changes nothing. A commitment gets one hold only, so
+    ///   the total delay a depeg can add to settlement is `max_hold_secs`.
+    ///
+    /// The hold is a record beside the status, not a `Status` variant, for
+    /// the reason `refresh_fx_quote_status` gives: it gates one step of
+    /// settlement, and the commitment is still `Delivered` throughout.
+    pub fn check_peg(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_check_peg(&env, &c)?;
+        let cfg: DepegConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::DepegConfig)
+            .ok_or(Error::DepegNotConfigured)?;
+        let quote =
+            Self::read_sep40_rate(&env, &cfg.oracle_contract, &cfg.asset()?, cfg.max_age_secs)
+                .ok()
+                .map(|q| q.price);
+        let hold: Option<PegHold> = env.storage().instance().get(&DataKey::PegHold);
+        match (hold, quote) {
+            (None, Some(price)) if cfg.on_peg(price) => {}
+            (None, observed) => {
+                let now = env.ledger().timestamp();
+                let hold = PegHold {
+                    started_at: now,
+                    expires_at: now.saturating_add(cfg.max_hold_secs),
+                    observed_price: observed.unwrap_or(0),
+                    active: true,
+                };
+                env.storage().instance().set(&DataKey::PegHold, &hold);
+                PegHoldEntered {
+                    price: hold.observed_price,
+                    expires_at: hold.expires_at,
+                }
+                .publish(&env);
+            }
+            (Some(mut hold), Some(price)) if hold.active => {
+                if cfg.on_peg(price) {
+                    hold.active = false;
+                    hold.observed_price = 0;
+                    env.storage().instance().set(&DataKey::PegHold, &hold);
+                    PegHoldRecovered { price }.publish(&env);
+                } else if hold.observed_price != price {
+                    hold.observed_price = price;
+                    env.storage().instance().set(&DataKey::PegHold, &hold);
+                }
+            }
+            (Some(_), _) => {}
+        }
+        Ok(())
+    }
+
     // **Off by default.** A commitment that never calls this keeps exact
     // Rung 1 behaviour: nothing is ever supplied anywhere and every payout
     // path moves the same amounts as before. Agreed before `lock` because the
@@ -6094,6 +6434,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_configure_depeg_breaker(&env, &c),
+            "configure_depeg_breaker",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_lock(&c, now),
             "lock",
             AuthParty::Buyer,
@@ -6280,6 +6628,14 @@ impl EscrowContract {
             &mut actions,
             Self::can_refresh_fx_quote_status(&env, &c),
             "refresh_fx_quote_status",
+            AuthParty::Anyone,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_check_peg(&env, &c),
+            "check_peg",
             AuthParty::Anyone,
             ActionDeadline::None,
         );
@@ -6872,7 +7228,98 @@ impl EscrowContract {
         if c.floor_topup_amount > 0 && !c.floor_topup_funded {
             return Err(Error::FloorTopupUnfunded);
         }
+        // #417: an open peg hold blocks settlement until it closes or runs out.
+        if let Some(hold) = env
+            .storage()
+            .instance()
+            .get::<_, PegHold>(&DataKey::PegHold)
+        {
+            if hold.active && env.ledger().timestamp() <= hold.expires_at {
+                return Err(Error::PegHoldActive);
+            }
+        }
         Ok(())
+    }
+
+    fn can_configure_depeg_breaker(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::ConfigureDepegBreaker)?;
+        if env.storage().instance().has(&DataKey::DepegConfig) {
+            return Err(Error::DepegAlreadyConfigured);
+        }
+        Ok(())
+    }
+
+    fn can_check_peg(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::CheckPeg)?;
+        if !env.storage().instance().has(&DataKey::DepegConfig) {
+            return Err(Error::DepegNotConfigured);
+        }
+        Ok(())
+    }
+
+    /// What `settle` must do about the settlement token's peg (#417).
+    ///
+    /// - No breaker configured, or a fresh quote inside the band: `Ok(None)`,
+    ///   settle at face value.
+    /// - No hold opened yet and the token is off its peg: `DepegDetected`
+    ///   (`check_peg` opens the hold; a failed `settle` cannot). An
+    ///   unreadable oracle returns its own error, and `check_peg` opens a
+    ///   hold for that too, so a dead oracle delays settlement by at most
+    ///   `max_hold_secs`.
+    /// - A hold already used (`can_settle` has refused one still open): the
+    ///   fresh off-peg price, or failing a fresh quote the last off-peg price
+    ///   the hold recorded, goes to the loss-allocation rule. No second hold
+    ///   is ever opened, so the delay stays bounded.
+    fn settlement_depeg(env: &Env) -> Result<Option<(DepegConfig, i128)>, Error> {
+        let Some(cfg) = env
+            .storage()
+            .instance()
+            .get::<_, DepegConfig>(&DataKey::DepegConfig)
+        else {
+            return Ok(None);
+        };
+        let hold: Option<PegHold> = env.storage().instance().get(&DataKey::PegHold);
+        let fresh =
+            Self::read_sep40_rate(env, &cfg.oracle_contract, &cfg.asset()?, cfg.max_age_secs);
+        match hold {
+            None => match fresh {
+                Ok(q) if cfg.on_peg(q.price) => Ok(None),
+                Ok(_) => Err(Error::DepegDetected),
+                Err(e) => Err(e),
+            },
+            Some(h) => match fresh {
+                Ok(q) if cfg.on_peg(q.price) => Ok(None),
+                Ok(q) => Ok(Some((cfg, q.price))),
+                Err(_) if h.observed_price > 0 => {
+                    let price = h.observed_price;
+                    Ok(Some((cfg, price)))
+                }
+                Err(_) => Ok(None),
+            },
+        }
+    }
+
+    /// The depeg loss-allocation rule (#417). `payment` is what the
+    /// cooperative would receive in tokens; at `price` those tokens are
+    /// worth `payment * price / peg_price` of their on-peg value, so paying
+    /// `payment * peg_price / price` would make the cooperative whole. The
+    /// buyer bears `buyer_loss_share_bps` of that gap, out of its own refund:
+    /// the result is clamped to `0..=balance`, so the rule only moves money
+    /// between the two legs and never asks for more than is escrowed.
+    fn depeg_adjusted_payment(
+        cfg: &DepegConfig,
+        price: i128,
+        payment: i128,
+        balance: i128,
+    ) -> i128 {
+        let whole = payment
+            .checked_mul(cfg.peg_price)
+            .map_or(i128::MAX, |n| n / price.max(1));
+        let gap = whole.saturating_sub(payment);
+        let shifted = gap
+            .checked_mul(i128::from(cfg.buyer_loss_share_bps))
+            .map_or(if gap > 0 { i128::MAX } else { i128::MIN }, |g| g / 10_000);
+        payment.saturating_add(shifted).clamp(0, balance)
     }
 
     fn can_replace_oracle_config(env: &Env, c: &Commitment) -> Result<(), Error> {

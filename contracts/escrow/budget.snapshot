@@ -16,9 +16,9 @@
 # host-model figures for native Rust execution under the test env (hermetic,
 # no network), not testnet fee quotes — see docs/gas-costs.md.
 initialize cpu=235188 mem=126868 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2128
-get_oracle_config cpu=279159 mem=142391 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-oracle_rate cpu=295199 mem=154334 read_entries=4 write_entries=0 read_bytes=0 write_bytes=0
-replace_oracle_config cpu=439334 mem=197910 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2500
+get_oracle_config cpu=283744 mem=145645 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+oracle_rate cpu=299537 mem=157540 read_entries=4 write_entries=0 read_bytes=0 write_bytes=0
+replace_oracle_config cpu=445071 mem=201978 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2540
 set_allocation cpu=313766 mem=154943 read_entries=5 write_entries=2 read_bytes=0 write_bytes=372
 get_allocation cpu=270827 mem=141665 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 lock cpu=601795 mem=244887 read_entries=8 write_entries=4 read_bytes=92 write_bytes=2576
@@ -43,12 +43,12 @@ expire_delivery_with_bounty cpu=638837 mem=240202 read_entries=6 write_entries=3
 confirm_delivery cpu=427238 mem=175068 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2180
 fund_floor_topup cpu=629156 mem=248515 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2628
 expire_floor_topup_window cpu=865526 mem=293377 read_entries=7 write_entries=4 read_bytes=92 write_bytes=2780
-settle cpu=692530 mem=249585 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2552
-resolve_fx_shortfall cpu=574486 mem=246434 read_entries=6 write_entries=1 read_bytes=0 write_bytes=2356
-refresh_fx_quote_status cpu=458346 mem=195102 read_entries=4 write_entries=1 read_bytes=0 write_bytes=2356
-fund_fx_shortfall cpu=662078 mem=267140 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2876
-expire_fx_shortfall_window cpu=715029 mem=266715 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2804
-expire_fx_shortfall_with_bounty cpu=715871 mem=266811 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2804
+settle cpu=697470 mem=249900 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2552
+resolve_fx_shortfall cpu=579985 mem=250478 read_entries=6 write_entries=1 read_bytes=0 write_bytes=2396
+refresh_fx_quote_status cpu=463836 mem=199122 read_entries=4 write_entries=1 read_bytes=0 write_bytes=2396
+fund_fx_shortfall cpu=667383 mem=271160 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2916
+expire_fx_shortfall_window cpu=720334 mem=270735 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2844
+expire_fx_shortfall_with_bounty cpu=721176 mem=270831 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2844
 cancel cpu=687729 mem=260103 read_entries=10 write_entries=5 read_bytes=0 write_bytes=2652
 set_cover cpu=359609 mem=172967 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2268
 get_cover cpu=182154 mem=111267 read_entries=1 write_entries=0 read_bytes=0 write_bytes=0
