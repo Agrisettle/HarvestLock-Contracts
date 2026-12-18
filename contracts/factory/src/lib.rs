@@ -75,6 +75,27 @@ pub struct OracleConfig {
     pub denominated_amount: i128,
 }
 
+/// Same fields, order and types as `harvestlock_escrow::CommitmentMeta`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitmentMeta {
+    pub crop: Symbol,
+    pub region: Symbol,
+    pub season: u32,
+    pub agreement_hash: BytesN<32>,
+}
+
+/// Same fields, order and types as `harvestlock_escrow::PriceIndexConfig`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PriceIndexConfig {
+    pub oracle_contract: Address,
+    pub price_asset: Symbol,
+    pub max_age_secs: u64,
+    pub participation_bps: u32,
+    pub band_bps: u32,
+}
+
 /// The one escrow entry point the factory calls. A failing `initialize`
 /// aborts the whole invocation, so the deployment is rolled back with it.
 #[allow(dead_code)]
@@ -87,7 +108,9 @@ trait Escrow {
         warehouse_operator: Address,
         token: Address,
         terms: CommitmentTerms,
+        meta: CommitmentMeta,
         oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
     );
 }
 
@@ -119,7 +142,9 @@ impl FactoryContract {
         warehouse_operator: Address,
         token: Address,
         terms: CommitmentTerms,
+        meta: CommitmentMeta,
         oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
     ) -> Address {
         let contract_address = env
             .deployer()
@@ -132,7 +157,9 @@ impl FactoryContract {
             &warehouse_operator,
             &token,
             &terms,
+            &meta,
             &oracle_config,
+            &price_index_config,
         );
 
         contract_address
@@ -162,6 +189,25 @@ mod test {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+        }
+    }
+
+    fn meta(env: &Env) -> CommitmentMeta {
+        CommitmentMeta {
+            crop: Symbol::new(env, "MAIZE"),
+            region: Symbol::new(env, "KADUNA"),
+            season: 2026,
+            agreement_hash: BytesN::from_array(env, &[7u8; 32]),
+        }
+    }
+
+    fn escrow_meta(env: &Env) -> harvestlock_escrow::CommitmentMeta {
+        let m = meta(env);
+        harvestlock_escrow::CommitmentMeta {
+            crop: m.crop,
+            region: m.region,
+            season: m.season,
+            agreement_hash: m.agreement_hash,
         }
     }
 
@@ -244,6 +290,8 @@ mod test {
             &warehouse,
             &token_address,
             &escrow_terms(&env),
+            &escrow_meta(&env),
+            &None,
             &None,
         );
 
@@ -275,6 +323,8 @@ mod test {
             &Address::generate(&env),
             &token,
             &terms(&env),
+            &meta(&env),
+            &None,
             &None,
         );
         assert!(

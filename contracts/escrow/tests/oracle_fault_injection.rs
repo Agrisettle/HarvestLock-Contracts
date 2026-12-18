@@ -77,6 +77,7 @@
 mod common;
 
 use common::{world, World};
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     CommitmentTerms, Error, EscrowContract, EscrowContractClient, OracleConfig, Status,
 };
@@ -289,12 +290,14 @@ fn build_with(
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
         },
+        &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract,
             price_asset: Symbol::new(&env, "NGN"),
             max_age_secs,
             denominated_amount,
         }),
+        &None,
     );
 
     World {

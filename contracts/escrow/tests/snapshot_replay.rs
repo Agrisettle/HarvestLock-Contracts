@@ -56,6 +56,7 @@
 //! check = coop_balance 200000000
 //! ```
 
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     AllocationMember, CommitmentTerms, Error, EscrowContract, EscrowContractClient, OracleConfig,
     Status,
@@ -646,7 +647,9 @@ fn build(snap: &Snapshot) -> Scene {
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
         },
+        &test_meta(&env),
         &oracle_config,
+        &None,
     );
 
     Scene {

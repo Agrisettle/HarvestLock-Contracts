@@ -42,6 +42,7 @@
 mod common;
 
 use common::{commitment_terms, mock_oracle, Terms};
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{EscrowContract, EscrowContractClient, OracleConfig, Status};
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{
@@ -260,7 +261,9 @@ fn harness_with(env: Env, terms: Terms, oracle: Option<OracleConfig>) -> Harness
         &warehouse,
         &token_id,
         &commitment_terms(&env, &terms),
+        &test_meta(&env),
         &oracle,
+        &None,
     );
 
     Harness {

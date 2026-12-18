@@ -32,15 +32,17 @@
 
 use harvestlock_escrow::{
     AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
-    BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, DeliveryConfirmed, DisputeEnded,
-    DisputeFlagged, DisputeOutcome, DisputeSplitSettled, DraftExpired, EscrowContract,
-    EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged, FxResolved,
-    FxShortfallFunded, OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged,
-    TrancheClaimed, TrancheReclaimed, UnwindTerms,
+    BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta,
+    DeliveryConfirmed, DisputeEnded, DisputeFlagged, DisputeOutcome, DisputeSplitSettled,
+    DraftExpired, EscrowContract, EvidenceAdded, FloorTopupFunded, FloorTopupRequired,
+    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout,
+    ReceivableAssigned, ReceivableRevoked, RemainderFunded, Status, StatusChanged, TrancheClaimed,
+    TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
+    YieldLossRealized, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
-use soroban_sdk::{symbol_short, Address, BytesN, Env, Event};
+use soroban_sdk::{symbol_short, Address, BytesN, Env, Event, Symbol};
 
 const SNAPSHOT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/events.snapshot");
 
@@ -287,6 +289,74 @@ fn every_event_matches_the_committed_snapshot() {
             &contract,
             OracleConfigReplaced {
                 new_oracle_contract: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            YieldConfigured {
+                pool: new_party.clone(),
+                max_utilisation_bps: 8_000,
+                recipient: YieldRecipient::Split(2_500),
+                loss_bearer: LossBearer::ProRata,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            YieldDistributed {
+                recipient: YieldRecipient::Buyer,
+                buyer_amount: 10_000,
+                cooperative_amount: 0,
+                total: 10_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            WithdrawalPending {
+                reason: symbol_short!("adv_claim"),
+                to: party.clone(),
+                amount: 50_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            YieldLossRealized {
+                loss: 20_000,
+                bearer: LossBearer::Cooperative,
+                unabsorbed: 0,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ReceivableAssigned {
+                cooperative: party.clone(),
+                lender: new_party.clone(),
+                amount_cap: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ReceivableRevoked {
+                cooperative: party.clone(),
+                lender: new_party.clone(),
+                paid: 0,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CommitmentCreated {
+                meta: CommitmentMeta {
+                    crop: Symbol::new(&env, "MAIZE"),
+                    region: Symbol::new(&env, "KADUNA"),
+                    season: 2026,
+                    agreement_hash: BytesN::from_array(&env, &[7u8; 32]),
+                },
             },
         ),
         line(

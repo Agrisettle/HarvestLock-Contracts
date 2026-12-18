@@ -496,6 +496,14 @@ For every terminal status, ignoring gas and off-chain transfers:
   outside this contract, and it is not conditioned on anything the
   contract records.
 - **Caller bounties are strictly bounded and opt-in (#453).** When `caller_bounty_bps == 0` (the default), no status pays any address other than `cooperative`, `buyer`, or (for arbitration fee/bond return when `ArbiterConfig` is set) `arbiter`. When a commitment opts into `caller_bounty_bps` (capped at `MAX_CALLER_BOUNTY_BPS = 100` bps = 1%), the `*_with_bounty` / `expire_floor_topup_window(Some(caller))` permissionless terminal expiry paths pay `floor(balance * caller_bounty_bps / 10_000)` to `caller` and `balance - bounty` to the beneficiary — preserving exact conservation (`bounty + beneficiary_payout == balance`, final contract balance `0`). Non-expiry paths (`settle`, `cancel`, `cancel_with_unwind`, `reclaim_on_nondelivery`) never pay a caller bounty. When arbitration is active, total balance conservation extends to `Δbuyer + Δcooperative + Δarbiter + Δcontract = 0` across every ruling, no-show forfeiture, and early-settlement combination (pinned in `contracts/escrow/tests/arbitration.rs`).
+- **Yield and receivables (#429–#432)** change who receives a leg, never
+  how big the principal legs are. With a yield strategy, conservation becomes
+  `principal in + yield in == payouts out (+ any realized pool loss)`, and each
+  terminal path additionally emits `yield_distributed`. A receivable
+  assignment splits a cooperative leg into a lender part and a cooperative part
+  of the same total. A pool that cannot pay leaves part of a leg queued as a
+  `PendingWithdrawal`, owed but not lost. See `docs/yield-and-receivables.md`
+  and `contracts/escrow/tests/yield_and_receivables.rs`.
 - **A tranche that is neither claimed nor expired blocks `settle`
   forever** (`TrancheUnresolved`) but does **not** block either default
   sweep or `reclaim_on_nondelivery`. That asymmetry is the reason several

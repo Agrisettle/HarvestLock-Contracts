@@ -867,6 +867,9 @@ fn every_status_gated_function_has_invalid_state_guard_in_source() {
         "fn accept_arbitration(",
         "fn arbiter_rule_split(",
         "fn forfeit_arbiter_bond(",
+        "fn configure_yield(",
+        "fn assign_receivable(",
+        "fn revoke_receivable(",
     ];
     for fn_sig in direct_gated {
         let pos = SRC

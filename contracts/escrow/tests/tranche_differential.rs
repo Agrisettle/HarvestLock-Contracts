@@ -36,6 +36,7 @@
 //! those same boundaries by hand for each tranche; this suite is what proves
 //! the two tranches agree with each other.
 
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{CommitmentTerms, Error, EscrowContract, EscrowContractClient, Status};
 use proptest::prelude::*;
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
@@ -196,6 +197,8 @@ fn scene(advance1_bps: u32, advance2_bps: u32, claim_window_secs: u64) -> Scene 
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
         },
+        &test_meta(&env),
+        &None,
         &None,
     );
 
