@@ -99,6 +99,26 @@ workflow; see its comments if that job ever breaks again on a fresh
 runner image). A red badge above means something on `main` is actually
 broken.
 
+### NGN testnet E2E
+
+The live happy-path script can issue a test NGN stablecoin, configure a
+1:1 NGN oracle, exercise `resolve_fx_shortfall`, and settle the commitment:
+
+```bash
+scripts/e2e.sh \
+  --scenario happy \
+  --asset-code NGN \
+  --oracle-config '{"oracle_contract":"CCPWH4ILSBPC3623KBP4Z6DNQGYL7OI6X4LT2F4HPYDLA4HG6MU35ZSC","price_asset":"NGN","max_age_secs":3600,"denominated_amount":100000000}' \
+  --wasm-hash e097f1ffe08f878007cd9511d5fc70da0e238ac64491181e158d58f91e4714c5 \
+  --legacy-interface \
+  --output transcripts/e2e-testnet-ngn.json
+```
+
+The test oracle contract publishes `price = 100000000000000` at 14 decimals,
+so `denominated_amount = 100000000` resolves to the same 10 NGN value as the
+settlement token. [`transcripts/e2e-testnet-ngn.json`](./transcripts/e2e-testnet-ngn.json)
+records the real testnet transaction hashes and balances from the run.
+
 ### Calling the escrow from another contract
 
 **Import the built WASM with `soroban_sdk::contractimport!`; do not add
@@ -176,6 +196,7 @@ the `MAX_*` bounds, and record anything it finds here.
 - **Blend on testnet**: [`docs/blend-testnet-integration.md`](./docs/blend-testnet-integration.md) — the yield strategy run against a real lending pool, and how it differs from the test mock
 - **Drought cover funding**: [`docs/drought-cover-funding.md`](./docs/drought-cover-funding.md) — who funds parametric cover, how it is priced, and the pilot recommendation
 - **Threat model**: [`docs/threat-model.md`](./docs/threat-model.md) — the actor table and the attack register, with a defended/accepted verdict and the test that holds each defended one
+- **Yield-bearing escrow regulatory note**: [`docs/yield-bearing-escrow-regulatory-note.md`](./docs/yield-bearing-escrow-regulatory-note.md) — whether supplying idle escrowed funds to a Blend pool changes HarvestLock's custody posture under PRD §4.5 and open questions 04/10, with questions for counsel and product guardrails (#439)
 - **Terminal outcomes**: [`docs/terminal-outcomes.md`](./docs/terminal-outcomes.md) — what the buyer, cooperative, and operator actually walk away with in `Settled`/`Defaulted`/`Forfeited`/`Cancelled`, cross-referenced against the off-chain reputation consequences
 - **Parametric cover**: [`docs/parametric-cover.md`](./docs/parametric-cover.md) — who `contracts/cover` pays, its limits, and how `lock` activates it
 - **Events**: [`docs/events.md`](./docs/events.md) — every event's topic layout, data fields, emitting calls, the RPC `getEvents` filter for each, and how `contracts/escrow/events.snapshot` pins the serialized shape in CI

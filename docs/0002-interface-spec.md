@@ -95,6 +95,9 @@ values it reads without renaming a single field.
 Choose the provider with `oracle_contract`. Set exactly one asset field.
 The other field can be absent on input or encoded as void.
 
+See [`fx.md`](./fx.md) for the full decision tree, worked NGN/USDC
+examples, and the generated fault matrix.
+
 | Reflector feed | `price_asset` | `stellar_asset` | Argument to `lastprice` |
 | --- | --- | --- | --- |
 | Fiat or CEX | Symbol, e.g. EUR | None | `Other(symbol)` |
@@ -433,6 +436,9 @@ settlement units. Selecting the feed does not convert between bases.
 ```
 
 *PRD §4.2 option (b): reads a fresh oracle rate, reprices `oracle_config.denominated_amount` (adjusted by `settlement_bps`) into the settlement token, and compares that against what's actually escrowed. Computes `fx_shortfall_amount` for `fund_fx_shortfall` to collect. One-time — re-resolving later is not allowed.*
+
+The branch-by-branch walkthrough and worked numbers are in
+[`fx.md`](./fx.md).
 
 ### 24. `refresh_fx_quote_status`
 
@@ -1389,125 +1395,68 @@ settlement units. Selecting the feed does not convert between bases.
 
 ---
 
-### 80. `configure_arbiter_panel`
+### 80. `add_tranche`
 
 ```json
 {
-  "name": "configure_arbiter_panel",
+  "name": "add_tranche",
   "args": [
-    { "name": "config", "type": "PanelConfig" }
+    { "name": "bps", "type": "u32" },
+    { "name": "claim_window_secs", "type": "u64" }
   ],
-  "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "ArbiterAlreadyConfigured", "InvalidArbiterConfig", "InvalidWindow"],
+  "returns": "Result<u32, Error>",
+  "errors": ["InvalidState", "TrancheCapReached", "InvalidBps", "InvalidWindow"],
   "state_transition": null,
   "auth_requirement": "buyer_and_cooperative"
 }
 ```
 
-*Optional, one-time k-of-n arbiter panel (#442). `Draft` only. Excludes `configure_arbiter` and `configure_arbitration`, and they exclude it.*
+*Adds a consented mid-season advance tranche (#440) while the commitment is active (`Locked` through `ReadyForDelivery`) and under `MAX_TRANCHES`. Requires both buyer and cooperative auth. Transfers `bps * total_amount / 10_000` from the buyer into escrow in the same call, opens the tranche's claim window immediately, and returns its 1-based index (3, 4, ...). Emits `TrancheAdded`.*
 
----
-
-### 81. `get_panel_config`
+### 81. `claim_advance`
 
 ```json
 {
-  "name": "get_panel_config",
-  "args": [],
-  "returns": "Result<Option<PanelConfig>, Error>",
-  "errors": ["NotInitialized"],
-  "state_transition": null,
-  "auth_requirement": "permissionless"
-}
-```
-
-*Read-only view (#442).*
-
----
-
-### 82. `get_panel_state`
-
-```json
-{
-  "name": "get_panel_state",
-  "args": [],
-  "returns": "Result<Option<PanelState>, Error>",
-  "errors": ["NotInitialized"],
-  "state_transition": null,
-  "auth_requirement": "permissionless"
-}
-```
-
-*Read-only view of the active dispute's voting windows and ballots (#442); `None` outside a panel dispute.*
-
----
-
-### 83. `commit_panel_vote`
-
-```json
-{
-  "name": "commit_panel_vote",
+  "name": "claim_advance",
   "args": [
-    { "name": "arbiter", "type": "Address" },
-    { "name": "commitment", "type": "BytesN<32>" }
+    { "name": "tranche", "type": "u32" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "PanelCommitClosed", "PanelVoteAlreadyCast", "NotAPanelArbiter"],
+  "errors": ["InvalidState", "InvalidTranche", "NotYetOpened", "AlreadyClaimed", "AlreadyExpired", "ClaimWindowPassed"],
   "state_transition": null,
-  "auth_requirement": "arbiter"
+  "auth_requirement": "cooperative"
 }
 ```
 
-*Commits a hidden vote while `commit_opens < now <= commit_deadline` (#442). Final once sent. Emits `PanelVoteCommitted`.*
+*Cooperative claims any advance tranche by its 1-based index (1/2 fixed, 3+ added by `add_tranche`), within the inclusive deadline boundary. Requires cooperative auth.*
 
----
-
-### 84. `reveal_panel_vote`
+### 82. `reclaim_advance`
 
 ```json
 {
-  "name": "reveal_panel_vote",
+  "name": "reclaim_advance",
   "args": [
-    { "name": "arbiter", "type": "Address" },
-    { "name": "vote", "type": "PanelVote" },
-    { "name": "salt", "type": "BytesN<32>" }
+    { "name": "tranche", "type": "u32" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "PanelRevealNotOpen", "PanelRevealClosed", "NotAPanelArbiter", "PanelVoteNotCommitted", "PanelVoteAlreadyCast", "PanelCommitmentMismatch", "DisallowedDisputeOutcome", "InvalidBps", "DeliveryNotAttested"],
+  "errors": ["InvalidState", "InvalidTranche", "NotYetOpened", "AlreadyClaimed", "AlreadyExpired", "ClaimWindowNotPassed"],
   "state_transition": null,
-  "auth_requirement": "arbiter"
+  "auth_requirement": "buyer"
 }
 ```
 
-*Opens a committed vote while `commit_deadline < now <= reveal_deadline` (#442). Emits `PanelVoteRevealed`.*
-
----
-
-### 85. `tally_panel`
-
-```json
-{
-  "name": "tally_panel",
-  "args": [],
-  "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "PanelVotingOpen", "PanelNoRuling"],
-  "state_transition": { "from": "Disputed", "to": "<previous_status>|Cancelled|Forfeited|Defaulted|Settled" },
-  "auth_requirement": "permissionless"
-}
-```
-
-*Applies the panel's ruling once every committed vote is revealed or `reveal_deadline` has passed (#442). With no winner it fails with `PanelNoRuling` and `expire_dispute_window` ends the dispute. Emits any `Payout` legs and `PanelRuled`.*
+*Buyer reclaims any advance tranche by its 1-based index after its claim window has passed unclaimed (strictly after the deadline). Requires buyer auth.*
 
 ---
 
 ## Summary
 
-| Total Methods | 85 public methods |
+| Total Methods | 82 public methods |
 |---|---|
 | Auth-gated | 42 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 43 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
-| Error variants | 95 distinct `Error` variants across all methods |
+| Permissionless | 40 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 28 methods declare a `state_transition`, 20 are read-only views |
+| Error variants | 87 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

@@ -36,11 +36,10 @@ use harvestlock_escrow::{
     CommitmentMeta, CoverSet, DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged,
     DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
     EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
-    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, PanelRuled,
-    PanelVoteCommitted, PanelVoteRevealed, Payout, ReceivableAssigned, ReceivableRevoked,
-    RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed, TrancheReclaimed,
-    UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
-    YieldRecipient,
+    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
+    ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheAdded,
+    TrancheClaimed, TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured,
+    YieldDistributed, YieldLossRealized, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -136,6 +135,16 @@ fn every_event_matches_the_committed_snapshot() {
                 reason: symbol_short!("coop_pay"),
                 to: party.clone(),
                 amount: 1_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            TrancheAdded {
+                tranche: 3,
+                bps: 500,
+                amount: 50_000,
+                deadline: 604_800,
             },
         ),
         line(
