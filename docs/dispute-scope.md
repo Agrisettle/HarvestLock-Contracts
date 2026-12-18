@@ -157,3 +157,48 @@ unneeded complexity for a mechanism nobody has used yet.
   (PRD §4.5), not as a new privileged entry point here — adding one would
   violate the "no unilateral drain, pause, or redirect" non-custodial
   property the regulatory posture depends on.
+
+## 5. Dispute reason codes, per-reason allowed outcomes, and optional arbiter escalation (#444, #449)
+
+When a dispute is flagged via `flag_dispute_with_reason(flagger, reason)` (or
+legacy `flag_dispute(flagger)`, which defaults to `DisputeReason::Other`), the
+contract records a typed `DisputeReason` in `DisputeContext`:
+
+| `DisputeReason` | Meaning | Allowed `RulingOutcome`s |
+| --- | --- | --- |
+| `Grade` | Contested crop quality grade | **None — rejected at flag time with `Error::GradeDisputeUseOperatorAppeals`.** Per §1 above, grade appeals belong exclusively to the warehouse operator's grading appeals process, never on-chain escrow arbitration. |
+| `NonDelivery` | Alleged cooperative failure to deliver | `Resume`, `CancelAndRefund`, `ForfeitToBuyer` |
+| `Quantity` | Contested delivered quantity or shortfall outside standard attestation | `Resume`, `SplitFunds` |
+| `Payment` | Contested remainder, FX top-up, or settlement payment obligation | `Resume`, `DefaultToCooperative`, `SplitFunds` |
+| `CounterpartyConduct` | Alleged bad-faith conduct or contract breach by a counterparty | `Resume`, `CancelAndRefund`, `ForfeitToBuyer`, `DefaultToCooperative`, `SplitFunds` |
+| `Other` | General dispute reason (also default for `flag_dispute`) | `Resume`, `CancelAndRefund`, `SplitFunds` |
+
+Disallowed `(DisputeReason, RulingOutcome)` combinations are rejected on-chain
+with `Error::DisallowedDisputeOutcome`, preserving HarvestLock's asymmetric
+reputation consequences (`Defaulted` carries an immediate buyer bar; `Forfeited`
+carries a cooperative strike) so neither punitive status can be triggered under
+an unrelated dispute reason.
+
+### Optional arbiter escalation and negotiation window (#444)
+
+By default a commitment has **no** arbiter (`get_arbiter_config() == None`) and
+the dispute freeze operates purely via `resolve_dispute` / `expire_dispute_window`.
+Buyer and cooperative may mutually opt in before a dispute via
+`configure_arbiter(ArbiterConfig { arbiter, negotiation_window_secs })`
+(`negotiation_window_secs > 0`, one-time, immutable):
+
+1. Flagging a dispute sets `escalation_deadline = now + negotiation_window_secs`.
+2. While `now <= escalation_deadline` (inclusive of the deadline second itself),
+   both `escalate_dispute` and `arbiter_rule` are rejected with
+   `Error::NegotiationWindowNotPassed` — only the named parties can resolve via
+   `resolve_dispute`.
+3. Strictly after the deadline (`now > escalation_deadline`), escalation opens:
+   anyone may record it via `escalate_dispute()` (emitting `DisputeEscalated`),
+   and the configured `arbiter` may issue a binding ruling via
+   `arbiter_rule(outcome, coop_bps)` (emitting `DisputeEscalated` if not yet
+   emitted, plus `DisputeRuled` and any `Payout` legs).
+4. `resolve_dispute` remains callable even after `escalation_deadline` passes
+   (and after `escalate_dispute` runs), until a binding ruling closes the dispute.
+5. `arbiter_rule` can only transfer escrowed funds to `buyer` and/or
+   `cooperative` and strictly conserves the escrow balance (`coop_amount +
+   buyer_amount == balance` on terminal rulings; zero transfer on `Resume`).

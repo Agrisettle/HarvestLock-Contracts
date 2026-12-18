@@ -32,14 +32,18 @@
 
 use harvestlock_escrow::{
     AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
-    BuyerReassigned, DeliveryConfirmed, DisputeEnded, DisputeFlagged, DisputeOutcome,
-    DisputeSplitSettled, EscrowContract, EvidenceAdded, FxQuoteStaleChanged, FxResolved,
-    FxShortfallFunded, OracleConfigReplaced, Payout, RemainderFunded, Status, StatusChanged,
-    TrancheClaimed, TrancheReclaimed,
+    BuyerApprovalSet, BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated,
+    CommitmentMeta, CoverSet, DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged,
+    DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
+    EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
+    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
+    ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed,
+    TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
+    YieldLossRealized, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
-use soroban_sdk::{symbol_short, Address, BytesN, Env, Event};
+use soroban_sdk::{symbol_short, Address, BytesN, Env, Event, Symbol};
 
 const SNAPSHOT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/events.snapshot");
 
@@ -178,6 +182,21 @@ fn every_event_matches_the_committed_snapshot() {
         line(
             &env,
             &contract,
+            BuyerApprovalSet {
+                candidate: party.clone(),
+                approved: true,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CoverSet {
+                cover: Some(party.clone()),
+            },
+        ),
+        line(
+            &env,
+            &contract,
             DisputeFlagged {
                 flagger: party.clone(),
                 pre_status: Status::Locked,
@@ -285,7 +304,148 @@ fn every_event_matches_the_committed_snapshot() {
             &env,
             &contract,
             OracleConfigReplaced {
-                new_oracle_contract: new_party,
+                new_oracle_contract: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            YieldConfigured {
+                pool: new_party.clone(),
+                max_utilisation_bps: 8_000,
+                recipient: YieldRecipient::Split(2_500),
+                loss_bearer: LossBearer::ProRata,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            YieldDistributed {
+                recipient: YieldRecipient::Buyer,
+                buyer_amount: 10_000,
+                cooperative_amount: 0,
+                total: 10_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            WithdrawalPending {
+                reason: symbol_short!("adv_claim"),
+                to: party.clone(),
+                amount: 50_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            YieldLossRealized {
+                loss: 20_000,
+                bearer: LossBearer::Cooperative,
+                unabsorbed: 0,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ReceivableAssigned {
+                cooperative: party.clone(),
+                lender: new_party.clone(),
+                amount_cap: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ReceivableRevoked {
+                cooperative: party.clone(),
+                lender: new_party.clone(),
+                paid: 0,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CommitmentCreated {
+                meta: CommitmentMeta {
+                    crop: Symbol::new(&env, "MAIZE"),
+                    region: Symbol::new(&env, "KADUNA"),
+                    season: 2026,
+                    agreement_hash: BytesN::from_array(&env, &[7u8; 32]),
+                },
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeEscalated {
+                arbiter: new_party.clone(),
+                reason: DisputeReason::NonDelivery,
+                escalated_at: 3_601,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeRuled {
+                arbiter: new_party.clone(),
+                reason: DisputeReason::Payment,
+                outcome: RulingOutcome::SplitFunds,
+                target_status: Status::Settled,
+                coop_amount: 600_000,
+                buyer_amount: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            EscrowRolledOver {
+                previous_escrow: party.clone(),
+                new_escrow: new_party.clone(),
+                buyer: party.clone(),
+                cooperative: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            FloorTopupRequired {
+                amount: 50_000,
+                deadline: 604_800,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            FloorTopupFunded {
+                from: party.clone(),
+                amount: 50_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CancelledWithUnwind {
+                unwind: UnwindTerms::RepaidByDate(1_700_000_000),
+                claimed_advances: 150_000,
+                returned_escrow: 200_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CallerBountyPaid {
+                reason: symbol_short!("exp_rem"),
+                caller: new_party,
+                amount: 1_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DraftExpired {
+                draft_deadline: 86_400,
+                allocation_released: true,
             },
         ),
     ];

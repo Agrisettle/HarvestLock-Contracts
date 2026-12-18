@@ -61,6 +61,7 @@
 //! its own. In production the escrow would be WASM too, so its own share would
 //! also grow; see the doc section for that caveat.
 
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::testutils::{commitment_terms, mock_oracle, Terms, CONTRACTED_QUANTITY};
 use harvestlock_escrow::{Error, EscrowContract, EscrowContractClient, OracleConfig};
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
@@ -299,6 +300,7 @@ fn escrow_at_delivered(
         &Address::generate(env),
         &sac.address(),
         &commitment_terms(env, &terms),
+        &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle.id.clone(),
             price_asset: Some(Symbol::new(env, oracle.price_asset)),
@@ -306,6 +308,7 @@ fn escrow_at_delivered(
             max_age_secs: MAX_AGE_SECS,
             denominated_amount: DENOMINATED,
         }),
+        &None,
     );
     contract.lock();
     contract.release_advance_1();

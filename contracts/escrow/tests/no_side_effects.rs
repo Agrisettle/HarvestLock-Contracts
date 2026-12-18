@@ -51,7 +51,11 @@
 mod common;
 
 use common::{commitment_terms, mock_oracle, Terms};
-use harvestlock_escrow::{AllocationMember, EscrowContract, EscrowContractClient, OracleConfig};
+use harvestlock_escrow::testutils::test_meta;
+use harvestlock_escrow::{
+    AllocationMember, ArbiterConfig, DisputeReason, EscrowContract, EscrowContractClient,
+    OracleConfig, RulingOutcome,
+};
 use proptest::prelude::*;
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Events as _, Ledger as _};
 use soroban_sdk::xdr::ToXdr;
@@ -111,7 +115,9 @@ impl Fixture {
             &warehouse,
             &token_id,
             &commitment_terms(&env, &terms),
+            &test_meta(&env),
             &Some(oracle),
+            &None,
         );
 
         Fixture {
@@ -333,6 +339,7 @@ enum Method {
     SetAllocation,
     GetAllocation,
     Lock,
+    ExpireDraft,
     ReleaseAdvance1,
     ClaimAdvance1,
     ReclaimAdvance1,
@@ -343,22 +350,41 @@ enum Method {
     ReadyForDelivery,
     FundRemainder,
     ExpireRemainderWindow,
+    ExpireRemainderWindowWithBounty,
     ReclaimOnNondelivery,
     ExpireDeliveryWindow,
+    ExpireDeliveryWindowWithBounty,
     ConfirmDelivery,
+    FundFloorTopup,
+    ExpireFloorTopupWindow,
     Settle,
     ResolveFxShortfall,
     RefreshFxQuoteStatus,
     FundFxShortfall,
     ExpireFxShortfallWindow,
+    ExpireFxShortfallWindowWithBounty,
     Cancel,
+    CancelWithUnwind,
+    GetUnwindTerms,
     ReassignBuyer,
+    SetBuyerApproval,
+    TransferBuyer,
+    IsBuyerApproved,
+    SetCover,
+    GetCover,
     FlagDispute,
+    FlagDisputeWithReason,
     AddEvidence,
     GetDisputeEvidence,
     ResolveDispute,
     ResolveDisputeSplit,
     ExpireDisputeWindow,
+    ConfigureArbiter,
+    GetEscalationConfig,
+    GetDisputeContext,
+    EscalateDispute,
+    ArbiterRule,
+    GetPreviousEscrow,
     ConfigureArbitration,
     GetArbiterConfig,
     GetArbitrationState,
@@ -370,6 +396,7 @@ enum Method {
     GetCommitment,
     AvailableActions,
     GetCommitmentView,
+    GetReceivable,
 }
 
 fn arb_method() -> impl Strategy<Value = Method> {
@@ -381,6 +408,7 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::SetAllocation),
         Just(Method::GetAllocation),
         Just(Method::Lock),
+        Just(Method::ExpireDraft),
         Just(Method::ReleaseAdvance1),
         Just(Method::ClaimAdvance1),
         Just(Method::ReclaimAdvance1),
@@ -391,22 +419,41 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::ReadyForDelivery),
         Just(Method::FundRemainder),
         Just(Method::ExpireRemainderWindow),
+        Just(Method::ExpireRemainderWindowWithBounty),
         Just(Method::ReclaimOnNondelivery),
         Just(Method::ExpireDeliveryWindow),
+        Just(Method::ExpireDeliveryWindowWithBounty),
         Just(Method::ConfirmDelivery),
+        Just(Method::FundFloorTopup),
+        Just(Method::ExpireFloorTopupWindow),
         Just(Method::Settle),
         Just(Method::ResolveFxShortfall),
         Just(Method::RefreshFxQuoteStatus),
         Just(Method::FundFxShortfall),
         Just(Method::ExpireFxShortfallWindow),
+        Just(Method::ExpireFxShortfallWindowWithBounty),
         Just(Method::Cancel),
+        Just(Method::CancelWithUnwind),
+        Just(Method::GetUnwindTerms),
         Just(Method::ReassignBuyer),
+        Just(Method::SetBuyerApproval),
+        Just(Method::TransferBuyer),
+        Just(Method::IsBuyerApproved),
+        Just(Method::SetCover),
+        Just(Method::GetCover),
         Just(Method::FlagDispute),
+        Just(Method::FlagDisputeWithReason),
         Just(Method::AddEvidence),
         Just(Method::GetDisputeEvidence),
         Just(Method::ResolveDispute),
         Just(Method::ResolveDisputeSplit),
         Just(Method::ExpireDisputeWindow),
+        Just(Method::ConfigureArbiter),
+        Just(Method::GetEscalationConfig),
+        Just(Method::GetDisputeContext),
+        Just(Method::EscalateDispute),
+        Just(Method::ArbiterRule),
+        Just(Method::GetPreviousEscrow),
         Just(Method::ConfigureArbitration),
         Just(Method::GetArbiterConfig),
         Just(Method::GetArbitrationState),
@@ -418,6 +465,7 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::GetCommitment),
         Just(Method::AvailableActions),
         Just(Method::GetCommitmentView),
+        Just(Method::GetReceivable),
     ]
 }
 
@@ -469,6 +517,8 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                     &f.warehouse,
                     &f.token_id,
                     &commitment_terms(&f.env, &Terms::default()),
+                    &test_meta(&f.env),
+                    &None,
                     &None,
                 )
                 .is_ok_and(|inner| inner.is_ok()),
@@ -500,6 +550,7 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .try_get_allocation()
                 .is_ok_and(|inner| inner.is_ok()),
             Method::Lock => f.escrow.try_lock().is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireDraft => f.escrow.try_expire_draft().is_ok_and(|inner| inner.is_ok()),
             Method::ReleaseAdvance1 => f
                 .escrow
                 .try_release_advance_1()
@@ -540,6 +591,12 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .escrow
                 .try_expire_remainder_window()
                 .is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireRemainderWindowWithBounty => {
+                let keeper = Address::generate(&f.env);
+                f.escrow
+                    .try_expire_remainder_with_bounty(&keeper)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::ReclaimOnNondelivery => f
                 .escrow
                 .try_reclaim_on_nondelivery()
@@ -548,9 +605,23 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .escrow
                 .try_expire_delivery_window()
                 .is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireDeliveryWindowWithBounty => {
+                let keeper = Address::generate(&f.env);
+                f.escrow
+                    .try_expire_delivery_with_bounty(&keeper)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::ConfirmDelivery => f
                 .escrow
                 .try_confirm_delivery(&args.delivered_quantity, &args.grade_index)
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::FundFloorTopup => f
+                .escrow
+                .try_fund_floor_topup()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireFloorTopupWindow => f
+                .escrow
+                .try_expire_floor_topup_window(&None)
                 .is_ok_and(|inner| inner.is_ok()),
             Method::Settle => f.escrow.try_settle().is_ok_and(|inner| inner.is_ok()),
             Method::ResolveFxShortfall => f
@@ -569,17 +640,70 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .escrow
                 .try_expire_fx_shortfall_window()
                 .is_ok_and(|inner| inner.is_ok()),
+            Method::ExpireFxShortfallWindowWithBounty => {
+                let keeper = Address::generate(&f.env);
+                f.escrow
+                    .try_expire_fx_shortfall_with_bounty(&keeper)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::Cancel => f.escrow.try_cancel().is_ok_and(|inner| inner.is_ok()),
+            Method::CancelWithUnwind => f
+                .escrow
+                .try_cancel_with_unwind(&harvestlock_escrow::UnwindTerms::Forgiven)
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetUnwindTerms => f
+                .escrow
+                .try_get_unwind_terms()
+                .is_ok_and(|inner| inner.is_ok()),
             Method::ReassignBuyer => {
                 let new_buyer = Address::generate(&f.env);
                 f.escrow
                     .try_reassign_buyer(&new_buyer)
                     .is_ok_and(|inner| inner.is_ok())
             }
+            Method::SetBuyerApproval => {
+                let candidate = Address::generate(&f.env);
+                f.escrow
+                    .try_set_buyer_approval(&candidate, &true)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::TransferBuyer => {
+                let new_buyer = Address::generate(&f.env);
+                f.escrow
+                    .try_transfer_buyer(&new_buyer)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::SetCover => {
+                let cover = Address::generate(&f.env);
+                f.escrow
+                    .try_set_cover(&Some(cover))
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetCover => f.escrow.try_get_cover().is_ok_and(|inner| inner.is_ok()),
+            Method::IsBuyerApproved => {
+                let candidate = Address::generate(&f.env);
+                f.escrow
+                    .try_is_buyer_approved(&candidate)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::FlagDispute => {
                 let flagger = args.flagger(f);
                 f.escrow
                     .try_flag_dispute(&flagger, &None, &None)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::FlagDisputeWithReason => {
+                let flagger = args.flagger(f);
+                let reason = match args.grade_index % 6 {
+                    0 => DisputeReason::NonDelivery,
+                    1 => DisputeReason::Quantity,
+                    2 => DisputeReason::CounterpartyConduct,
+                    3 => DisputeReason::Payment,
+                    4 => DisputeReason::Other,
+                    _ => DisputeReason::Grade,
+                };
+                f.escrow
+                    .try_flag_dispute_with_reason(&flagger, &reason)
                     .is_ok_and(|inner| inner.is_ok())
             }
             Method::AddEvidence => {
@@ -605,6 +729,17 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .escrow
                 .try_expire_dispute_window()
                 .is_ok_and(|inner| inner.is_ok()),
+            Method::ConfigureArbiter => f
+                .escrow
+                .try_configure_arbiter(&harvestlock_escrow::EscalationConfig {
+                    arbiter: Address::generate(&f.env),
+                    negotiation_window_secs: args.max_age_secs,
+                })
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetEscalationConfig => f
+                .escrow
+                .try_get_escalation_config()
+                .is_ok_and(|inner| inner.is_ok()),
             Method::ConfigureArbitration => {
                 let cfg = harvestlock_escrow::ArbiterConfig {
                     arbiter: Address::generate(&f.env),
@@ -620,6 +755,30 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::GetArbiterConfig => f
                 .escrow
                 .try_get_arbiter_config()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetDisputeContext => f
+                .escrow
+                .try_get_dispute_context()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::EscalateDispute => f
+                .escrow
+                .try_escalate_dispute()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::ArbiterRule => {
+                let outcome = match args.grade_index % 5 {
+                    0 => RulingOutcome::Resume,
+                    1 => RulingOutcome::CancelAndRefund,
+                    2 => RulingOutcome::ForfeitToBuyer,
+                    3 => RulingOutcome::DefaultToCooperative,
+                    _ => RulingOutcome::SplitFunds,
+                };
+                f.escrow
+                    .try_arbiter_rule(&outcome, &args.share_bps)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetPreviousEscrow => f
+                .escrow
+                .try_get_previous_escrow()
                 .is_ok_and(|inner| inner.is_ok()),
             Method::GetArbitrationState => f
                 .escrow
@@ -655,6 +814,10 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::GetCommitmentView => f
                 .escrow
                 .try_get_commitment_view()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetReceivable => f
+                .escrow
+                .try_get_receivable()
                 .is_ok_and(|inner| inner.is_ok()),
         }
     }));

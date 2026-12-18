@@ -14,6 +14,7 @@
 //! The two known overlapping pairs remain ignored until their precedence is
 //! decided in #348.
 
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     CommitmentTerms, EscrowContract, EscrowContractClient, OracleConfig, Status,
 };
@@ -114,8 +115,13 @@ fn scene(
             delivery_window_secs: delivery_window,
             contracted_quantity: CONTRACTED_QUANTITY,
             grade_price_bps: Vec::from_array(&env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
         },
+        &test_meta(&env),
         &oracle_config,
+        &None,
     );
 
     Scene {
