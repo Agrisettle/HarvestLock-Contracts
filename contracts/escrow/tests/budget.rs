@@ -43,8 +43,9 @@
 
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    AllocationMember, ArbiterConfig, CommitmentTerms, EscrowContract, EscrowContractClient,
-    LossBearer, OracleConfig, YieldConfig, YieldRecipient,
+    AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason, EscalationConfig,
+    EscrowContract, EscrowContractClient, LossBearer, OracleConfig, RulingOutcome, YieldConfig,
+    YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
@@ -88,6 +89,10 @@ const ORACLE_DENOMINATED: i128 = 2_000_000;
 /// set — so adding a method fails the suite until it is measured.
 const PUBLIC_METHODS: &[&str] = &[
     "initialize",
+    "initialize_rollover",
+    "get_previous_escrow",
+    "configure_arbiter",
+    "get_escalation_config",
     "get_oracle_config",
     "replace_oracle_config",
     "oracle_rate",
@@ -123,6 +128,10 @@ const PUBLIC_METHODS: &[&str] = &[
     "get_unwind_terms",
     "reassign_buyer",
     "flag_dispute",
+    "flag_dispute_with_reason",
+    "get_dispute_context",
+    "escalate_dispute",
+    "arbiter_rule",
     "add_evidence",
     "get_dispute_evidence",
     "resolve_dispute",
@@ -955,6 +964,81 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         let flagger = s.cooperative.clone();
         rec.measure(&s, "flag_dispute", || {
             s.contract.flag_dispute(&flagger, &None, &None)
+        });
+    }
+    {
+        let s = scene(false);
+        let arbiter = s.stranger.clone();
+        rec.measure(&s, "configure_arbiter", || {
+            s.contract.configure_arbiter(&EscalationConfig {
+                arbiter: arbiter.clone(),
+                negotiation_window_secs: 3_600,
+            })
+        });
+        rec.measure(&s, "get_escalation_config", || {
+            s.contract.get_escalation_config()
+        });
+        rec.measure(&s, "get_previous_escrow", || {
+            s.contract.get_previous_escrow()
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_locked();
+        let flagger = s.cooperative.clone();
+        rec.measure(&s, "flag_dispute_with_reason", || {
+            s.contract
+                .flag_dispute_with_reason(&flagger, &DisputeReason::NonDelivery)
+        });
+        rec.measure(&s, "get_dispute_context", || {
+            s.contract.get_dispute_context()
+        });
+    }
+    {
+        let s = scene(false);
+        s.contract.configure_arbiter(&EscalationConfig {
+            arbiter: s.stranger.clone(),
+            negotiation_window_secs: 3_600,
+        });
+        s.to_locked();
+        s.contract
+            .flag_dispute_with_reason(&s.cooperative, &DisputeReason::NonDelivery);
+        s.advance(3_601);
+        rec.measure(&s, "escalate_dispute", || s.contract.escalate_dispute());
+        rec.measure(&s, "arbiter_rule", || {
+            s.contract.arbiter_rule(&RulingOutcome::CancelAndRefund, &0)
+        });
+    }
+    {
+        let s = scene(false);
+        s.to_delivered();
+        s.contract.settle();
+        let pred = s.contract.get_commitment();
+        let next_id = s.env.register(EscrowContract, ());
+        let next = EscrowContractClient::new(&s.env, &next_id);
+        let terms = CommitmentTerms {
+            total_amount: TOTAL_AMOUNT,
+            advance1_bps: ADVANCE1_BPS,
+            advance2_bps: ADVANCE2_BPS,
+            claim_window_secs: WINDOW,
+            remainder_window_secs: REMAINDER_WINDOW,
+            delivery_window_secs: DELIVERY_WINDOW,
+            contracted_quantity: CONTRACTED_QUANTITY,
+            grade_price_bps: OnChainVec::from_array(&s.env, GRADE_PRICE_BPS),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
+        };
+        rec.measure(&s, "initialize_rollover", || {
+            next.initialize_rollover(
+                &s.contract.address,
+                &pred.buyer,
+                &pred.cooperative,
+                &pred.warehouse_operator,
+                &pred.token,
+                &terms,
+                &None,
+            )
         });
     }
     {

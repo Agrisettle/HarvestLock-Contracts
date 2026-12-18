@@ -33,10 +33,11 @@
 use harvestlock_escrow::{
     AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
     BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta,
-    DeliveryConfirmed, DisputeEnded, DisputeFlagged, DisputeOutcome, DisputeSplitSettled,
-    DraftExpired, EscrowContract, EvidenceAdded, FloorTopupFunded, FloorTopupRequired,
-    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout,
-    ReceivableAssigned, ReceivableRevoked, RemainderFunded, Status, StatusChanged, TrancheClaimed,
+    DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged, DisputeOutcome,
+    DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
+    EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
+    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
+    ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed,
     TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
     YieldLossRealized, YieldRecipient,
 };
@@ -357,6 +358,37 @@ fn every_event_matches_the_committed_snapshot() {
                     season: 2026,
                     agreement_hash: BytesN::from_array(&env, &[7u8; 32]),
                 },
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeEscalated {
+                arbiter: new_party.clone(),
+                reason: DisputeReason::NonDelivery,
+                escalated_at: 3_601,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DisputeRuled {
+                arbiter: new_party.clone(),
+                reason: DisputeReason::Payment,
+                outcome: RulingOutcome::SplitFunds,
+                target_status: Status::Settled,
+                coop_amount: 600_000,
+                buyer_amount: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            EscrowRolledOver {
+                previous_escrow: party.clone(),
+                new_escrow: new_party.clone(),
+                buyer: party.clone(),
+                cooperative: new_party.clone(),
             },
         ),
         line(

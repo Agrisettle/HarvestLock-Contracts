@@ -17,9 +17,9 @@ mod common;
 
 use common::*;
 use harvestlock_escrow::{
-    Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty, CommitmentTerms, Error,
-    EscrowContract, EscrowContractClient, LossBearer, OracleConfig, Status, YieldConfig,
-    YieldRecipient,
+    Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty, CommitmentTerms,
+    DisputeReason, Error, EscalationConfig, EscrowContract, EscrowContractClient, LossBearer,
+    OracleConfig, RulingOutcome, Status, YieldConfig, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, ConversionError, Env, InvokeError, Symbol, Vec};
@@ -371,6 +371,41 @@ fn disputed_after_deadline() -> World {
     w
 }
 
+fn disputed_with_arbiter_at_negotiation_deadline() -> World {
+    let w = locked();
+    let arbiter = Address::generate(&w.env);
+    w.contract.configure_arbiter(&EscalationConfig {
+        arbiter,
+        negotiation_window_secs: 3_600,
+    });
+    w.contract
+        .flag_dispute_with_reason(&w.buyer.clone(), &DisputeReason::NonDelivery);
+    let deadline = w
+        .contract
+        .get_dispute_context()
+        .unwrap()
+        .escalation_deadline;
+    w.set_time(deadline);
+    w
+}
+
+fn disputed_with_arbiter_after_negotiation_deadline() -> World {
+    let w = disputed_with_arbiter_at_negotiation_deadline();
+    let deadline = w
+        .contract
+        .get_dispute_context()
+        .unwrap()
+        .escalation_deadline;
+    w.set_time(deadline + 1);
+    w
+}
+
+fn disputed_with_arbiter_already_escalated() -> World {
+    let w = disputed_with_arbiter_after_negotiation_deadline();
+    w.contract.escalate_dispute();
+    w
+}
+
 fn oracle_delivered(denominated_amount: i128) -> World {
     let w = oracle_world(denominated_amount);
     w.drive_to_delivered();
@@ -476,6 +511,29 @@ fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
         AuthParty::BuyerCooperativeAndNewOperator,
         none(),
     ));
+    if w.contract.get_escalation_config().is_none() {
+        v.push_back(act(
+            &w.env,
+            "configure_arbiter",
+            AuthParty::BuyerAndCooperative,
+            none(),
+        ));
+    }
+}
+
+fn push_flag_dispute_pair(w: &World, v: &mut Vec<Action>) {
+    v.push_back(act(
+        &w.env,
+        "flag_dispute",
+        AuthParty::AnyNamedParty,
+        none(),
+    ));
+    v.push_back(act(
+        &w.env,
+        "flag_dispute_with_reason",
+        AuthParty::AnyNamedParty,
+        none(),
+    ));
 }
 
 // -- call dispatch --------------------------------------------------------
@@ -508,11 +566,15 @@ enum Call {
     ExpireFloorTopup,
     Reassign,
     ReassignOperator,
+    ConfigureArbiter,
     FlagDispute,
+    FlagDisputeWithReason,
     AddEvidence,
     ResolveDispute,
     ResolveDisputeSplit,
     ExpireDispute,
+    EscalateDispute,
+    ArbiterRule,
     ConfigureArbitration,
     ConfigureYield,
     AssignReceivable,
@@ -549,11 +611,15 @@ impl Call {
             Call::ExpireFloorTopup => "expire_floor_topup_window",
             Call::Reassign => "reassign_buyer",
             Call::ReassignOperator => "reassign_operator",
+            Call::ConfigureArbiter => "configure_arbiter",
             Call::FlagDispute => "flag_dispute",
+            Call::FlagDisputeWithReason => "flag_dispute_with_reason",
             Call::AddEvidence => "add_evidence",
             Call::ResolveDispute => "resolve_dispute",
             Call::ResolveDisputeSplit => "resolve_dispute_split",
             Call::ExpireDispute => "expire_dispute_window",
+            Call::EscalateDispute => "escalate_dispute",
+            Call::ArbiterRule => "arbiter_rule",
             Call::ConfigureArbitration => "configure_arbitration",
             Call::ConfigureYield => "configure_yield",
             Call::AssignReceivable => "assign_receivable",
@@ -624,7 +690,15 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
             let new_op = Address::generate(&w.env);
             outcome(w.contract.try_reassign_operator(&new_op))
         }
+        Call::ConfigureArbiter => outcome(w.contract.try_configure_arbiter(&EscalationConfig {
+            arbiter: Address::generate(&w.env),
+            negotiation_window_secs: 3_600,
+        })),
         Call::FlagDispute => outcome(w.contract.try_flag_dispute(&w.buyer.clone(), &None, &None)),
+        Call::FlagDisputeWithReason => outcome(
+            w.contract
+                .try_flag_dispute_with_reason(&w.buyer.clone(), &DisputeReason::Other),
+        ),
         Call::AddEvidence => {
             let hash = BytesN::from_array(&w.env, &[0x11u8; 32]);
             outcome(w.contract.try_add_evidence(&w.buyer.clone(), &hash))
@@ -632,6 +706,8 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         Call::ResolveDispute => outcome(w.contract.try_resolve_dispute()),
         Call::ResolveDisputeSplit => outcome(w.contract.try_resolve_dispute_split(&5_000)),
         Call::ExpireDispute => outcome(w.contract.try_expire_dispute_window()),
+        Call::EscalateDispute => outcome(w.contract.try_escalate_dispute()),
+        Call::ArbiterRule => outcome(w.contract.try_arbiter_rule(&RulingOutcome::Resume, &0)),
         Call::ConfigureArbitration => {
             let cfg = ArbiterConfig {
                 arbiter: Address::generate(&w.env),
@@ -847,12 +923,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 let mut v = Vec::new(&w.env);
                 v.push_back(act(&w.env, "release_advance_1", AuthParty::Anyone, none()));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -877,12 +948,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 let mut v = Vec::new(&w.env);
                 v.push_back(act(&w.env, "release_advance_1", AuthParty::Anyone, none()));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -912,12 +978,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     after(c.delivery_deadline),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -953,12 +1014,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     none(),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -994,12 +1050,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     none(),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1036,12 +1087,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     none(),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1073,12 +1119,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 ));
                 v.push_back(act(&w.env, "release_advance_2", AuthParty::Anyone, none()));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1121,12 +1162,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     none(),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1171,12 +1207,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     none(),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1219,12 +1250,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     none(),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1255,12 +1281,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     at(c.remainder_deadline),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1289,12 +1310,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     at(c.remainder_deadline),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1324,12 +1340,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     after(c.remainder_deadline),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1357,12 +1368,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     none(),
                 ));
                 push_pre_delivery_common(w, &mut v);
-                v.push_back(act(
-                    &w.env,
-                    "flag_dispute",
-                    AuthParty::AnyNamedParty,
-                    none(),
-                ));
+                push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
@@ -1387,7 +1393,19 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     w,
                     &[
                         act(&w.env, "settle", AuthParty::Anyone, none()),
+                        act(
+                            &w.env,
+                            "configure_arbiter",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "flag_dispute", AuthParty::AnyNamedParty, none()),
+                        act(
+                            &w.env,
+                            "flag_dispute_with_reason",
+                            AuthParty::AnyNamedParty,
+                            none(),
+                        ),
                     ],
                 )
             },
@@ -1423,7 +1441,19 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                             AuthParty::Buyer,
                             after(c.advance2_deadline),
                         ),
+                        act(
+                            &w.env,
+                            "configure_arbiter",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "flag_dispute", AuthParty::AnyNamedParty, none()),
+                        act(
+                            &w.env,
+                            "flag_dispute_with_reason",
+                            AuthParty::AnyNamedParty,
+                            none(),
+                        ),
                     ],
                 )
             },
@@ -1593,6 +1623,93 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
         },
         Scenario {
+            name: "Disputed with arbiter, at the negotiation deadline",
+            setup: disputed_with_arbiter_at_negotiation_deadline,
+            expected: |w| {
+                list(
+                    w,
+                    &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
+                        act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
+                    ],
+                )
+            },
+            advertised: vec![Call::ResolveDispute],
+            absent: vec![
+                absent(Call::EscalateDispute, Error::NegotiationWindowNotPassed),
+                absent(Call::ArbiterRule, Error::NegotiationWindowNotPassed),
+                absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
+            ],
+        },
+        Scenario {
+            name: "Disputed with arbiter, one tick past the negotiation deadline",
+            setup: disputed_with_arbiter_after_negotiation_deadline,
+            expected: |w| {
+                let d = w
+                    .contract
+                    .get_dispute_context()
+                    .unwrap()
+                    .escalation_deadline;
+                list(
+                    w,
+                    &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
+                        act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
+                        act(&w.env, "escalate_dispute", AuthParty::Anyone, after(d)),
+                        act(&w.env, "arbiter_rule", AuthParty::Arbiter, after(d)),
+                    ],
+                )
+            },
+            advertised: vec![
+                Call::ResolveDispute,
+                Call::EscalateDispute,
+                Call::ArbiterRule,
+            ],
+            absent: vec![absent(Call::ExpireDispute, Error::DisputeWindowNotPassed)],
+        },
+        Scenario {
+            name: "Disputed with arbiter, already escalated",
+            setup: disputed_with_arbiter_already_escalated,
+            expected: |w| {
+                let d = w
+                    .contract
+                    .get_dispute_context()
+                    .unwrap()
+                    .escalation_deadline;
+                list(
+                    w,
+                    &[
+                        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
+                        act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+                        act(
+                            &w.env,
+                            "resolve_dispute_split",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
+                        act(&w.env, "arbiter_rule", AuthParty::Arbiter, after(d)),
+                    ],
+                )
+            },
+            advertised: vec![Call::ResolveDispute, Call::ArbiterRule],
+            absent: vec![
+                absent(Call::EscalateDispute, Error::DisputeAlreadyEscalated),
+                absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
+            ],
+        },
+        Scenario {
             name: "Delivered with an oracle, FX unresolved",
             setup: || oracle_delivered(DENOMINATED_NO_SHORTFALL),
             expected: |w| {
@@ -1607,7 +1724,19 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                             none(),
                         ),
                         act(&w.env, "refresh_fx_quote_status", AuthParty::Anyone, none()),
+                        act(
+                            &w.env,
+                            "configure_arbiter",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "flag_dispute", AuthParty::AnyNamedParty, none()),
+                        act(
+                            &w.env,
+                            "flag_dispute_with_reason",
+                            AuthParty::AnyNamedParty,
+                            none(),
+                        ),
                     ],
                 )
             },
@@ -1632,7 +1761,19 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                             AuthParty::Buyer,
                             at(c.fx_shortfall_deadline),
                         ),
+                        act(
+                            &w.env,
+                            "configure_arbiter",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "flag_dispute", AuthParty::AnyNamedParty, none()),
+                        act(
+                            &w.env,
+                            "flag_dispute_with_reason",
+                            AuthParty::AnyNamedParty,
+                            none(),
+                        ),
                     ],
                 )
             },
@@ -1657,7 +1798,19 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                             AuthParty::Buyer,
                             at(c.fx_shortfall_deadline),
                         ),
+                        act(
+                            &w.env,
+                            "configure_arbiter",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "flag_dispute", AuthParty::AnyNamedParty, none()),
+                        act(
+                            &w.env,
+                            "flag_dispute_with_reason",
+                            AuthParty::AnyNamedParty,
+                            none(),
+                        ),
                     ],
                 )
             },
@@ -1683,7 +1836,19 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                             AuthParty::Anyone,
                             after(c.fx_shortfall_deadline),
                         ),
+                        act(
+                            &w.env,
+                            "configure_arbiter",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "flag_dispute", AuthParty::AnyNamedParty, none()),
+                        act(
+                            &w.env,
+                            "flag_dispute_with_reason",
+                            AuthParty::AnyNamedParty,
+                            none(),
+                        ),
                     ],
                 )
             },
@@ -1702,7 +1867,19 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     w,
                     &[
                         act(&w.env, "settle", AuthParty::Anyone, none()),
+                        act(
+                            &w.env,
+                            "configure_arbiter",
+                            AuthParty::BuyerAndCooperative,
+                            none(),
+                        ),
                         act(&w.env, "flag_dispute", AuthParty::AnyNamedParty, none()),
+                        act(
+                            &w.env,
+                            "flag_dispute_with_reason",
+                            AuthParty::AnyNamedParty,
+                            none(),
+                        ),
                     ],
                 )
             },

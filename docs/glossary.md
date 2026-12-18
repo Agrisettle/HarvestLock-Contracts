@@ -78,3 +78,37 @@ file explains what the code means, not what it does.
 | 45 | `OracleTimestampInFuture` | The configured Reflector oracle returned a quote timestamp later than the current ledger timestamp; wait for a valid quote. |
 | 46 | `OracleUnavailable` | The configured oracle contract could not answer at all — no contract at that address, a callee that panicked or trapped, or a reply that would not decode. Distinct from `OraclePriceUnavailable`, which means it answered and quotes no such asset. |
 | 47 | `LockAfterDeliveryDeadline` | `lock` was called after `delivery_deadline` had strictly passed. The delivery window starts at `initialize`, so a late lock would hand the buyer an immediate `reclaim_on_nondelivery` against a cooperative that never had time to deliver. |
+| 48 | `DeliveryDeadlineNotExtended` | `extend_delivery_deadline` was given a `new_deadline` less than or equal to the current `delivery_deadline`; deadlines may only move forward. |
+| 49 | `ArbiterAlreadyConfigured` | `configure_arbiter` was called a second time; the arbiter and negotiation window are one-time and immutable once agreed by buyer and cooperative. |
+| 50 | `ArbiterNotConfigured` | `escalate_dispute` or `arbiter_rule` was called on a commitment with no arbiter configured via `configure_arbiter`. |
+| 51 | `NegotiationWindowNotPassed` | `escalate_dispute` or `arbiter_rule` was called at or before `escalation_deadline` (`now <= escalation_deadline`); the party negotiation window is still open and arbiter authority opens strictly after it. |
+| 52 | `DisputeAlreadyEscalated` | `escalate_dispute` was called when the active dispute had already been marked escalated. |
+| 53 | `GradeDisputeUseOperatorAppeals` | `flag_dispute_with_reason` was called with `DisputeReason::Grade`; grade disputes are handled exclusively through the warehouse operator's grading appeals process per [`dispute-scope.md`](./dispute-scope.md), never on-chain escrow arbitration. |
+| 54 | `DisallowedDisputeOutcome` | `arbiter_rule` requested a `RulingOutcome` that is not in the allowed outcome set for the active dispute's `DisputeReason`. |
+| 55 | `PredecessorNotSettled` | `initialize_rollover` (or factory `rollover`) was given a `previous_escrow` that is self-referential, uninitialized, unreachable, or not in terminal `Status::Settled`. |
+| 56 | `RolloverPartyMismatch` | `initialize_rollover` (or factory `rollover`) was called with a `buyer` or `cooperative` address that does not match the settled predecessor commitment. |
+
+---
+
+## DisputeReason variants
+
+| Variant | What it means | Allowed `RulingOutcome`s |
+|---|---|---|
+| `NonDelivery` | Alleged failure by the cooperative to deliver as contracted. | `Resume`, `CancelAndRefund`, `ForfeitToBuyer` |
+| `Quantity` | Contested delivered quantity or shortfall outside standard attestation. | `Resume`, `SplitFunds` |
+| `CounterpartyConduct` | Alleged bad-faith conduct or contract breach by a counterparty. | `Resume`, `CancelAndRefund`, `ForfeitToBuyer`, `DefaultToCooperative`, `SplitFunds` |
+| `Payment` | Contested remainder, FX top-up, or settlement payment obligation. | `Resume`, `DefaultToCooperative`, `SplitFunds` |
+| `Other` | General dispute reason (also the default recorded by `flag_dispute`). | `Resume`, `CancelAndRefund`, `SplitFunds` |
+| `Grade` | Contested crop quality grade — rejected at flag time with `GradeDisputeUseOperatorAppeals` (use the warehouse operator's grading appeals process). | None |
+
+---
+
+## RulingOutcome variants
+
+| Variant | What it means |
+|---|---|
+| `Resume` | Lifts the dispute freeze and restores `dispute_pre_status`; no tokens move. |
+| `CancelAndRefund` | Transitions to `Cancelled` and refunds the current escrow balance to `buyer`. |
+| `ForfeitToBuyer` | Transitions to `Forfeited` and refunds the current escrow balance to `buyer`. |
+| `DefaultToCooperative` | Transitions to `Defaulted` and sweeps the current escrow balance to `cooperative`. |
+| `SplitFunds` | Transitions to `Settled` and splits the current escrow balance between `cooperative` (`coop_bps / 10_000`) and `buyer` (the remainder). |

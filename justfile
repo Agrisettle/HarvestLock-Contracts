@@ -58,6 +58,14 @@ snapshot-replay:
 window-overflow:
     cd {{ crate }} && cargo test --locked --test window_overflow --verbose
 
+# #448 ruling invariants property tests (default CI case count).
+ruling-invariants:
+    cd {{ crate }} && cargo test --locked --test ruling_invariants --verbose
+
+# #448 long nightly sweep of ruling invariants via PROPTEST_CASES.
+ruling-invariants-nightly cases="10000":
+    cd {{ crate }} && PROPTEST_CASES={{ cases }} cargo test --locked --test ruling_invariants --verbose
+
 # CI job "stellar contract build" -> "stellar contract build". The job's apt-get and `cargo install --locked stellar-cli` steps are setup, not checks: here the CLI is expected on PATH (prebuilt, as docs/dev-setup-troubleshooting.md recommends) and the wasm target is installed by the devcontainer.
 build:
     stellar contract build --locked

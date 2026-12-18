@@ -227,6 +227,7 @@ fn test_generate_xdr_fixtures() {
             season: 2026,
             agreement_hash: soroban_sdk::BytesN::from_array(&env, &[7u8; 32]),
         },
+        previous_escrow: None,
         floor_price_per_unit: 0,
         floor_topup_amount: 0,
         floor_topup_funded: false,
