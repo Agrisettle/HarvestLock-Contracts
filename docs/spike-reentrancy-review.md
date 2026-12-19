@@ -55,6 +55,14 @@ Locations:
 - `read_oracle_rate` (invoked by `oracle_rate`, `resolve_fx_shortfall`, and `refresh_fx_quote_status`).
 - `resolve_fx_shortfall`: Invokes `try_lastprice` followed by `try_decimals`.
 
+### C. Swap Router (`RouterConfig.router`) — new in #423
+Calls made:
+- `env.invoke_contract(&router, "swap", (from, to, amount_in, min_out))` via `try_invoke_contract`
+- `token::Client::new(&env, &c.token).transfer(&me, &router, &amount_in)` (authorized pull)
+
+Locations:
+- `try_settle_swap` (invoked by `settle_with_options` when `payout_asset` is `Some`).
+
 ---
 
 ## 3. Analysis: Host Guarantees vs. Assumptions
@@ -86,6 +94,16 @@ In Soroban:
   6. Write `c.fx_shortfall_amount`, `c.fx_resolved = true`, and `Self::save(&env, &c)`.
 - If an oracle were compromised and attempted to call back into `resolve_fx_shortfall`, the check `Self::can_resolve_fx_shortfall(&env, &c)` relies on immutable state or already-committed tranche states. Moreover, `try_lastprice` merely retrieves a value.
 
+### 3.4 Can the Swap Router Reenter HarvestLock?
+
+The router call in `try_settle_swap` (#423) is the one cross-contract call that moves funds *out* of HarvestLock into an external DEX/AMM. Re-entrancy risk is mitigated by:
+
+- **CEI ordering**: `settle_with_options` transitions `status` to `Settled` and persists via `Self::save(&env, &c)` *before* any router invocation. A re-entrant call to `settle` immediately fails `can_settle` with `Error::InvalidState` (status is already `Settled`).
+- **Authenticated pull**: The router is authorized to pull exactly `amount_in` of the settlement token from this contract via a single `InvokerContractAuthEntry` covering `token.transfer(me, router, amount_in)`. The router cannot pull more than authorized.
+- **try_* capture**: The router call uses `try_invoke_contract`, mapping any failure (unreachable, panic, undecodable reply) to `Error::RouterUnavailable`, which triggers the fallback to paying in the escrow token. No partial state is written.
+- **Slippage enforcement**: `min_out` is computed from the live oracle or fallback rate and `max_slippage_bps` before the call. If `actual_out < min_out`, the swap is rejected as `Error::SwapSlippageBreached` and the fallback path pays in the escrow token. The contract never accepts an under-filled swap.
+- **Fallback rate consumption**: The one-time fallback rate is marked `used` only after a successful swap, and only within the same invocation that writes `Settled` status. A re-entrant `settle` cannot reuse the rate.
+
 ### 3.3 Host Rollback Behavior
 Soroban execution semantics ensure that:
 - Any unhandled panic or `Err` return unwinds all storage changes made during that invocation frame.
@@ -96,9 +114,10 @@ Soroban execution semantics ensure that:
 
 ## 4. Findings & Recommendations
 
-1. **Checks-Effects-Interactions (CEI) is consistently maintained:** All 10 external transfer entry points modify and persist contract storage before invoking external token transfers.
+1. **Checks-Effects-Interactions (CEI) is consistently maintained:** All external transfer entry points modify and persist contract storage before invoking external token transfers. The new router call in `try_settle_swap` (#423) follows CEI: `Settled` status is saved before the router is invoked.
 2. **Oracle call safety:** Reflector calls are read-only and resilient against failure via `try_*`. They cannot induce unexpected state reentrancy.
-3. **No Explicit Mutex Needed:** Introducing a dedicated reentrancy guard variable (`bool is_locked`) is unnecessary and would increase bytecode size and CPU/storage gas costs without adding real security over the existing CEI discipline and Soroban's invocation rollback semantics.
-4. **Actionable Recommendation:**
+3. **Swap router safety:** The router call is an authenticated, amount-limited pull protected by `try_invoke_contract` and slippage enforcement (`min_out`). Failures degrade to paying in the escrow token via `SwapFellBackToToken`.
+4. **No Explicit Mutex Needed:** Introducing a dedicated reentrancy guard variable (`bool is_locked`) is unnecessary and would increase bytecode size and CPU/storage gas costs without adding real security over the existing CEI discipline and Soroban's invocation rollback semantics.
+5. **Actionable Recommendation:**
    - Retain the strict CEI ordering rule in future PRs and record this confirmation in the security documentation.
    - For any future external integrations (e.g. dynamic hooks or automated liquidations), require static analysis or verification that calls happen after state finalization.

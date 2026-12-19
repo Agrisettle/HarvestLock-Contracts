@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "34931"
+                        "u64": "58196"
                       }
                     },
                     {
@@ -109,6 +109,14 @@
                       },
                       "val": {
                         "u32": 1000
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
                       }
                     },
                     {
@@ -155,10 +163,22 @@
                     },
                     {
                       "key": {
+                        "symbol": "payout_rung"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "58937"
+                        "u64": "51041"
                       }
                     },
                     {
@@ -167,6 +187,14 @@
                       },
                       "val": {
                         "i128": "1000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -304,7 +332,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 942648400031,
+    "timestamp": 366972223189,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -518,7 +546,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "942648400032"
+                              "u64": "366972223190"
                             }
                           },
                           {
@@ -550,7 +578,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "942648400032"
+                              "u64": "366972223190"
                             }
                           },
                           {
@@ -582,7 +610,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "42065"
+                              "u64": "58196"
                             }
                           },
                           {
@@ -606,7 +634,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "942648320287"
+                              "u64": "366972144328"
                             }
                           },
                           {
@@ -622,7 +650,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "942648520287"
+                              "u64": "366972344328"
                             }
                           },
                           {
@@ -851,7 +879,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "24527"
+                              "u64": "51041"
                             }
                           },
                           {
