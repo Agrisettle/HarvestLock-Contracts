@@ -146,9 +146,13 @@ Pending payouts are retried:
 - **by `retry_withdrawal`**: permissionless and not status-gated, because
   after a terminal status no other call runs. It withdraws what the queue
   needs (on a terminal commitment, the whole remaining position), pays the
-  queue oldest first, and then distributes any late yield. It refuses with
-  `NoPendingWithdrawal` when nothing is owed, and `YieldNotConfigured` without
-  a strategy.
+  queue oldest first, and then distributes any late yield. On a terminal
+  commitment it also runs when the queue is empty but the pool still holds
+  part of the position: yield that accrued after the supply is in neither
+  `principal_supplied` nor `yield_held`, so a pool that paid back only the
+  principal at the unwind would otherwise strand it (#437). It refuses with
+  `NoPendingWithdrawal` when nothing is owed or left, and `YieldNotConfigured`
+  without a strategy.
 
 ### 6.2 Insolvency and the loss bearer
 
@@ -264,3 +268,15 @@ accrual, liquidity-limit, freeze, failing-read and haircut (insolvency) hooks:
   dispute split, revocation with and without the lender's signature, the
   status window, the allocation ledger, and receivable + yield + pending +
   loss combined with full conservation.
+
+`contracts/escrow/tests/yield_principal_model.rs` (#437) is a property test.
+It runs random lifecycles twice, once without yield and once with a random
+policy, loss bearer and utilisation, while the pool accrues, freezes and
+limits liquidity between steps. It drives both to a terminal path, lets the
+pool recover and drains the queue with `retry_withdrawal`, then checks that
+each party's principal matches the no-yield run exactly and that the yield
+went where the policy says. `Split` is checked to within one unit per
+distribution, because rounding applies to each distribution separately. A
+second property adds haircuts and checks that the parties lose exactly the
+realized loss and never gain from it. Tokens are conserved after every step.
+PR CI runs 128 cases; `just yield-principal-nightly` runs 10 000.

@@ -1776,3 +1776,40 @@ reviewer may question:
   capped at 200 members.
 - Also fixed what was red on `main`: `docs/0002-interface-spec.md` had no
   sections for #519's functions (the "auth doc comments" CI job).
+
+## Session 2026-12-19 — household account, passkey costs, recovery drills, coop-account guide (#463–#466)
+
+- **#463**: new crate `contracts/household-account`. One `C...` address per
+  shared handset, one ed25519 sub-key per member, a per-member ledger.
+  Members `claim` their own share (the account calls `claim_share` itself and
+  credits the measured balance change) and `withdraw` only their own balance.
+  Key changes need the cooperative and one member. It does not depend on the
+  coop account. Suite: `contracts/household-account/tests/household.rs`,
+  against a real Rung 2 commitment.
+- **#464–#466** run against the real `contracts/coop-account` from #523:
+  - `tests/passkey_costs.rs` (#464): about 3M instructions per passkey;
+    table in `gas-costs.md`, regenerated with `BLESS_COOP_BUDGET=1`.
+  - `tests/recovery_drill.rs` (#465): the four scenarios; table in
+    `coop-account.md` §10, regenerated with `BLESS_RECOVERY_DRILL=1`.
+  - `tests/threat_model.rs` (#466): one test per threat row in
+    `coop-account.md` §12, plus a test that every row links to a real test,
+    an accepted risk, or an open question.
+  - The guide went into the existing `coop-account.md` as §9–§13. §1–§8 are
+    unchanged apart from one pointer at the end of §5.
+- **Added `contracts/coop-account` to the workspace members.** #523 did not,
+  so nothing built or tested it in CI, and `cargo` refused to build it from
+  its own directory. Its tests now run in the coverage job
+  (`cargo llvm-cov --workspace`), and `stellar contract build` now builds its
+  WASM.
+- **Found while doing this:** `coop-account.md` (from #523) refers to
+  `tests/check_auth.rs`, `tests/escrow_lifecycle.rs`,
+  `tests/webauthn_vectors.rs`, `tests/budget.rs` and `tests/common/mod.rs`
+  in `contracts/coop-account`. None of them is in the repo. The new suites
+  use different file names (and `tests/support/`) so they cannot collide if
+  those files are added later.
+- **Open, for the maintainers:** drills 2 and 4 confirm what §8 says: a lead
+  key in the wrong hands can veto every recovery. The drills pin today's
+  behaviour; if one of the §8 options is chosen, those two tests change.
+- Not verified here: the WASM builds (the `wasm32v1-none` target could not
+  be installed in this environment) and coverage (`cargo llvm-cov` not
+  available). Tests ran with Rust 1.97.0, not the pinned 1.97.1.

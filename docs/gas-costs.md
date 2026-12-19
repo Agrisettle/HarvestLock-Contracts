@@ -563,6 +563,76 @@ ESCROW_WASM=$PWD/target/wasm32v1-none/release/harvestlock_escrow.wasm \
   fx_path_cost_with_escrow_as_wasm -- --nocapture
 ```
 
+## Cooperative passkey account — secp256r1/WebAuthn verification (#464)
+
+What it costs the cooperative account (`contracts/coop-account`) to check
+passkey signatures, measured by
+[`contracts/coop-account/tests/passkey_costs.rs`](../contracts/coop-account/tests/passkey_costs.rs)
+with the same harness as the escrow baseline above: host cost model, native
+Rust, meter reset just before the one measured call, a fresh account per row.
+Every signer is a passkey.
+
+Two kinds of call, so the spending policy's part can be read off:
+
+- **A cooperative call on another contract.** `claim_advance_1` is on the
+  account's `lead_functions`, so the lead alone is enough. `bind_member_wallet`
+  is not, so it needs the co-signer. The policy only matches the function
+  name. It reads no spend record.
+- **A token `transfer` out of the account.** With the lead alone, the
+  allowance check reads that asset's rolling 24 h window and records the
+  spend. With the co-signer, the transfer is classified as an outflow and the
+  allowance is skipped. The worst case for the lead alone is a window holding
+  31 earlier spends, one short of `MAX_WINDOW_SPENDS`.
+
+Each kind has a row with the account's auth mocked, so no `__check_auth` runs.
+The difference between that row and the others is what authorizing through
+the account costs.
+
+<!-- coop-account-budget:begin -->
+| Call | Signatures | Spending policy | CPU instructions | % of tx CPU limit | Memory bytes | % of tx memory limit |
+|---|---|---|---:|---:|---:|---:|
+| `claim_advance_1` (on `lead_functions`) | none (auth mocked) | — | 129417 | 0.03% | 80889 | 0.19% |
+| `claim_advance_1` (on `lead_functions`) | 1 (lead) | name match only | 3244779 | 0.81% | 96717 | 0.23% |
+| `bind_member_wallet` (not on the list) | 2 (lead + co-signer) | name match only | 6280764 | 1.57% | 97282 | 0.23% |
+| `bind_member_wallet` (not on the list) | 3 (lead + co-signer + officer) | name match only | 9316525 | 2.33% | 97832 | 0.23% |
+| `transfer` out to an allow-listed payee | none (auth mocked) | — | 314804 | 0.08% | 147166 | 0.35% |
+| `transfer` out to an allow-listed payee | 1 (lead) | allowance check, empty window | 3512865 | 0.88% | 187552 | 0.45% |
+| `transfer` out to an allow-listed payee | 1 (lead) | allowance check, 31 earlier spends in the window | 4048111 | 1.01% | 423518 | 1.01% |
+| `transfer` out to an allow-listed payee | 2 (lead + co-signer) | outflow rule, allowance skipped | 6470319 | 1.62% | 163644 | 0.39% |
+| `transfer` out to an allow-listed payee | 3 (lead + co-signer + officer) | outflow rule, allowance skipped | 9506080 | 2.38% | 164194 | 0.39% |
+| `initiate_recovery` | 2 recovery | — | 6497329 | 1.62% | 150688 | 0.36% |
+| `initiate_recovery` | 3 recovery | — | 9533090 | 2.38% | 151238 | 0.36% |
+<!-- coop-account-budget:end -->
+
+### Reading it
+
+- **Per signature.** Each passkey adds one secp256r1 verification and two
+  SHA-256 hashes over the assertion: about 3 million instructions. That is
+  the figure to use when choosing how many signers a call needs.
+- **The policy check.** The gap between the 1-passkey transfer rows, the
+  empty window and the full window, is what the rolling window costs at its
+  worst. It is small next to one verification.
+- **Headroom.** The `%` columns are against the per-transaction limits the
+  escrow's `resource_limits.rs` suite records (400,000,000 instructions,
+  41,943,040 bytes, testnet, 24 Nov 2026). The suite fails if any row passes
+  half of either limit, so a three-signature authorization always leaves the
+  escrow call it authorizes most of the transaction.
+- **A floor, not a fee.** The host meters its own work: the secp256r1 and
+  SHA-256 host functions, storage, object conversions. The account's own Rust
+  is not metered natively, so the search for the challenge in
+  `clientDataJSON` and the base64url encoding are not in these numbers.
+  Under WASM they add a little per signature.
+
+### Reproduce
+
+```sh
+cargo test -p harvestlock-coop-account --test passkey_costs
+
+# After a change that moves a number: regenerate the table above, then
+# review the diff.
+BLESS_COOP_BUDGET=1 cargo test -p harvestlock-coop-account --test passkey_costs
+```
+
 ---
 
 ## Results — delivery group (`mark_checkpoint`, `confirm_delivery`)

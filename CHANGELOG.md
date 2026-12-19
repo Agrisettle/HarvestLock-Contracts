@@ -127,6 +127,13 @@ rate. New error variants 90–94; new events `depeg_breaker_configured`,
 `fx_resolved` gains `raw_rate` (**BREAKING** event shape and `OracleConfig`
 shape, per docs/versioning.md §2). See `docs/fx.md`.
 
+**Yield property test (#437)**: `retry_withdrawal` on a terminal commitment
+now also runs when nothing is queued but the pool still holds yield that
+accrued after the supply. Before, a pool that paid back only the principal at
+the unwind left that yield stranded, and the call refused with
+`NoPendingWithdrawal`. Found by the new property test
+`tests/yield_principal_model.rs`. PATCH per docs/versioning.md §2.
+
 **Arbiter panel, `SettleAsAttested`, Blend adapter, drought-cover funding
 (#436, #438, #441, #442)** — new opt-in entry points `configure_arbiter_panel`,
 `commit_panel_vote`, `reveal_panel_vote`, `tally_panel` and views
