@@ -139,3 +139,5 @@ AllocationRootRequired = 120
 WalletRebindTooSoon = 121
 InvalidMemberWallet = 122
 PushBatchTooLarge = 123
+NothingToClaim = 124
+MemberNotInAllocation = 125
