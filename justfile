@@ -107,6 +107,10 @@ ruling-invariants:
 ruling-invariants-nightly cases="10000":
     cd {{ crate }} && PROPTEST_CASES={{ cases }} cargo test --locked --test ruling_invariants --verbose
 
+# #437 long nightly sweep of the yield/principal property test via PROPTEST_CASES.
+yield-principal-nightly cases="10000":
+    cd {{ crate }} && PROPTEST_CASES={{ cases }} cargo test --locked --test yield_principal_model --verbose
+
 # CI job "stellar contract build" -> "stellar contract build". The job's apt-get and `cargo install --locked stellar-cli` steps are setup, not checks: here the CLI is expected on PATH (prebuilt, as docs/dev-setup-troubleshooting.md recommends) and the wasm target is installed by the devcontainer.
 build:
     stellar contract build --locked

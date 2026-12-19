@@ -11338,12 +11338,17 @@ impl EscrowContract {
 
     fn can_retry_withdrawal(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::RetryWithdrawal)?;
-        if Self::yield_config(env).is_none() {
+        let Some(cfg) = Self::yield_config(env) else {
             return Err(Error::YieldNotConfigured);
-        }
+        };
         let ys = Self::load_yield(env);
-        let terminal_leftover =
-            TERMINAL.contains(&c.status) && (ys.principal_supplied > 0 || ys.yield_held > 0);
+        // Accrued yield that a short-paying pool kept back at the terminal
+        // unwind is in neither `principal_supplied` nor `yield_held`, so the
+        // pool is asked too; without that, the yield would be stranded (#437).
+        let terminal_leftover = TERMINAL.contains(&c.status)
+            && (ys.principal_supplied > 0
+                || ys.yield_held > 0
+                || Self::pool_value(env, &cfg).is_some_and(|v| v > 0));
         if ys.pending.is_empty() && !terminal_leftover {
             return Err(Error::NoPendingWithdrawal);
         }
