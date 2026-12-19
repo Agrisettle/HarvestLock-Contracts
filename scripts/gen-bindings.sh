@@ -148,6 +148,52 @@ stellar contract bindings typescript \
 # drift.
 echo "$WASM_HASH" > "$TMP_OUT/.wasm-sha256"
 
+# #482: the published package is `@agrisettle/harvestlock-sdk`, not the CLI's
+# default directory-named package. Re-apply the SDK metadata after generation
+# so `--check` compares the manifest the repo actually commits.
+python3 - "$TMP_OUT/package.json" <<'PYEOF'
+import json, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as fh:
+    pkg = json.load(fh)
+pkg.update({
+    "name": "@agrisettle/harvestlock-sdk",
+    "version": "0.1.0",
+    "description": "Typed TypeScript SDK and generated bindings for the HarvestLock escrow contract",
+    "license": "Apache-2.0",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Agrisettle/HarvestLock-Contracts.git",
+        "directory": "bindings/typescript",
+    },
+    "publishConfig": {"access": "public", "provenance": True},
+    "type": "module",
+    "main": "./dist/sdk.js",
+    "module": "./dist/sdk.js",
+    "types": "./dist/sdk.d.ts",
+    "exports": {
+        ".": {"types": "./dist/sdk.d.ts", "import": "./dist/sdk.js"},
+        "./bindings": {"types": "./dist/index.d.ts", "import": "./dist/index.js"},
+    },
+    "files": ["dist", "README.md"],
+})
+pkg.setdefault("scripts", {})
+pkg["scripts"]["build"] = "tsc"
+pkg["scripts"]["prepare"] = "npm run build"
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(pkg, fh, indent=2)
+    fh.write("\n")
+PYEOF
+
+# Hand-written SDK modules are preserved across regeneration and included in
+# the drift check's generated side so `--check` compares like with like.
+for f in src/auth.ts src/errors.ts src/view.ts src/sdk.ts; do
+  if [[ -f "$COMMITTED_DIR/$f" ]]; then
+    mkdir -p "$(dirname "$TMP_OUT/$f")"
+    cp "$COMMITTED_DIR/$f" "$TMP_OUT/$f"
+  fi
+done
+
 if [[ $CHECK_MODE -eq 1 ]]; then
   echo "==> drift check: $COMMITTED_DIR vs freshly generated"
   if [[ ! -d "$COMMITTED_DIR" ]]; then
@@ -201,6 +247,17 @@ if [[ -f "$COMMITTED_DIR/.gitignore" ]]; then
   cp "$COMMITTED_DIR/.gitignore" "$SAVED_GITIGNORE"
 fi
 
+# Preserve the hand-written SDK modules (#482) too.
+SAVED_SDK=""
+if [[ -d "$COMMITTED_DIR/src" ]]; then
+  SAVED_SDK="$(mktemp -d)"
+  for f in auth.ts errors.ts view.ts sdk.ts; do
+    if [[ -f "$COMMITTED_DIR/src/$f" ]]; then
+      cp "$COMMITTED_DIR/src/$f" "$SAVED_SDK/$f"
+    fi
+  done
+fi
+
 # Preserve the hand-written cross-language XDR test (#268) too.
 SAVED_TEST=""
 if [[ -d "$COMMITTED_DIR/test" ]]; then
@@ -223,6 +280,11 @@ if [[ -n "$SAVED_GITIGNORE" ]]; then
   rm -f "$SAVED_GITIGNORE"
 fi
 
+if [[ -n "$SAVED_SDK" ]]; then
+  mkdir -p "$COMMITTED_DIR/src"
+  cp -R "$SAVED_SDK/." "$COMMITTED_DIR/src/"
+  rm -rf "$SAVED_SDK"
+fi
 if [[ -n "$SAVED_TEST" ]]; then
   mkdir -p "$COMMITTED_DIR/test"
   cp -R "$SAVED_TEST/." "$COMMITTED_DIR/test/"
