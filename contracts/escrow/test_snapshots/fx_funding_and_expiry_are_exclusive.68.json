@@ -101,7 +101,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "76449"
+                        "u64": "16009"
                       }
                     },
                     {
@@ -159,7 +159,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "10697"
+                        "u64": "1888"
                       }
                     },
                     {
@@ -220,11 +220,29 @@
                     },
                     {
                       "key": {
+                        "symbol": "fx_cap"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "fx_floor"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "max_age_secs"
                       },
                       "val": {
                         "u64": "3600"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "max_divergence_bps"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -244,7 +262,37 @@
                     },
                     {
                       "key": {
+                        "symbol": "secondary_oracle"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "secondary_price_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "secondary_stellar_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "stellar_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "twap_records"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "twap_window_secs"
                       },
                       "val": "void"
                     }
@@ -420,7 +468,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 199600206580,
+    "timestamp": 676888358126,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -717,7 +765,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "199600205281"
+                              "u64": "676888329540"
                             }
                           },
                           {
@@ -749,7 +797,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "199600205281"
+                              "u64": "676888329540"
                             }
                           },
                           {
@@ -781,7 +829,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "76449"
+                              "u64": "16009"
                             }
                           },
                           {
@@ -805,7 +853,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "199600128832"
+                              "u64": "676888313531"
                             }
                           },
                           {
@@ -821,7 +869,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "199600328832"
+                              "u64": "676888513531"
                             }
                           },
                           {
@@ -921,7 +969,7 @@
                               "symbol": "fx_recorded_timestamp"
                             },
                             "val": {
-                              "u64": "199600195883"
+                              "u64": "676888356239"
                             }
                           },
                           {
@@ -945,7 +993,7 @@
                               "symbol": "fx_shortfall_deadline"
                             },
                             "val": {
-                              "u64": "199600206580"
+                              "u64": "676888358127"
                             }
                           },
                           {
@@ -1034,7 +1082,7 @@
                               "symbol": "remainder_deadline"
                             },
                             "val": {
-                              "u64": "199600206580"
+                              "u64": "676888358127"
                             }
                           },
                           {
@@ -1050,7 +1098,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "10697"
+                              "u64": "1888"
                             }
                           },
                           {
@@ -1104,6 +1152,18 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "OracleConfig"
                           }
                         ]
@@ -1120,11 +1180,29 @@
                           },
                           {
                             "key": {
+                              "symbol": "fx_cap"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "fx_floor"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "max_age_secs"
                             },
                             "val": {
                               "u64": "3600"
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "max_divergence_bps"
+                            },
+                            "val": "void"
                           },
                           {
                             "key": {
@@ -1144,7 +1222,37 @@
                           },
                           {
                             "key": {
+                              "symbol": "secondary_oracle"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "secondary_price_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "secondary_stellar_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "stellar_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "twap_records"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "twap_window_secs"
                             },
                             "val": "void"
                           }
@@ -1450,4 +1558,5 @@
     ]
   },
   "events": []
+}
 }
