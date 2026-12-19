@@ -204,6 +204,62 @@ fund a 17 USDC shortfall before `settle` runs. If the buyer funds it, the
 cooperative receives the full fresh-rate value and the buyer's FX risk is
 realized as a cash cost. If the buyer does not, see §4.2.
 
+### 3.6 The member pool after `Settled`: departed members and unclaimed shares (#381, #382)
+
+In Rungs 2 and 3 (`MemberClaims`, `DirectByDefault`;
+[transparency-ladder.md](./transparency-ladder.md)) `settle` holds the
+members' part of the cooperative's payment as a claimable pool. Two terms
+fixed at `initialize` decide the branches that follow, so nobody can pick an
+outcome after learning who left or who never claimed
+([allocation-amendments.md](./allocation-amendments.md)).
+
+**A departed or deceased member** (`mark_member_departed`: buyer and
+cooperative auth, plus the member's own wallet when they leave voluntarily)
+is resolved under `departed_member_policy`:
+
+| Policy | The departed member's share goes to | The other members receive | Event |
+| --- | --- | --- | --- |
+| `ToCooperative` (default) | the cooperative, on top of its settlement payment | their own share | `member_share_redirected { recipient: cooperative }` |
+| `ToEstate` | the estate wallet named at marking | their own share | `member_share_redirected { recipient: estate }` |
+| `RedistributeProRata` | the remaining members | `floor(pool × share / remaining_bps)` | `member_share_redirected { recipient: this contract }` |
+
+Worked numbers (`tests/member_lifecycle.rs`), Rung 2: a settlement payment of
+700,003 and three members of 3,333 bps hold a pool of floor(700,003 × 9,999 /
+10,000) = 699,932; the cooperative keeps the unallocated 71. Each own share
+is floor(699,932 × 3,333 / 9,999) = 233,310.
+
+- `ToCooperative`, member 2 departed: the cooperative is paid 71 + 233,310 at
+  settlement, members 1 and 3 claim 233,310 each, and the sweep pays the
+  cooperative the 2-unit rounding remainder.
+- `ToEstate`: the estate is paid 233,310 at settlement instead. An estate
+  that cannot receive does not block `settle`; its share stays in the pool
+  and is swept to the cooperative.
+- `RedistributeProRata`, members of 2,000 / 3,333 / 4,666 bps, the second
+  departed: the others receive floor(699,932 × 2,000 / 6,666) = 210,000 and
+  floor(699,932 × 4,666 / 6,666) = 489,931; the 1-unit remainder is swept to
+  the cooperative and disclosed by `allocation_remainder`. If every member
+  departed there is nobody to redistribute to: no pool is held and the
+  cooperative is paid all 700,003.
+
+A departure can be marked from `Draft` until the member claims, never while
+`Disputed`. Before `settle` it is resolved by `settle`; after it, an
+unclaimed share is paid at once under `ToCooperative`/`ToEstate`, while
+`RedistributeProRata` is refused (`RedistributionFixed`) because the others'
+shares are already fixed. A bound Rung 3 wallet does not override the policy.
+
+**A member who never claims.** Claims are accepted while `now <=
+claim_deadline` (`settle` time plus `member_claim_window_secs`, or
+`claim_window_secs` when that is `0`). Strictly after it anyone may call
+`sweep_unclaimed_member_shares`, which pays every unclaimed share and the
+rounding remainder to the cooperative (the Rung 1 fallback) and emits
+`member_share_swept` once per unclaimed member, paged 20 at a time. A claim
+after the deadline, or after the sweep, fails with `ClaimWindowClosed`.
+
+**Conservation.** Whatever subset departs and claims, under every policy,
+member wallets, estates and the cooperative together receive exactly the
+settlement payment and the escrow ends at zero (the `conservation` property
+test in `tests/member_lifecycle.rs`).
+
 ## 4. `Defaulted`
 
 `Defaulted` has two triggers, both deadline-based and both permissionless

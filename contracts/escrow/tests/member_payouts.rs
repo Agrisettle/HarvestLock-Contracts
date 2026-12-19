@@ -300,7 +300,7 @@ fn the_view_reports_the_rung_margin_and_cooldown() {
     commit(&w, &three_members(&w));
     w.contract.lock();
     let view = w.contract.get_commitment_view();
-    assert_eq!(view.schema_version, 4);
+    assert_eq!(view.schema_version, 5);
     assert_eq!(view.terms.payout_rung, PayoutRung::DirectByDefault);
     assert_eq!(view.terms.coop_margin_bps, 750);
     assert_eq!(view.terms.wallet_rebind_cooldown_secs, 3_600);

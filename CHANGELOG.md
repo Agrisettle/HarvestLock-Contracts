@@ -21,6 +21,31 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**The member lifecycle: joint amendments, departed members, the unclaimed
+share sweep and member-level events (#380–#383)** — builds on the member pool
+below; see [`docs/allocation-amendments.md`](./docs/allocation-amendments.md).
+`amend_allocation(members, root)` (#380) re-divides the allocation by buyer
+**and** cooperative consent, never changing the total share
+(`AllocationTotalChanged`), from `Draft` through `Delivered` but never while
+`Disputed` or after settlement; behind a root it needs the new root, and with
+a registry it releases dropped members and registers new ones. Each amendment
+bumps `get_allocation_version` and emits `AllocationAmended`, so the history
+rebuilds from events alone. `CommitmentTerms` gains `departed_member_policy`
+(`ToCooperative` | `ToEstate` | `RedistributeProRata`) and
+`member_claim_window_secs` (`0` keeps `claim_window_secs`, at most 90 days),
+fixed at `initialize` (view schema 4 → 5). `mark_member_departed` (#381)
+needs buyer + cooperative auth, plus the member's own wallet when voluntary;
+`settle` resolves every departure deterministically under the policy, and a
+departure after settlement pays an unclaimed share at once
+(`RedistributeProRata` refused). `sweep_unclaimed_member_shares` (#382)
+sweeps the unclaimed pool to the cooperative after the member window and
+emits one `MemberShareSwept` per unclaimed member, paged behind a cursor.
+New events `AllocationAmended`, `MemberDeparted`, `MemberShareRedirected`,
+`MemberShareSwept` (#383) are pinned in `events.snapshot` and costed in
+`tests/event_cost.rs`. Errors `124`–`134` appended; budget baseline re-blessed
+(+1–2% CPU and +112 instance bytes on Rung 2/3 calls, from the two new
+`PayoutTerms` fields).
+
 **Transparency Ladder Rung 3, the rung as a term, and the rounding disclosure
 (#376–#379)** — builds on the Rung 2 pool below. `CommitmentTerms` gains
 `payout_rung` (`Transparent` | `MemberClaims` | `DirectByDefault`),
