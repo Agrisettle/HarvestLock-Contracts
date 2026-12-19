@@ -245,6 +245,10 @@ fn the_figures_match_what_the_member_is_paid() {
     c.claim_advance_1();
     let e = view(&w, &leaves[0]);
     assert_eq!(e.advance_received, ADVANCE_SHARE);
+    // Tranche 2 is still to come: the rest, 850,003, paid as one payment
+    // would give floor((149,985 + 849,917) / 3) - 49,995 = 283,305, plus one
+    // unit of rounding for the one advance still claimable.
+    assert_eq!(e.projected_settlement_max, Some(283_306));
     assert_eq!(claim(&w, &leaves[0], &proofs[0]), e.advance_received);
     assert_eq!(view(&w, &leaves[0]).claimed, ADVANCE_SHARE);
 

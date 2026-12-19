@@ -16,8 +16,10 @@ mod common;
 
 use common::*;
 use harvestlock_escrow::{
-    AllocationMember, Error, MemberAdvanceFunded, MemberShare, PayoutRung, Status, TrancheClaimed,
+    AllocationMember, DataKey, Error, MemberAdvanceFunded, MemberShare, PayoutRung, Status,
+    TrancheClaimed,
 };
+use soroban_sdk::testutils::storage::Persistent as _;
 use soroban_sdk::testutils::{Address as _, Events as _};
 use soroban_sdk::{Address, BytesN, Env, Vec};
 
@@ -473,4 +475,80 @@ fn a_forfeiture_refunds_the_buyer_without_touching_the_members_part() {
     assert_eq!(w.token.balance(&w.buyer) - buyer_before, TRANCHE);
     assert_eq!(pool_remaining(&w), ADVANCE_PART);
     assert_eq!(claim(&w, &leaves[2], &proofs[2]), ADVANCE_SHARE);
+}
+
+// ===========================================================================
+// Boundaries and storage
+// ===========================================================================
+
+/// After the end, `claim_deadline` itself is the last instant a claim is
+/// accepted; one second later it is refused.
+#[test]
+fn the_claim_deadline_is_inclusive() {
+    let w = deal(PayoutRung::MemberClaims, 0);
+    let leaves = members(&w);
+    let proofs = commit(&w, &leaves);
+    w.contract.lock();
+    w.contract.release_advance_1();
+    w.contract.claim_advance_1();
+    finish_to_delivered(&w);
+    w.contract.settle();
+    let deadline = w.contract.get_member_pool().unwrap().claim_deadline;
+    w.set_time(deadline);
+    assert_eq!(claim(&w, &leaves[0], &proofs[0]), MEMBER_TOTAL);
+    w.set_time(deadline + 1);
+    assert_eq!(
+        try_claim(&w, &leaves[1], &proofs[1]),
+        Err(Error::ClaimWindowClosed)
+    );
+}
+
+/// What a claim writes lives as long as the network allows
+/// (`docs/storage-ttl.md`): the paid total of an early claim and the marker
+/// of a final one.
+#[test]
+fn claim_records_live_as_long_as_the_network_allows() {
+    let w = deal(PayoutRung::MemberClaims, 0);
+    let leaves = members(&w);
+    let proofs = commit(&w, &leaves);
+    let ttl = |key: DataKey| {
+        w.env.as_contract(&w.contract.address, || {
+            let storage = w.env.storage();
+            (storage.persistent().get_ttl(&key), storage.max_ttl())
+        })
+    };
+    w.contract.lock();
+    w.contract.release_advance_1();
+    w.contract.claim_advance_1();
+    claim(&w, &leaves[0], &proofs[0]);
+    let (paid, max_ttl) = ttl(DataKey::MemberPaid(leaves[0].member_hash.clone()));
+    assert_eq!(paid, max_ttl);
+
+    finish_to_delivered(&w);
+    w.contract.settle();
+    claim(&w, &leaves[1], &proofs[1]);
+    let (claimed, max_ttl) = ttl(DataKey::MemberClaimed(leaves[1].member_hash.clone()));
+    assert_eq!(claimed, max_ttl);
+}
+
+/// An allocation whose shares are all zero leaves the members nothing to
+/// hold, even at Rung 3 where the cooperative keeps only its margin: the
+/// whole tranche goes to the cooperative and no pool is opened.
+#[test]
+fn a_zero_share_allocation_holds_nothing_back() {
+    let w = deal(PayoutRung::DirectByDefault, 500);
+    let leaves: std::vec::Vec<MemberLeaf> = (1..=2u8)
+        .map(|n| MemberLeaf {
+            member_hash: hash(&w.env, n),
+            share_bps: 0,
+            wallet: Address::generate(&w.env),
+        })
+        .collect();
+    commit(&w, &leaves);
+    w.contract.lock();
+    w.contract.release_advance_1();
+    let coop_before = w.token.balance(&w.cooperative);
+    w.contract.claim_advance_1();
+    assert_eq!(w.token.balance(&w.cooperative) - coop_before, TRANCHE);
+    assert_eq!(w.contract.get_member_pool(), None);
 }

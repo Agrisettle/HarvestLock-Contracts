@@ -4718,12 +4718,19 @@ impl EscrowContract {
         // it (Rung 1). Per tranche, because each is floored separately.
         let extra = Self::load_extra_tranches(&env);
         let mut advances_funded: i128 = 0;
-        let mut claimed_count: u32 = 0;
+        // Advances still claimable, each a payment of its own still to come.
+        let now = env.ledger().timestamp();
+        let mut claimable: i128 = 0;
         for num in 1..=Self::total_tranche_count(&extra) {
-            if let Ok((bps, _, true, _)) = Self::tranche_snapshot(&c, &extra, num) {
-                advances_funded =
-                    advances_funded.saturating_add(part(Self::bps_amount(c.total_amount, bps)));
-                claimed_count += 1;
+            match Self::tranche_snapshot(&c, &extra, num) {
+                Ok((bps, _, true, _)) => {
+                    advances_funded =
+                        advances_funded.saturating_add(part(Self::bps_amount(c.total_amount, bps)));
+                }
+                Ok((_, deadline, false, false)) if deadline == 0 || now <= deadline => {
+                    claimable += 1;
+                }
+                _ => {}
             }
         }
         let advance_received = share(advances_funded);
@@ -4747,13 +4754,9 @@ impl EscrowContract {
                 let rest = (receivable.settled.saturating_add(still) - claimed_advances).max(0);
                 (share(advances_funded.saturating_add(part(rest))) - advance_received).max(0)
             };
-            // Every advance still claimable can be paid as its own payment.
-            let (open, _) = Self::open_advances(&env, &c);
-            let slack = if open > 0 {
-                i128::from(Self::total_tranche_count(&extra).saturating_sub(claimed_count))
-            } else {
-                0
-            };
+            // Each payment still to come is floored on its own: allow one
+            // unit of rounding for every advance that can still be claimed.
+            let slack = claimable;
             (
                 (lifetime_rest(receivable.min) - slack).max(0),
                 receivable
@@ -9054,10 +9057,8 @@ impl EscrowContract {
             .get::<_, MemberPool>(&DataKey::MemberPool)
         {
             let window_end = env.ledger().timestamp().saturating_add(c.claim_window_secs);
-            if window_end > pool.claim_deadline {
-                pool.claim_deadline = window_end;
-                env.storage().instance().set(&DataKey::MemberPool, &pool);
-            }
+            pool.claim_deadline = pool.claim_deadline.max(window_end);
+            env.storage().instance().set(&DataKey::MemberPool, &pool);
         }
     }
 
@@ -10958,8 +10959,10 @@ impl EscrowContract {
         let first_new = ys.pending.len();
         Self::pay_pending(env, c, &mut ys, first_new);
         let liquid = Self::liquid_principal(env, c, &ys);
+        // Liquid principal is negative when tokens owed to members (#384) are
+        // still supplied: withdraw enough to cover them as well as this leg.
         if liquid < leg.amount {
-            Self::pool_withdraw(env, c, &cfg, &mut ys, leg.amount - liquid.max(0));
+            Self::pool_withdraw(env, c, &cfg, &mut ys, leg.amount - liquid);
         }
         let pay = leg.amount.min(Self::liquid_principal(env, c, &ys).max(0));
         if pay > 0 {
