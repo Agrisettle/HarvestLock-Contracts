@@ -16,6 +16,7 @@
 mod common;
 
 use common::*;
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
     panel_commitment, Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty,
     CommitmentTerms, DepegConfig, DisputeReason, Error, EscalationConfig, EscrowContract,
@@ -141,7 +142,7 @@ fn oracle_world(denominated_amount: i128) -> World {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
-            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
@@ -672,7 +673,6 @@ fn push_flag_dispute_pair(w: &World, v: &mut Vec<Action>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     SetAllocation,
-    SetAllocationRoot,
     AmendAllocation,
     SetCover,
     Lock,
@@ -729,7 +729,6 @@ impl Call {
     fn name(self) -> &'static str {
         match self {
             Call::SetAllocation => "set_allocation",
-            Call::SetAllocationRoot => "set_allocation_root",
             Call::AmendAllocation => "amend_allocation",
             Call::SetCover => "set_cover",
             Call::Lock => "lock",
@@ -811,11 +810,6 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
                     .try_set_allocation(&Vec::from_array(&w.env, [member])),
             )
         }
-        Call::SetAllocationRoot => outcome(w.contract.try_set_allocation_root(
-            &BytesN::from_array(&w.env, &[8u8; 32]),
-            &1,
-            &10_000,
-        )),
         // #380: a joint amendment that splits the same 10_000 bps two ways.
         Call::AmendAllocation => {
             let mut members = Vec::new(&w.env);
@@ -825,7 +819,7 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
                     share_bps: 5_000,
                 });
             }
-            outcome(w.contract.try_amend_allocation(&members)).map(|_| ())
+            outcome(w.contract.try_amend_allocation(&members, &None)).map(|_| ())
         }
         Call::Lock => outcome(w.contract.try_lock()),
         Call::Release1 => outcome(w.contract.try_release_advance_1()),
@@ -1049,12 +1043,6 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 ));
                 v.push_back(act(
                     &w.env,
-                    "set_allocation_root",
-                    AuthParty::Cooperative,
-                    none(),
-                ));
-                v.push_back(act(
-                    &w.env,
                     "set_cover",
                     AuthParty::BuyerAndCooperative,
                     none(),
@@ -1080,7 +1068,6 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             advertised: vec![
                 Call::SetCover,
                 Call::SetAllocation,
-                Call::SetAllocationRoot,
                 Call::ConfigureArbitration,
                 Call::ConfigureYield,
                 Call::ConfigureDepegBreaker,
@@ -1094,6 +1081,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
             absent: vec![
                 absent(Call::RevokeReceivable, Error::ReceivableNotAssigned),
+                absent(Call::AmendAllocation, Error::AllocationNotSet),
                 absent(Call::RetryWithdrawal, Error::YieldNotConfigured),
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::FlagDispute, Error::InvalidState),
@@ -1147,7 +1135,6 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
             absent: vec![
                 absent(Call::SetAllocation, Error::AllocationAlreadySet),
-                absent(Call::SetAllocationRoot, Error::AllocationAlreadySet),
                 absent(Call::Release1, Error::InvalidState),
                 absent(Call::FlagDispute, Error::InvalidState),
             ],
@@ -1160,12 +1147,6 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v.push_back(act(
                     &w.env,
                     "set_allocation",
-                    AuthParty::Cooperative,
-                    none(),
-                ));
-                v.push_back(act(
-                    &w.env,
-                    "set_allocation_root",
                     AuthParty::Cooperative,
                     none(),
                 ));
@@ -1187,7 +1168,6 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             advertised: vec![
                 Call::SetCover,
                 Call::SetAllocation,
-                Call::SetAllocationRoot,
                 Call::ConfigureArbitration,
                 Call::Cancel,
                 Call::Reassign,
@@ -1218,7 +1198,6 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
             absent: vec![
                 absent(Call::SetAllocation, Error::InvalidState),
-                absent(Call::SetAllocationRoot, Error::InvalidState),
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::Release2, Error::InvalidState),
                 absent(Call::ReclaimNondelivery, Error::DeliveryDeadlineNotPassed),
@@ -1248,7 +1227,6 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             absent: vec![
                 absent(Call::ReclaimNondelivery, Error::DeliveryDeadlineNotPassed),
                 absent(Call::SetAllocation, Error::InvalidState),
-                absent(Call::SetAllocationRoot, Error::InvalidState),
                 absent(Call::Claim1, Error::NotYetOpened),
             ],
         },

@@ -1,7 +1,7 @@
 {
   "generators": {
     "address": 8,
-    "nonce": 7,
+    "nonce": 9,
     "mux_id": 0
   },
   "auth": [
@@ -168,7 +168,7 @@
                       "val": {
                         "vec": [
                           {
-                            "symbol": "OptInDirect"
+                            "symbol": "DirectByDefault"
                           }
                         ]
                       }
@@ -244,6 +244,9 @@
         }
       ]
     ],
+    [],
+    [],
+    [],
     [],
     [],
     [],
@@ -402,7 +405,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "7"
+                  "nonce": "9"
                 }
               },
               "durability": "temporary",
@@ -931,7 +934,7 @@
                             "val": {
                               "vec": [
                                 {
-                                  "symbol": "OptInDirect"
+                                  "symbol": "DirectByDefault"
                                 }
                               ]
                             }
@@ -988,7 +991,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "6"
+                  "nonce": "8"
                 }
               },
               "durability": "temporary",

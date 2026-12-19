@@ -223,61 +223,84 @@ fn data_format_costs_match_the_documented_ranking() {
     );
 }
 
-/// Publishes each member-level payout event (#383) from its own top-level
-/// call, so the host meters the event bytes exactly as it does on chain.
+/// Publishes each member-level event (#383) from its own top-level call, so
+/// the host meters the event bytes exactly as it does on chain.
 #[contract]
 pub struct MemberEventProbe;
 
 #[contractimpl]
 impl MemberEventProbe {
-    pub fn member_paid(env: Env, wallet: soroban_sdk::Address) {
-        harvestlock_escrow::MemberPaid {
+    pub fn share_pushed(env: Env, wallet: soroban_sdk::Address) {
+        harvestlock_escrow::SharePushed {
             member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
             wallet,
-            amount: 221_645,
+            amount: 233_310,
         }
         .publish(&env);
     }
-    pub fn member_paid_via_cooperative(env: Env) {
-        harvestlock_escrow::MemberPaidViaCooperative {
+    pub fn share_claimed(env: Env, wallet: soroban_sdk::Address) {
+        harvestlock_escrow::ShareClaimed {
             member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
-            amount: 221_645,
+            wallet,
+            amount: 233_310,
+            pool_remaining: 466_622,
         }
         .publish(&env);
     }
-    pub fn member_share_claimed(env: Env) {
-        harvestlock_escrow::MemberShareClaimed {
+    pub fn share_to_cooperative(env: Env) {
+        harvestlock_escrow::ShareToCooperative {
             member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
-            index: 0,
-            amount: 221_645,
+            amount: 233_310,
         }
         .publish(&env);
     }
     pub fn member_share_redirected(env: Env, estate: soroban_sdk::Address) {
         harvestlock_escrow::MemberShareRedirected {
             member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
+            recipient: estate,
+            amount: 233_310,
             policy: harvestlock_escrow::DepartedMemberPolicy::ToEstate,
-            recipient: Some(estate),
-            amount: 221_645,
         }
         .publish(&env);
     }
     pub fn member_share_swept(env: Env) {
         harvestlock_escrow::MemberShareSwept {
             member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
-            amount: 221_645,
+            amount: 233_310,
+        }
+        .publish(&env);
+    }
+    pub fn member_departed(env: Env) {
+        harvestlock_escrow::MemberDeparted {
+            member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
+            share_bps: 3_333,
+            voluntary: true,
+            policy: harvestlock_escrow::DepartedMemberPolicy::ToEstate,
+        }
+        .publish(&env);
+    }
+    pub fn allocation_amended(env: Env) {
+        harvestlock_escrow::AllocationAmended {
+            version: 2,
+            member_count: 200,
+            total_share_bps: 10_000,
+            root: Some(soroban_sdk::BytesN::from_array(&env, &[0x33u8; 32])),
         }
         .publish(&env);
     }
 }
 
+/// Ceiling on any single member-level event's bytes (#383).
+const MEMBER_EVENT_MAX_BYTES: u32 = 320;
+
 /// #383: what each member-level payout event costs to publish. Members (and
-/// the SMS layer) key on these, and a claim emits two of them
-/// (`MemberShareClaimed`, then the destination event), so their size is part
-/// of every claim's fee. Each is bounded so a future field cannot quietly
-/// grow it; the numbers are recorded in `docs/gas-costs.md`.
+/// the SMS layer) key on these — `SharePushed` is the issue's `MemberPaid`,
+/// `ShareClaimed` its `MemberShareClaimed` — and a sweep page emits up to
+/// `MAX_SWEEP_DISCLOSURES` `MemberShareSwept`s, so their size is part of
+/// every payout's fee. Each is bounded so a future field cannot quietly grow
+/// it; the numbers are recorded in `docs/gas-costs.md`.
 #[test]
-fn member_payout_event_costs_are_measured_and_bounded() {
+fn member_event_costs_are_measured_and_bounded() {
     use soroban_sdk::testutils::Address as _;
 
     let env = Env::default();
@@ -286,14 +309,14 @@ fn member_payout_event_costs_are_measured_and_bounded() {
     let wallet = soroban_sdk::Address::generate(&env);
 
     let rows = [
-        ("MemberPaid", measure(&env, || probe.member_paid(&wallet))),
+        ("SharePushed", measure(&env, || probe.share_pushed(&wallet))),
         (
-            "MemberPaidViaCooperative",
-            measure(&env, || probe.member_paid_via_cooperative()),
+            "ShareClaimed",
+            measure(&env, || probe.share_claimed(&wallet)),
         ),
         (
-            "MemberShareClaimed",
-            measure(&env, || probe.member_share_claimed()),
+            "ShareToCooperative",
+            measure(&env, || probe.share_to_cooperative()),
         ),
         (
             "MemberShareRedirected",
@@ -302,6 +325,11 @@ fn member_payout_event_costs_are_measured_and_bounded() {
         (
             "MemberShareSwept",
             measure(&env, || probe.member_share_swept()),
+        ),
+        ("MemberDeparted", measure(&env, || probe.member_departed())),
+        (
+            "AllocationAmended",
+            measure(&env, || probe.allocation_amended()),
         ),
     ];
     for (name, m) in &rows {
@@ -312,23 +340,16 @@ fn member_payout_event_costs_are_measured_and_bounded() {
             m.memory
         );
         assert!(m.event_bytes > 0, "{name} was not metered");
-        // Measured at 168-276 bytes; the ceiling leaves room for an address
-        // encoding change but not for a new field.
         assert!(
             m.event_bytes <= MEMBER_EVENT_MAX_BYTES,
             "{name} is {} event bytes, over the {MEMBER_EVENT_MAX_BYTES}-byte ceiling",
             m.event_bytes
         );
     }
-    // A claim publishes `MemberShareClaimed` plus one destination event; the
-    // largest pair is a redirect.
-    let claimed = rows[2].1.event_bytes;
-    let redirected = rows[3].1.event_bytes;
+    // A full sweep page stays far inside the per-transaction event budget.
+    let swept = rows[4].1.event_bytes;
     assert!(
-        claimed + redirected <= 2 * MEMBER_EVENT_MAX_BYTES,
-        "a claim's two events exceed their combined ceiling"
+        swept * harvestlock_escrow::MAX_SWEEP_DISCLOSURES <= 8 * 1024,
+        "a full sweep page's events exceed 8 KiB"
     );
 }
-
-/// Ceiling on any single member-level payout event's bytes (#383).
-const MEMBER_EVENT_MAX_BYTES: u32 = 320;

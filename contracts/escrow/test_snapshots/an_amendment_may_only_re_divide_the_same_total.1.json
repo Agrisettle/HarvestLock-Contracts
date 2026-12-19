@@ -1,6 +1,6 @@
 {
   "generators": {
-    "address": 6,
+    "address": 21,
     "nonce": 0,
     "mux_id": 0
   },
@@ -188,7 +188,7 @@
                       "val": {
                         "vec": [
                           {
-                            "symbol": "OptInDirect"
+                            "symbol": "Transparent"
                           }
                         ]
                       }
@@ -265,6 +265,7 @@
       ]
     ],
     [],
+    [],
     [
       [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
@@ -291,7 +292,7 @@
                             "symbol": "share_bps"
                           },
                           "val": {
-                            "u32": 4000
+                            "u32": 3333
                           }
                         }
                       ]
@@ -311,7 +312,7 @@
                             "symbol": "share_bps"
                           },
                           "val": {
-                            "u32": 3500
+                            "u32": 3333
                           }
                         }
                       ]
@@ -331,7 +332,7 @@
                             "symbol": "share_bps"
                           },
                           "val": {
-                            "u32": 2499
+                            "u32": 3333
                           }
                         }
                       ]
@@ -345,42 +346,9 @@
         }
       ]
     ],
-    [
-      [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        {
-          "function": {
-            "contract_fn": {
-              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-              "function_name": "lock",
-              "args": []
-            }
-          },
-          "sub_invocations": [
-            {
-              "function": {
-                "contract_fn": {
-                  "contract_address": "CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG",
-                  "function_name": "transfer",
-                  "args": [
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-                    },
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
-                    },
-                    {
-                      "i128": "300000"
-                    }
-                  ]
-                }
-              },
-              "sub_invocations": []
-            }
-          ]
-        }
-      ]
-    ],
+    [],
+    [],
+    [],
     [],
     [],
     [],
@@ -465,26 +433,6 @@
           "data": {
             "contract_data": {
               "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "key": {
-                "ledger_key_nonce": {
-                  "nonce": "2032731177588607455"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
@@ -551,7 +499,7 @@
                           "symbol": "share_bps"
                         },
                         "val": {
-                          "u32": 4000
+                          "u32": 3333
                         }
                       }
                     ]
@@ -571,7 +519,7 @@
                           "symbol": "share_bps"
                         },
                         "val": {
-                          "u32": 3500
+                          "u32": 3333
                         }
                       }
                     ]
@@ -591,7 +539,7 @@
                           "symbol": "share_bps"
                         },
                         "val": {
-                          "u32": 2499
+                          "u32": 3333
                         }
                       }
                     ]
@@ -1001,7 +949,7 @@
                             "val": {
                               "vec": [
                                 {
-                                  "symbol": "Locked"
+                                  "symbol": "Draft"
                                 }
                               ]
                             }
@@ -1028,67 +976,6 @@
                             },
                             "val": {
                               "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "PayoutTerms"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "coop_margin_bps"
-                            },
-                            "val": {
-                              "u32": 0
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "departed_member_policy"
-                            },
-                            "val": {
-                              "vec": [
-                                {
-                                  "symbol": "ToCooperative"
-                                }
-                              ]
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "member_claim_window_secs"
-                            },
-                            "val": {
-                              "u64": "0"
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "payout_rung"
-                            },
-                            "val": {
-                              "vec": [
-                                {
-                                  "symbol": "OptInDirect"
-                                }
-                              ]
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "wallet_rebind_cooldown_secs"
-                            },
-                            "val": {
-                              "u64": "0"
                             }
                           }
                         ]
@@ -1128,59 +1015,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "700003"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "authorized"
-                    },
-                    "val": {
-                      "bool": true
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "clawback"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 518400
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "Balance"
-                  },
-                  {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "map": [
-                  {
-                    "key": {
-                      "symbol": "amount"
-                    },
-                    "val": {
-                      "i128": "300000"
+                      "i128": "1000003"
                     }
                   },
                   {

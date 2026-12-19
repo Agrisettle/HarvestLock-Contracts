@@ -176,6 +176,97 @@ about 20 KB by itself. Expanding the grade schedule from the ordinary
 three-entry fixture to the allowed sixteen entries adds 104 B to the
 `Commitment`; the oracle config is comparatively small.
 
+## Factory deployment index (#390)
+
+The factory keeps its own persistent entries, separate from any escrow
+instance: for each of the three parties a `*Count(address)` holding the index
+length and one `*At(address, position)` per commitment. They are append-only —
+a commitment keeps the position it was deployed at for the life of the factory,
+which is what makes `commitments_by_*` paging stable.
+
+| Entry | Storage | Written by | Read by |
+|---|---|---|---|
+| `BuyerCount` / `CooperativeCount` / `OperatorCount` | persistent | `deploy_and_initialize`, `rollover`, `rollover_into` | `*_commitment_count`, every `commitments_by_*` |
+| `BuyerAt` / `CooperativeAt` / `OperatorAt` | persistent | the same three | `commitments_by_*` |
+
+### TTL strategy for index entries
+
+Each entry is extended to the network maximum, refreshed once it has run down
+to half — the same policy and the same `max_ttl() / 2` threshold the escrow
+applies to its allocation entry, so there is one rule to reason about rather
+than two.
+
+Extension happens on **write and on read**: appending bumps both the new entry
+and the count, and `count`/`page` bump each entry they touch. An index that is
+actively read therefore maintains itself and needs no keeper at all.
+
+The gap that needs the keeper is an index that is written once and then never
+read — a buyer who deployed a commitment and whose index nobody queries for
+six months. For those, `tools/ttl-keeper` is the answer, but note what it does
+and does not cover: it extends a **contract instance and its Wasm code entry**,
+not arbitrary persistent entries under them. Keeping a dormant index alive
+therefore needs either
+
+- a periodic read of the index, which is a plain simulation against
+  `commitments_by_buyer` and costs nothing but an RPC call — the index entries
+  are bumped by the read itself, so the keeper can be a read loop rather than a
+  signed transaction; or
+- `stellar contract extend --key` against the specific `FactoryKey` entries,
+  which is what a keeper has to do if it wants to extend without simulating a
+  contract call.
+
+Archival is not loss: an archived index entry can be restored, and the
+commitment it points at is a separate contract whose own instance TTL is
+managed independently. A stale index cannot make a commitment unreachable — it
+can only fail to list it until the entry is restored.
+
+### Measured cost of indexing one deployment
+
+From `deployment_index_cost_is_measured` in `contracts/factory/src/lib.rs`,
+against the pinned SDK:
+
+| Metric | Per deployment |
+|---|---:|
+| CPU instructions | 224,434 |
+| Memory bytes | 84,266 |
+| Write ledger entries | 6 |
+| Write bytes | 944 |
+
+Six writes is one count plus one entry for each of the three parties. That is
+the whole deploy-cost increase the index adds: the rest of
+`deploy_and_initialize` — the deployment itself and `initialize` — is
+unchanged. For scale, the per-transaction write-entry limit in the pinned
+host's configuration is 200, so the index uses 3% of it; the dominant cost of a
+deployment remains the escrow instance it creates, not the six index entries.
+The test asserts the write-entry count exactly and bounds CPU, so a later
+change that makes indexing materially more expensive fails there rather than
+on a testnet bill.
+
+## The member claim window (#382)
+
+Unclaimed member shares sit in the escrow's token balance, but the record of
+who is owed what lives in this contract's entries. If those were archived
+during the member claim window, a member could not claim and the sweep could
+not run. The strategy, entry by entry:
+
+| Entry | How it stays alive through the window |
+|---|---|
+| Instance entry (`MemberPool`, `MemberPoolFunded`, `AllocationRoot`, `PayoutTerms`, `DepartedMembers`, `SweepCursor`, `AllocationVersion`) | `settle`, like every entry point, re-rents it to the network `max_ttl` through `load()` → `bump_instance_ttl`. |
+| `DataKey::Allocation` | Re-rented with the instance by `bump_allocation_ttl` on every `load()`; the sweep reads it to name unclaimed members. |
+| `MemberClaimed(hash)` | Extended to `max_ttl` when written by a claim, a push or a post-settlement departure. A missing marker reads as "unclaimed", so a marker that was never written cannot strand anyone. |
+| `MemberWallet(hash)` | Extended to `max_ttl` when written. A wallet bound long before settlement could age out; the member then pulls with `claim_share` instead of being pushed — never nobody. |
+
+`member_claim_window_secs` is capped at `MAX_MEMBER_CLAIM_WINDOW_SECS` (90
+days) at `initialize` (`InvalidMemberClaimWindow`), well inside the network's
+maximum entry lifetime, so the extension `settle` gives the instance on its
+own outlives the claim deadline even if nobody calls the contract during the
+window. The sweep is permissionless, so the cooperative, the API or any
+keeper can close the window as soon as it lapses; until someone does,
+members who missed the deadline still cannot claim (`ClaimWindowClosed`) and
+the shares wait, recoverable, for the sweep. After the sweep the pool entry
+is removed and only the disclosure cursor remains until the last page of
+`MemberShareSwept` events has been emitted.
+
 ## Residual risk, documented instead of hidden
 
 The fix makes *any* activity keep the deal alive, but it cannot make the
@@ -208,34 +299,6 @@ remaining handling is operational:
    the gap #98 asked about; the fix shrinks its probability to
    "nobody ever touches a live deal for longer than the network's
    maximum instance lifetime", which prevention step 1 bounds.
-
-## The member claim window (#382)
-
-Unclaimed member shares live in the escrow's token balance, but the record of
-who is owed what lives in this contract's entries: the instance entry
-(`DataKey::MemberPayouts`, `PayoutTerms`, `DepartedShares`, the allocation
-root) and three kinds of persistent entry (`DataKey::Allocation` for a stored
-list, the `MemberPaid(n)` bitmap words, and `MemberWallet` / `DepartedMember`
-per member). If those were archived during the window, a member could not
-claim and the sweep could not run. The strategy:
-
-| Entry | How it is kept alive through the window |
-|---|---|
-| Instance entry (`MemberPayouts`, `PayoutTerms`, `DepartedShares`, `AllocationRoot`) | `settle` extends it to the network `max_ttl` when it opens a claim window, and every later call re-rents it through `load()` as before. |
-| `DataKey::Allocation` (stored list) | Re-rented with the instance by `bump_allocation_ttl` on every `load()`. |
-| `MemberPaid(n)` bitmap words | Extended to `max_ttl` when written by a claim; an unwritten word reads as "unpaid", so an archived-and-never-written word cannot strand anyone. |
-| `MemberWallet`, `DepartedMember` | Extended to `max_ttl` when written. A wallet bound long before settlement could age out; a claim then pays the cooperative instead (the documented no-wallet fallback), never nobody. |
-
-`member_claim_window_secs` is capped at `MAX_MEMBER_CLAIM_WINDOW_SECS` (90
-days) at `initialize`, well inside the network's maximum entry lifetime, so
-the extension `settle` gives the instance on its own outlives the deadline
-even if nobody calls the contract during the window. The sweep itself is
-permissionless, so the cooperative, the API or any keeper can close the
-window as soon as it lapses; until someone does, members who missed the
-deadline still cannot claim (`ClaimWindowClosed`), and the shares wait,
-recoverable, for the sweep. A commitment with no window (`0`) keeps today's
-behaviour: claims never close and the instance needs keeping alive for as
-long as anyone may still claim, as described above.
 
 ## What the failed-transaction case costs
 

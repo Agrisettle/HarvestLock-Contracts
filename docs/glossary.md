@@ -107,15 +107,22 @@ file explains what the code means, not what it does.
 | 105 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
 | 106 | `OraclePricesDiverged` | Both configured oracle sources are usable but differ by more than `oracle_config.max_divergence_bps`; settlement waits until they agree. |
 | 107 | `OracleHistoryTooThin` | The oracle's records cover less than half of `oracle_config.twap_window_secs`; wait for more rounds to be published. |
-| 108 | `InvalidCoopMargin` | `coop_margin_bps` is over 10,000, or non-zero in a rung other than `DirectByDefault` (#378). |
-| 109 | `DirectPayoutsDisabled` | A member-wallet call on a `Transparent` (Rung 1) commitment, which pays the cooperative its whole share (#379). |
-| 110 | `WalletRebindTooSoon` | The member's wallet was bound less than `wallet_rebind_cooldown_secs` ago (#379). |
-| 111 | `InvalidMemberWallet` | The wallet to bind is this escrow contract or the cooperative itself (#379). |
-| 112 | `InvalidAllocationProof` | The member, share, index or Merkle proof does not match the committed allocation, or the claim would pay past the declared shares (#376). |
-| 113 | `MemberAlreadyPaid` | This allocation position was already paid (#378). |
-| 114 | `MemberPayoutsNotOpen` | No member distribution is open: the commitment is not settled in a direct-payout rung (#378). |
-| 115 | `AllocationRequired` | `lock` in Rung 2 or 3 without an allocation; direct payouts need one (#378). |
-| 116 | `YieldWithDirectPayouts` | `configure_yield` on a Rung 2/3 commitment; a yield strategy and per-member payouts are not combined (#378). |
+| 108 | `MemberRegistryAlreadySet` | `set_member_registry` was called when a registry is already configured; it is immutable (#391). |
+| 109 | `MemberRegistryNotSet` | A member-uniqueness call on a commitment with no registry configured (#391). |
+| 110 | `MemberAlreadyCommitted` | `set_allocation` was refused: the registry reports a member as already counted by another live commitment (#391). |
+| 111 | `MemberReleaseNotTerminal` | `release_members` before the commitment reached a terminal status (#391). |
+| 112 | `AllocationRootAlreadySet` | `set_allocation_root` called when a root is already committed; it is immutable (#388). |
+| 113 | `AllocationRootNotSet` | A member claim, push or sweep on a commitment with no allocation root (#388). |
+| 114 | `InvalidProof` | `claim_share`'s proof does not reconstruct the committed root (#388). |
+| 115 | `MemberAlreadyClaimed` | This member has already been paid (#388). |
+| 116 | `ClaimWindowClosed` | The member claim window has closed, or the pool was already swept (#388). |
+| 117 | `ClaimWindowOpen` | `sweep_member_pool` while the claim window is still open (#388). |
+| 118 | `InvalidCoopMargin` | `coop_margin_bps` is over 10,000, or non-zero in a rung other than `DirectByDefault` (#378). |
+| 119 | `PayoutRungMismatch` | The call needs a different `payout_rung`: a root on a Rung 1 commitment, or a push or wallet binding outside Rung 3 (#378, #379). |
+| 120 | `AllocationRootRequired` | `lock` in Rung 2 or 3 without an allocation root (#378). |
+| 121 | `WalletRebindTooSoon` | The member's wallet was bound less than `wallet_rebind_cooldown_secs` ago (#379). |
+| 122 | `InvalidMemberWallet` | The wallet to bind is this escrow contract or the cooperative itself (#379). |
+| 123 | `PushBatchTooLarge` | `push_shares` was given more than `MAX_PUSH_SHARES` (20) entries (#378). |
 
 ---
 
@@ -123,9 +130,9 @@ file explains what the code means, not what it does.
 
 | Variant | Rung | Settlement |
 | --- | --- | --- |
-| `Transparent` | 1 (default) | `settle` pays the cooperative its whole share; the member allocation is a record only. |
-| `OptInDirect` | 2 | Members who bound a wallet are paid directly; the rest via the cooperative. `coop_margin_bps` must be `0`. |
-| `DirectByDefault` | 3 | The cooperative receives `coop_margin_bps` of its share; every member is paid directly, falling back to the cooperative (with an event) when no wallet is bound. |
+| `Transparent` | 1 (default) | `settle` pays the cooperative one lump sum; it distributes off chain. |
+| `MemberClaims` | 2 | `settle` holds the allocated share of the payment; members pull with `claim_share`. |
+| `DirectByDefault` | 3 | The cooperative keeps its `coop_margin_bps`; members split the rest by share, pushed to bound wallets with `push_shares` or pulled. |
 
 ---
 

@@ -1,17 +1,19 @@
 {
-  "format": "harvestlock.allocation.v1",
+  "format": "sha256(0x00 || member_hash || be32(share_bps) || xdr(wallet)); node sha256(0x01 || lo || hi)",
   "member_count": 1,
   "total_share_bps": 10000,
   "members": [
     {
       "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
-      "share_bps": 10000
+      "share_bps": 10000,
+      "wallet": "GD53E7OYAVMKNJKTUGWGBAPXCEHKU2ZBT2WWC57WKD2L34KSQ5PDDR4Y",
+      "leaf": "25f69088be7ae281717df6e39a55a68343718ab0dcdff592ae66b1eefbe61a4f"
     }
   ],
-  "root": "f33855aaf082389f5f25e720c63f095cd80e77ba445e901ca9a4607b1954ee63",
+  "root": "25f69088be7ae281717df6e39a55a68343718ab0dcdff592ae66b1eefbe61a4f",
   "proofs": [
     {
-      "index": 0,
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
       "proof": []
     }
   ]

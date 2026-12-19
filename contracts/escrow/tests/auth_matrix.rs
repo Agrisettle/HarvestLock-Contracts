@@ -22,6 +22,7 @@ mod common;
 
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW, GRADE_PRICE_BPS, WINDOW};
 use harvestlock_escrow::testutils::test_meta;
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
     AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason, EscrowContract,
     EscrowContractClient, OracleConfig, RulingOutcome,
@@ -290,7 +291,7 @@ fn initialize_requires_exactly_buyer() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
-            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
@@ -638,7 +639,7 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
-            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
@@ -863,7 +864,7 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
-            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
@@ -1011,84 +1012,4 @@ fn fund_floor_topup_requires_buyer_and_expire_floor_topup_window_is_permissionle
         &[],
         "expire_floor_topup_window",
     );
-}
-
-// ---------------------------------------------------------------------------
-// §1 matrix — allocation root and member payouts (#376-#379)
-// ---------------------------------------------------------------------------
-
-fn direct_world() -> World {
-    common::world_with_terms(common::Terms::new().payout(
-        harvestlock_escrow::PayoutRung::OptInDirect,
-        0,
-        0,
-    ))
-}
-
-/// One member's allocation committed as a root: a single leaf is its own
-/// root, so the proof is empty.
-fn one_member_root(w: &World) -> (BytesN<32>, BytesN<32>) {
-    let member = BytesN::from_array(&w.env, &[1u8; 32]);
-    let root = harvestlock_escrow::allocation::leaf_hash(&w.env, &member, 10_000);
-    (member, root)
-}
-
-#[test]
-fn set_allocation_root_requires_exactly_cooperative() {
-    let w = world(1_500, 2_000);
-    let (_, root) = one_member_root(&w);
-    let _ = w.env.auths();
-    w.contract.set_allocation_root(&root, &1, &10_000);
-    assert_exact_signers(
-        &w.env,
-        &w.contract.address,
-        &[&w.cooperative],
-        "set_allocation_root",
-    );
-}
-
-#[test]
-fn bind_member_wallet_requires_exactly_the_wallet_and_the_cooperative() {
-    let w = direct_world();
-    let wallet = Address::generate(&w.env);
-    let _ = w.env.auths();
-    w.contract
-        .bind_member_wallet(&BytesN::from_array(&w.env, &[1u8; 32]), &wallet);
-    assert_exact_signers(
-        &w.env,
-        &w.contract.address,
-        &[&wallet, &w.cooperative],
-        "bind_member_wallet",
-    );
-}
-
-#[test]
-fn claim_member_payout_is_permissionless() {
-    let w = direct_world();
-    let (member, root) = one_member_root(&w);
-    w.contract.set_allocation_root(&root, &1, &10_000);
-    drive_to_delivered(&w);
-    w.contract.settle();
-    let _ = w.env.auths();
-    w.contract
-        .claim_member_payout(&0, &member, &10_000, &soroban_sdk::Vec::new(&w.env));
-    assert_exact_signers(&w.env, &w.contract.address, &[], "claim_member_payout");
-}
-
-#[test]
-fn allocation_root_and_member_views_require_no_auth() {
-    let w = direct_world();
-    let (member, root) = one_member_root(&w);
-    w.contract.set_allocation_root(&root, &1, &10_000);
-    let _ = w.env.auths();
-    let _ = w.contract.get_allocation_root();
-    assert_exact_signers(&w.env, &w.contract.address, &[], "get_allocation_root");
-    let _ = w.env.auths();
-    let _ = w.contract.get_member_wallet(&member);
-    assert_exact_signers(&w.env, &w.contract.address, &[], "get_member_wallet");
-    drive_to_delivered(&w);
-    w.contract.settle();
-    let _ = w.env.auths();
-    let _ = w.contract.get_member_payouts();
-    assert_exact_signers(&w.env, &w.contract.address, &[], "get_member_payouts");
 }

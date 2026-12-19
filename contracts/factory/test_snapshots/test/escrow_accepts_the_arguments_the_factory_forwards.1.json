@@ -129,6 +129,18 @@
                     },
                     {
                       "key": {
+                        "symbol": "departed_member_policy"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "ToCooperative"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "draft_expiry_secs"
                       },
                       "val": {
@@ -159,6 +171,14 @@
                             "u32": 7500
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "member_claim_window_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     },
                     {

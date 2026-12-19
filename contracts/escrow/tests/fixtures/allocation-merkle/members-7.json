@@ -1,92 +1,106 @@
 {
-  "format": "harvestlock.allocation.v1",
+  "format": "sha256(0x00 || member_hash || be32(share_bps) || xdr(wallet)); node sha256(0x01 || lo || hi)",
   "member_count": 7,
   "total_share_bps": 10000,
   "members": [
     {
       "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
-      "share_bps": 1429
+      "share_bps": 1429,
+      "wallet": "GD53E7OYAVMKNJKTUGWGBAPXCEHKU2ZBT2WWC57WKD2L34KSQ5PDDR4Y",
+      "leaf": "e5ff38490ecdb5df001f22bdc4f787fc4a13917387ce4eafef62a6b729dc745c"
     },
     {
       "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
-      "share_bps": 1429
+      "share_bps": 1429,
+      "wallet": "GC3Y4L32XBFFVQFGQ3DCJE7YUZC5IZJGCGWW262SZQCFV4U5UM6AE4S4",
+      "leaf": "49413df56d8ca030a63ed1bbfc0d228bca73221c7b827eb9d44094074300eeba"
     },
     {
       "member_hash": "0940830706f613fbc9dfbf14f21bd7d69470b69316af685dcd44069d3b244997",
-      "share_bps": 1429
+      "share_bps": 1429,
+      "wallet": "GA2ZNS74V2UOQ7XWA2BGTRKSVWGUQ72AESCV7XHUIUDQPVRLVKVPL74H",
+      "leaf": "d5443601f115b2e29c9fea2bf397fcb29687fbffd7af22ae4e8947fdfc2ff2ae"
     },
     {
       "member_hash": "3677e396e8614ef0b8afbc5f866d76d83adc76bc921d2c1b1b2dcf5bf80baac9",
-      "share_bps": 1429
+      "share_bps": 1429,
+      "wallet": "CB4EBZIZFLUVOWE3V46627KJEX2PNNDP5IJXVK6GOUZ6HKVBHCURPXWZ",
+      "leaf": "df7658246c2809b17342a84a4dc88c5b1d1c94d4430db9532f1d655013333ef4"
     },
     {
       "member_hash": "d9d2001a57427b7f8d62d16e9feb656406fc5e2d5d6815be5d7da2ed6ab740cb",
-      "share_bps": 1428
+      "share_bps": 1428,
+      "wallet": "GD5TOZGCWDXCNGAVTWENQS3QVRL26USBEUCOI5UIBRUWTV4SYPZOG4OP",
+      "leaf": "6cf2fd90e427ecb8fb6c3dd2788df10ccda1798e7c20c0395ea6473d0acea41f"
     },
     {
       "member_hash": "282be6885324212e0e91a76db70af0bb7f0c0bdb17cc26330b2b946b714acfbd",
-      "share_bps": 1428
+      "share_bps": 1428,
+      "wallet": "GABFTUN36OT6DI4FW3UYCGPSVIPFJAWDS76URC42ZYOYOIDIO5VBVTNT",
+      "leaf": "e3d2603c41c848258a544635886288a4494cdc7e412d7dc6686cbba7e10297a0"
     },
     {
       "member_hash": "90ff98d8ecb969a9fee6590702ed8a55c7d09b80fdbcab003a682e32013d9534",
-      "share_bps": 1428
+      "share_bps": 1428,
+      "wallet": "GCYCQF33K47L2G6A23FUCOJRNJ7QBLXZJA4U6T56O2GUBYZBF43SFEL3",
+      "leaf": "c33977ac9db43ad2531ce4651c58fdbe0e617b27263591a6cb1e409a50489e98"
     }
   ],
-  "root": "26d640402085fd1df8ac5cdd0130b657406a0c8b03f8659ebd148494a4ea3a65",
+  "root": "5501517cde50513acd20e073ac78f424b79e55b2bdb3f3a307ac2499caf314b3",
   "proofs": [
     {
-      "index": 0,
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
       "proof": [
-        "32adacac6f6b6607c03107b62d9504e3587b8ee5abd0fff0449e32598f551e9e",
-        "2579627f92ad9637c9fea3b56f6cf4c3a72f94322a95deb8189f594e95064c75",
-        "8dd5dac13e9a44677bbabd1a077749511608627de9262d0094efd37e9b1e584f"
+        "682ab2b732733c26f30fa12d5ad45a045606c884ff56efb62d678f6a301ba798",
+        "79bb9b0bd533a33bcd6ab72e3d3de9c4f87784bcab758042bd15161fb87aee7d"
       ]
     },
     {
-      "index": 1,
+      "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
       "proof": [
-        "731fad317627b6a0c72317772d1006b2c400a80476a3f280593d29df00ce142c",
-        "2579627f92ad9637c9fea3b56f6cf4c3a72f94322a95deb8189f594e95064c75",
-        "8dd5dac13e9a44677bbabd1a077749511608627de9262d0094efd37e9b1e584f"
+        "6cf2fd90e427ecb8fb6c3dd2788df10ccda1798e7c20c0395ea6473d0acea41f",
+        "6e5edd2e7f5de8f3af3e59d32dd04bb523aaa63bb5713118d0ee2dff0fa53d22",
+        "f7ef9099089393c04220c27146bfa67088eefc31c3d4d4c51ee1a7d41836fa74"
       ]
     },
     {
-      "index": 2,
+      "member_hash": "0940830706f613fbc9dfbf14f21bd7d69470b69316af685dcd44069d3b244997",
       "proof": [
-        "1fa0a9080bef593752848c4477c78fb20c333ccd762a41b2f38e9ef28a20a6dc",
-        "809b54c0f343ab9cce2045bd1f664c00ae28c84ea72d1e9b027a1a8b8e0399d7",
-        "8dd5dac13e9a44677bbabd1a077749511608627de9262d0094efd37e9b1e584f"
+        "c33977ac9db43ad2531ce4651c58fdbe0e617b27263591a6cb1e409a50489e98",
+        "bd71652c9e68b0d813b07ce223ab14a4f2300e0ae0e0dc7a0702e8f282242b8a",
+        "f7ef9099089393c04220c27146bfa67088eefc31c3d4d4c51ee1a7d41836fa74"
       ]
     },
     {
-      "index": 3,
+      "member_hash": "3677e396e8614ef0b8afbc5f866d76d83adc76bc921d2c1b1b2dcf5bf80baac9",
       "proof": [
-        "f27b0cfaef135d47cb3d08a141aed12e30d897f6fa01f32c2770fa31ba16cd1e",
-        "809b54c0f343ab9cce2045bd1f664c00ae28c84ea72d1e9b027a1a8b8e0399d7",
-        "8dd5dac13e9a44677bbabd1a077749511608627de9262d0094efd37e9b1e584f"
+        "e3d2603c41c848258a544635886288a4494cdc7e412d7dc6686cbba7e10297a0",
+        "e5ff38490ecdb5df001f22bdc4f787fc4a13917387ce4eafef62a6b729dc745c",
+        "79bb9b0bd533a33bcd6ab72e3d3de9c4f87784bcab758042bd15161fb87aee7d"
       ]
     },
     {
-      "index": 4,
+      "member_hash": "d9d2001a57427b7f8d62d16e9feb656406fc5e2d5d6815be5d7da2ed6ab740cb",
       "proof": [
-        "3aea523d8e600617cb8975fa74e9313d23cd87bee8ff6d2370c3ee42bf341de9",
-        "886a08b1080f154a044e4d4bf0b8e31c94124adf51d5db50c29ada80efd63794",
-        "0f220560506494e04303ea4dbd8be6c866d1e782d9ee4f02b3d354eb8b41646b"
+        "49413df56d8ca030a63ed1bbfc0d228bca73221c7b827eb9d44094074300eeba",
+        "6e5edd2e7f5de8f3af3e59d32dd04bb523aaa63bb5713118d0ee2dff0fa53d22",
+        "f7ef9099089393c04220c27146bfa67088eefc31c3d4d4c51ee1a7d41836fa74"
       ]
     },
     {
-      "index": 5,
+      "member_hash": "282be6885324212e0e91a76db70af0bb7f0c0bdb17cc26330b2b946b714acfbd",
       "proof": [
-        "558fb74603f983d76d1b68d9df9b90f911c58e79b607f8c78f54b0df0b2be16b",
-        "886a08b1080f154a044e4d4bf0b8e31c94124adf51d5db50c29ada80efd63794",
-        "0f220560506494e04303ea4dbd8be6c866d1e782d9ee4f02b3d354eb8b41646b"
+        "df7658246c2809b17342a84a4dc88c5b1d1c94d4430db9532f1d655013333ef4",
+        "e5ff38490ecdb5df001f22bdc4f787fc4a13917387ce4eafef62a6b729dc745c",
+        "79bb9b0bd533a33bcd6ab72e3d3de9c4f87784bcab758042bd15161fb87aee7d"
       ]
     },
     {
-      "index": 6,
+      "member_hash": "90ff98d8ecb969a9fee6590702ed8a55c7d09b80fdbcab003a682e32013d9534",
       "proof": [
-        "13a2bb4ba6c2d02bf8dde775dccd9032ddf5e8d18736396ccd54e130e1aaa017",
-        "0f220560506494e04303ea4dbd8be6c866d1e782d9ee4f02b3d354eb8b41646b"
+        "d5443601f115b2e29c9fea2bf397fcb29687fbffd7af22ae4e8947fdfc2ff2ae",
+        "bd71652c9e68b0d813b07ce223ab14a4f2300e0ae0e0dc7a0702e8f282242b8a",
+        "f7ef9099089393c04220c27146bfa67088eefc31c3d4d4c51ee1a7d41836fa74"
       ]
     }
   ]

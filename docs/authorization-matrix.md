@@ -18,15 +18,9 @@ full matrix.
 
 ## TL;DR
 
-- 52 public functions, 5 authorization shapes, **zero un-gated
-  fund-moving paths**: 26 auth-gated calls and 26 permissionless calls
-  (10 permissionless state changes + 16 no-auth views). The member-payout
-  surface (#376–#379) added `set_allocation_root` and `bind_member_wallet`
-  (gated), `claim_member_payout` (permissionless) and three views.
-  The member-lifecycle surface (#380–#382) added `amend_allocation`,
-  `amend_allocation_root` and `mark_member_departed` (gated: buyer and
-  cooperative, plus the member's own wallet for a voluntary departure),
-  `sweep_unclaimed_member_shares` (permissionless) and two views.
+- 46 public functions, 5 authorization shapes, **zero un-gated
+  fund-moving paths**: 24 auth-gated calls and 22 permissionless calls
+  (9 permissionless state changes + 13 no-auth views).
 - **Permissionless is deliberate, and safe by construction** — a
   permissionless call can only complete a check the deal already fixed at
   lock-in (a deadline lapsed, both tranches resolved, FX comparison
@@ -38,8 +32,8 @@ full matrix.
 - Two deliberate divergences from a plain PRD reading — both *stricter*
   than the PRD, both documented below: `reassign_buyer` requires a third
   signature (the incoming buyer's) beyond §4.8's "cooperative consent";
-  and the PRD's member-list "joint amendment" path does not exist on
-  chain (the ledger is immutable, as §4.9's record-only design intends).
+  and the PRD's member-list "joint amendment" path is buyer **and**
+  cooperative, with the total share fixed (#380, §3.2).
 
 ## 1. The complete matrix
 
@@ -51,13 +45,18 @@ calls no `require_auth()` at all.
 | --- | --- | --- |
 | `initialize` | **Buyer only** | §4.5 — the buyer fixes the deal's release conditions at creation; cooperative/operator co-signing creation is not asked for. |
 | `set_allocation` | **Cooperative** | §4.9 Rung 1 — the cooperative authors the member entitlement record. Cooperative-gated, not buyer-consented (it is the cooperative's own membership data). |
-| `set_allocation_root` | **Cooperative** | #376 — the same record as `set_allocation`, committed as a Merkle root; same author, same status window, and mutually exclusive with the stored list. |
-| `bind_member_wallet` | **Member's wallet + cooperative** | #379 — binds a salted `member_hash` to the address its direct payouts go to. The wallet signs so nobody can be named a payee (or have a member's funds routed to them) without their key; the cooperative signs because it vouches that the hash is its member. A re-binding needs both signatures again and `wallet_rebind_cooldown_secs` since the last binding. Refused in Rung 1, after `Delivered`, and for the cooperative's own address or the escrow's. |
-| `claim_member_payout` | **Permissionless** | #378 — pays one member the floor of their share of the pool `settle` already reserved, to the wallet bound before settlement, or to the cooperative if none. The caller supplies only a proof of an entry the cooperative already committed; it chooses no recipient and no amount, and each position pays once. Anyone (the member, the cooperative, a relayer) can submit it, so an unresponsive cooperative cannot hold a member's payout hostage. |
-| `amend_allocation` / `amend_allocation_root` | **Buyer + cooperative** | #380 — the PRD's "immutable post-lock-in except by joint amendment". Re-divides the members' total share; the total itself cannot change (`AllocationTotalChanged`), so neither party can move value between the members and the cooperative. Both sign because the buyer funded a deal priced against this allocation and the cooperative vouches for its members. Refused while `Disputed`, after `settle`, and once a member is marked departed. |
-| `mark_member_departed` | **Buyer + cooperative** (+ **member's wallet** if `voluntary`) | #381 — records a departed or deceased member so their share follows the `departed_member_policy` fixed at `initialize`. The two parties together can mark an involuntary departure (a death the member cannot sign for); a voluntary one also needs the member's own bound wallet. The policy decides the recipient; the callers choose nothing but the estate wallet under `ToEstate`. |
-| `sweep_unclaimed_member_shares` | **Permissionless** | #382 — once `now > claim_deadline`, pays every unclaimed share to the cooperative (the Rung 1 fallback). The amount and recipient are fixed by recorded state and the claim guard is its exact complement, so a sweep can never take a share a member could still claim. |
-| `get_allocation_root`, `get_member_wallet`, `get_member_payouts` | **None (views)** | Read-only (#376, #378, #379). |
+| `set_allocation_root` | **Cooperative** | #388 — commits the member wallet list as a Merkle root, the same author and `Draft`-only rule as `set_allocation`. Only on a Rung 2/3 commitment (#378). |
+| `claim_share` | **The member's wallet** (the one in the leaf) | #388 — a correct proof signed by anyone else is refused; the wallet is part of what the root commits to. |
+| `sweep_member_pool` | **Permissionless** | #388 — after the claim window, pays what is left to the cooperative, a recipient fixed by the terms. |
+| `push_shares` | **Permissionless** | #378 — pays leaves of the committed root to their bound wallets, or to the cooperative for a member who has none. The caller chooses who is paid next, never to whom or how much; every destination is a wallet in the root the buyer agreed to. |
+| `bind_member_wallet` | **Member's wallet + cooperative** | #379 — opts a member in to Rung 3 pushes. The wallet signs so nobody is made a payee without their key; the cooperative signs because the member is its own. Re-binding needs both again plus `wallet_rebind_cooldown_secs`. Routes no money: a push still goes only to the wallet in the leaf. |
+| `amend_allocation` | **Buyer + cooperative** | PRD "Member list disputed" / #380 — the "joint amendment" the PRD allows post-lock-in. Both sign because the buyer agreed the old division; the total share cannot change, so neither can move value between the members and the cooperative. Never while `Disputed` or after `settle`. |
+| `mark_member_departed` | **Buyer + cooperative**, plus **the member's wallet** for a voluntary departure | PRD §16.3 / #381 — the agreed `departed_member_policy` decides where the share goes; the signers only establish the fact of the departure. A voluntary leaver's wallet is checked against the allocation root. |
+| `sweep_unclaimed_member_shares` | **Permissionless** | #382 — like `sweep_member_pool`: after the member claim window, pays what is left to the cooperative, a recipient fixed by the terms, and names each unclaimed member. |
+| `set_member_registry` | **Buyer + cooperative** | #391 — agrees the member-uniqueness registry, `Draft` only. |
+| `consent_multi_commitment` | **Cooperative** | #391 — half of the two-party multi-crop override. |
+| `release_members` | **Permissionless** | #391 — frees a terminal commitment's members in the registry; moves no funds. |
+| `get_allocation_root`, `get_member_pool`, `has_claimed`, `quote_share`, `get_member_registry`, `get_member_wallet`, `get_allocation_version`, `get_departed_members` | **None (views)** | Read-only (#388–#391, #379, #380, #381). |
 | `set_cover` | **Buyer + cooperative** | #435 — attaches or detaches a parametric cover before the lock. Both sign because it changes what `lock` charges the buyer and what the cooperative is protected by. |
 | `lock` | **Buyer** | §8 — deposit of the advance tranches happens "on lock-in". |
 | `release_advance_1` | **Permissionless** | §8 tranche 1 — merely opens the claim window; can't move funds. |
@@ -214,18 +213,18 @@ there. The contract took the safe superset. **Do not "fix" this to two
 signatures without a product decision that an unwilling buyer can be
 assigned a live obligations contract.**
 
-### 3.2 Member-list disputes: no on-chain "joint amendment"
+### 3.2 Member-list disputes: the "joint amendment" is buyer + cooperative
 
 The PRD's edge-case table says allocation is "immutable post-lock-in
 except by joint amendment; disputes resolve off-chain against the
-recorded list." The contract implements the immutable half — no amend
-function exists — and the off-chain-resolve-against-the-recorded-list
-half is a process matter that needs no contract surface. The "except by
-joint amendment" clause has no on-chain path today. This is consistent
-with §4.9 Rung 1 (record-only ledger), but if a pilot ever needs an
-on-chain amendment, it is new work with real design questions (what
-counts as joint — buyer too? — and how to audit the change); it must not
-be smuggled in as a relaxed guard on `set_allocation`.
+recorded list." `set_allocation` stays one-time and cooperative-only; the
+amendment is a separate call, `amend_allocation` (#380), and the design
+questions this section used to leave open are answered there: "joint"
+means the buyer **and** the cooperative, the total share cannot change,
+it is refused while `Disputed` (a disagreement goes through the dispute
+instead) and after `settle`, and every amendment is audited by a
+gap-free `AllocationAmended.version` sequence. See
+[allocation-amendments.md](./allocation-amendments.md).
 
 ### 3.3 Where the PRD and code agree, verbatim
 

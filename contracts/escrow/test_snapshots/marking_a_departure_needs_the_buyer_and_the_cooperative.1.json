@@ -1,7 +1,7 @@
 {
   "generators": {
-    "address": 6,
-    "nonce": 2,
+    "address": 10,
+    "nonce": 4,
     "mux_id": 0
   },
   "auth": [
@@ -188,7 +188,7 @@
                       "val": {
                         "vec": [
                           {
-                            "symbol": "OptInDirect"
+                            "symbol": "MemberClaims"
                           }
                         ]
                       }
@@ -290,7 +290,7 @@
                             "symbol": "share_bps"
                           },
                           "val": {
-                            "u32": 4000
+                            "u32": 3333
                           }
                         }
                       ]
@@ -310,7 +310,7 @@
                             "symbol": "share_bps"
                           },
                           "val": {
-                            "u32": 3500
+                            "u32": 3333
                           }
                         }
                       ]
@@ -330,12 +330,31 @@
                             "symbol": "share_bps"
                           },
                           "val": {
-                            "u32": 2499
+                            "u32": 3333
                           }
                         }
                       ]
                     }
                   ]
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "function_name": "set_allocation_root",
+              "args": [
+                {
+                  "bytes": "b6685cc5a525f2cc3920aa385d8d1fdc988186e631a7fce3854fcd6034cf78ab"
                 }
               ]
             }
@@ -384,6 +403,50 @@
     [],
     [],
     [],
+    [],
+    [],
+    [],
+    [],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "function_name": "mark_member_departed",
+              "args": [
+                {
+                  "bytes": "0202020202020202020202020202020202020202020202020202020202020202"
+                },
+                "void",
+                "void"
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ],
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "function_name": "mark_member_departed",
+              "args": [
+                {
+                  "bytes": "0202020202020202020202020202020202020202020202020202020202020202"
+                },
+                "void",
+                "void"
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
     []
   ],
   "ledger": {
@@ -489,7 +552,27 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "2032731177588607455"
+                  "nonce": "4270020994084947596"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "8370022561469687789"
                 }
               },
               "durability": "temporary",
@@ -532,7 +615,47 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
+                  "nonce": "2032731177588607455"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+              "key": {
+                "ledger_key_nonce": {
                   "nonce": "4837995959683129791"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "6277191135259896685"
                 }
               },
               "durability": "temporary",
@@ -595,7 +718,7 @@
                           "symbol": "share_bps"
                         },
                         "val": {
-                          "u32": 4000
+                          "u32": 3333
                         }
                       }
                     ]
@@ -615,7 +738,7 @@
                           "symbol": "share_bps"
                         },
                         "val": {
-                          "u32": 3500
+                          "u32": 3333
                         }
                       }
                     ]
@@ -635,7 +758,7 @@
                           "symbol": "share_bps"
                         },
                         "val": {
-                          "u32": 2499
+                          "u32": 3333
                         }
                       }
                     ]
@@ -663,6 +786,43 @@
                     "wasm": "95616f137b71f2524c5c1a9911d7c51abf81930f93f7a6cae2fa8967c03d14fb"
                   },
                   "storage": [
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "AllocationRoot"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "member_count"
+                            },
+                            "val": {
+                              "u32": 3
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "root"
+                            },
+                            "val": {
+                              "bytes": "b6685cc5a525f2cc3920aa385d8d1fdc988186e631a7fce3854fcd6034cf78ab"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "total_share_bps"
+                            },
+                            "val": {
+                              "u32": 9999
+                            }
+                          }
+                        ]
+                      }
+                    },
                     {
                       "key": {
                         "vec": [
@@ -1081,6 +1241,69 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "DepartedMembers"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "map": [
+                              {
+                                "key": {
+                                  "symbol": "departed_at"
+                                },
+                                "val": {
+                                  "u64": "0"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "estate_wallet"
+                                },
+                                "val": "void"
+                              },
+                              {
+                                "key": {
+                                  "symbol": "member_hash"
+                                },
+                                "val": {
+                                  "bytes": "0202020202020202020202020202020202020202020202020202020202020202"
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "resolved"
+                                },
+                                "val": {
+                                  "bool": false
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "share_bps"
+                                },
+                                "val": {
+                                  "u32": 3333
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "voluntary"
+                                },
+                                "val": {
+                                  "bool": false
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "PayoutTerms"
                           }
                         ]
@@ -1122,7 +1345,7 @@
                             "val": {
                               "vec": [
                                 {
-                                  "symbol": "OptInDirect"
+                                  "symbol": "MemberClaims"
                                 }
                               ]
                             }
@@ -1146,6 +1369,29 @@
           "ext": "v0"
         },
         "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
+              "key": "ledger_key_contract_instance",
+              "durability": "persistent",
+              "val": {
+                "contract_instance": {
+                  "executable": {
+                    "wasm": "c0bf4734b7b89ce00220f297d53720561eb344cb54a91b6a54fed4ea78ee63c3"
+                  },
+                  "storage": null
+                }
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
       },
       {
         "entry": {
@@ -1390,6 +1636,20 @@
               "ext": "v0",
               "hash": "a41146d7d116b29faf18d228425fa97194e16df1d4f3e5d4f51c58ca557fcc6d",
               "code": "746573745f636f6e74726163745f666f725f636f6e74726163745f69645f4341414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414144324b4d"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_code": {
+              "ext": "v0",
+              "hash": "c0bf4734b7b89ce00220f297d53720561eb344cb54a91b6a54fed4ea78ee63c3",
+              "code": "746573745f636f6e74726163745f666f725f636f6e74726163745f69645f4341414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414156415835"
             }
           },
           "ext": "v0"

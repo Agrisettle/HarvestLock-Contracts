@@ -1748,46 +1748,31 @@ bytes, all code sections identical), and that copy is what ran on testnet. Movin
 long `///` text to `//` remains the real fix. `scripts/deploy.sh` and
 `scripts/e2e.sh` still upload the full build.
 
-## Session 2026-12-19 — member payouts: Merkle allocation, Rung 2/3, wallet binding, rounding (#376–#379)
+## Session 2026-12-19 — Rung 3, the rung as a term, rounding disclosure (#376–#379)
 
-- **#376**: `set_allocation_root(root, member_count, total_share_bps)` commits the
-  allocation as an RFC 9162 Merkle root over domain-separated leaves
-  (`0x00 || "harvestlock.allocation.v1" || member_hash || share_bps_be`), up to
-  100,000 members. Pure code in `contracts/escrow/src/allocation.rs`; spec in
-  `docs/allocation-merkle.md`. `set_allocation` is **kept** (small on-chain-readable
-  lists); the two are mutually exclusive. TS reference implementation in
-  `tools/allocation-merkle`, golden fixtures in
-  `contracts/escrow/tests/fixtures/allocation-merkle/` checked by both languages.
-- **#377**: floor per member, remainder to the cooperative, disclosed by
-  `allocation_remainder` — PRD §16.3's own policy, and the only one computable
-  per claim against a root (Hamilton needs every member's fraction at once).
-  Justification and worked numbers: `docs/allocation-rounding.md`; property
-  tests in `tests/allocation_rounding.rs`.
-- **#378**: `payout_rung` / `coop_margin_bps` in `CommitmentTerms`, fixed at
-  `initialize`; view schema 3 → 4. Rungs 2/3: `settle` pays the cooperative its
-  margin + the unallocated part and reserves the rest; members are paid by
-  permissionless `claim_member_payout`, one per call (pushing 1,000 transfers from
-  `settle` would blow the per-transaction entry limit). Tests:
-  `tests/member_payouts.rs`.
-- **#379**: `bind_member_wallet` needs the wallet's and the cooperative's auth;
-  re-binding the same plus `wallet_rebind_cooldown_secs`. Stores only the salted
-  hash, the wallet and `bound_at`.
+Built on #519's Rung 2 (#388–#391), not beside it: its root, leaf encoding,
+pool and claims are unchanged. What #376–#379 added on top, and the calls a
+reviewer may question:
 
-Decisions a reviewer may question, deliberately made:
-- Advances stay with the cooperative in every rung; only `settle` routes per
-  member. Other terminal paths (defaults, disputes, splits) still pay the
-  cooperative a lump sum.
-- Routing is fixed at settlement: binding is refused after `Delivered`.
-- A yield strategy is refused in Rungs 2/3 (`YieldWithDirectPayouts`), and a
-  direct rung cannot `lock` without an allocation (`AllocationRequired`).
-- A receivable assignment (#432) applies to the cooperative's legs only
-  (margin, unallocated, unbound members' fallbacks, remainder), never to a
-  member's own payout.
-
-**Size.** Release WASM 267,569 bytes (main at this branch's base: 248,904). With
-`scripts/strip-spec-docs.mjs`: 140,093 (main: 129,384) — **over the 131,072
-network limit** that main was 1,688 bytes under. +7 KB code, +2.5 KB spec types,
-+1 KB data. The member-payout surface cannot ship on testnet until the
-contract is slimmed or split (e.g. moving views or the dispute/arbitration
-surface into a companion contract); `wasm_size.baseline` (129,775) was already
-stale on main and is left as is.
+- **#378**: `payout_rung` / `coop_margin_bps` / `wallet_rebind_cooldown_secs`
+  in `CommitmentTerms`, view schema 4. The rung is now a term the buyer signs:
+  `set_allocation_root` refuses Rung 1 and Rungs 2/3 cannot `lock` without a
+  root. #519's Rung 2 tests now initialize with `MemberClaims` (`rung2_world`).
+  Rung 3: margin to the cooperative at `settle`, pool = payment − margin,
+  `push_shares` with leaves + proofs (the contract never sees wallets, so the
+  spec's `PushCursor` could not exist). Page cap 20 from measurement.
+- **#379**: `bind_member_wallet` is the push opt-in, not a route — §6 ("the
+  wallet is in the leaf") still holds; a push pays only a leaf whose own
+  wallet is the bound one.
+- **Fallback** (#378): a member with no wallet is a leaf whose wallet is the
+  cooperative's address, visible to the buyer at `Draft`; pushes pay it with
+  `share_to_cooperative`.
+- **#377**: `sweep_member_pool` emits `allocation_remainder`; policy and the
+  Hamilton comparison in `transparency-ladder.md` §14, worked example in
+  `0003-lifecycle-narrative.md` §13.
+- **#376**: the root itself was #519's; added golden fixtures (TS writes, both
+  languages check), 1,000-member proof tests and the cost comparison in
+  `gas-costs.md`. `set_allocation` stays (ladder §4), so on-chain claims stay
+  capped at 200 members.
+- Also fixed what was red on `main`: `docs/0002-interface-spec.md` had no
+  sections for #519's functions (the "auth doc comments" CI job).

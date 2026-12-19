@@ -1,41 +1,47 @@
 {
-  "format": "harvestlock.allocation.v1",
+  "format": "sha256(0x00 || member_hash || be32(share_bps) || xdr(wallet)); node sha256(0x01 || lo || hi)",
   "member_count": 3,
   "total_share_bps": 10000,
   "members": [
     {
       "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
-      "share_bps": 3334
+      "share_bps": 3334,
+      "wallet": "GD53E7OYAVMKNJKTUGWGBAPXCEHKU2ZBT2WWC57WKD2L34KSQ5PDDR4Y",
+      "leaf": "0dd4e6db8b02ed7c33daae63b4c0ba34d001bc000af7f5846bd0556baa459fba"
     },
     {
       "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
-      "share_bps": 3333
+      "share_bps": 3333,
+      "wallet": "GC3Y4L32XBFFVQFGQ3DCJE7YUZC5IZJGCGWW262SZQCFV4U5UM6AE4S4",
+      "leaf": "a1669fbfa962833a10f991f61a5965bf5e1b49e087e09ff44b582daa7e75b7e4"
     },
     {
       "member_hash": "0940830706f613fbc9dfbf14f21bd7d69470b69316af685dcd44069d3b244997",
-      "share_bps": 3333
+      "share_bps": 3333,
+      "wallet": "GA2ZNS74V2UOQ7XWA2BGTRKSVWGUQ72AESCV7XHUIUDQPVRLVKVPL74H",
+      "leaf": "18ea77b3d1ea9f8462799c06171ffcb88635d6b0e74ae5587459f92e70584a54"
     }
   ],
-  "root": "e7522063c3f67d2ddf839b786d14e4c71a7e1f7486d3bf8b96a781ab0137c2ce",
+  "root": "a8b95fc730bcf97d341447ea246d53656c3d5de302563e45e1b19a21fa85369e",
   "proofs": [
     {
-      "index": 0,
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
       "proof": [
-        "6b89e194e01b4a6517334b22f23d0e4e5b378186c2bb32c2ac045f22d32f5353",
-        "7f91672658a080c35d8885fc7d284859f0d2805dc541ffd230f0ae691db869e0"
+        "18ea77b3d1ea9f8462799c06171ffcb88635d6b0e74ae5587459f92e70584a54",
+        "a1669fbfa962833a10f991f61a5965bf5e1b49e087e09ff44b582daa7e75b7e4"
       ]
     },
     {
-      "index": 1,
+      "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
       "proof": [
-        "40aac29325f3891a7a1a2126ec3c50628ad03fda7c8ace0145c12634d17ada73",
-        "7f91672658a080c35d8885fc7d284859f0d2805dc541ffd230f0ae691db869e0"
+        "821dc6299b0263cead6fb012a8e4957a42b3200b43d652a0370a332aa931a9c9"
       ]
     },
     {
-      "index": 2,
+      "member_hash": "0940830706f613fbc9dfbf14f21bd7d69470b69316af685dcd44069d3b244997",
       "proof": [
-        "a27cdc5ccc661f77d2280b668d713c04567e64306e44a9a66562d2cff053722b"
+        "0dd4e6db8b02ed7c33daae63b4c0ba34d001bc000af7f5846bd0556baa459fba",
+        "a1669fbfa962833a10f991f61a5965bf5e1b49e087e09ff44b582daa7e75b7e4"
       ]
     }
   ]

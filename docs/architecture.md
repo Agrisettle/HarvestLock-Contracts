@@ -344,6 +344,18 @@ so does the shared code entry.
 → [`tools/ttl-keeper`](../tools/ttl-keeper/README.md),
 [`storage-ttl.md`](./storage-ttl.md).
 
+## Where the allocation ladder goes next
+
+The allocation arrow above is Transparency Ladder **Rung 1**: the member
+entitlement record is on chain and readable, and `settle` still pays the
+cooperative one lump sum. Rungs 2 and 3 — the member pulling their own share
+against a committed Merkle root, and the contract pushing to bound wallets —
+are specified in
+[`transparency-ladder.md`](./transparency-ladder.md) before any of it is built,
+because the ladder spans this contract, the API and three frontends. Read that
+document before adding anything to the allocation path; every Rung 2/3
+implementation issue references a section of it.
+
 ## Keeping this page honest
 
 - A new component that talks to the escrow, or a new route in `api/src/stellar/`

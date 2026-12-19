@@ -136,27 +136,6 @@ The comment above each affected event in `contracts/escrow/src/lib.rs`
 points back to this section, so the next event author sees the measurement
 before choosing a format.
 
-### Member-level payout events (#383)
-
-Measured by `member_payout_event_costs_are_measured_and_bounded` in
-[`tests/event_cost.rs`](../contracts/escrow/tests/event_cost.rs), each
-published from its own top-level call so the host meters it as on chain. All
-use the `map` format, per the rule above.
-
-| Event | Data fields | Event bytes | CPU instructions | Memory bytes |
-| --- | --- | ---: | ---: | ---: |
-| `MemberPaid` | `amount`, `wallet` | 216 | 16,859 | 6,375 |
-| `MemberPaidViaCooperative` | `amount` | 176 | 16,796 | 6,351 |
-| `MemberShareClaimed` | `amount`, `index` | 192 | 16,800 | 6,368 |
-| `MemberShareRedirected` | `amount`, `policy`, `recipient` | 276 | 17,898 | 6,515 |
-| `MemberShareSwept` | `amount` | 168 | 16,791 | 6,342 |
-
-Each carries the 32-byte `member_hash` as a topic, which is most of its size.
-A claim publishes two of them, `MemberShareClaimed` plus its destination
-event, so a claim's member events cost 368 to 468 bytes. The test fails if
-any one of them passes 320 bytes, which leaves room for an address encoding
-change but not for a new field.
-
 ## Offline regression baseline — `contracts/escrow/tests/budget.rs` (#222)
 
 Everything recorded in this document needs a live RPC and a deployed
@@ -165,7 +144,7 @@ instance, so none of it runs in CI. The hermetic half is
 which runs inside the ordinary `cargo test` job with no network, no funded
 account and no deploy.
 
-It drives **every exported method** to a state where the call genuinely
+It drives **all 34 exported methods** to a state where the call genuinely
 succeeds (a rejected call is a cheaper, different code path), then meters
 exactly one call per method, with `env.cost_estimate().budget()` reset
 immediately before it so scenario setup cannot leak into the figure:
@@ -216,46 +195,98 @@ removing or renaming one leaves a snapshot entry that has no measurement, which
 fails too. The suite disables Soroban's `test_snapshots/*.json` capture for its
 envs, so this baseline does not add 34 footprint artifacts per run.
 
-### Allocation as a Merkle root vs the stored `Vec` (#376)
+### Member payouts: the allocation root against the stored list (#376–#379)
 
-Same harness, same 200-member allocation (50 bps each), measured both ways
-(`set_allocation_200` / `claim_member_payout_list_200` against
-`set_allocation_root` / `claim_member_payout` in
-[`budget.snapshot`](../contracts/escrow/budget.snapshot)):
+Same harness, every scene at the largest allocation `set_allocation` records
+(200 members of 50 bps). Figures from
+[`budget.snapshot`](../contracts/escrow/budget.snapshot):
 
-| Operation | `Vec` (`set_allocation`) | Merkle root (`set_allocation_root`) | Root vs `Vec` |
+| Call | CPU insns | Write entries | Write bytes |
 | --- | ---: | ---: | ---: |
-| commit 200 members — CPU insns | 1,535,410 | 362,495 | −76% |
-| commit 200 members — write bytes | 20,172 | 2,288 | −89% |
-| read the commitment back — CPU insns | 1,591,685 (`get_allocation`) | 266,696 (`get_allocation_root`) | −83% |
-| pay member #0 at settlement — CPU insns | 2,064,558 (whole list loaded) | 884,335 (8-hash proof) | −57% |
-| largest allocation accepted | 200 (`MAX_ALLOCATION_MEMBERS`) | 100,000 (`MAX_ALLOCATION_ROOT_MEMBERS`) | 500× |
+| `set_allocation` — the stored list (`set_allocation_200`) | 1,535,410 | 2 | 20,172 |
+| `set_allocation_root` — the root, on top of the list | 1,907,624 | 2 | 2,576 |
+| `settle`, Rung 1 (no root) | 700,842 | 3 | 2,552 |
+| `settle`, Rung 2 (`settle_member_pool`) | 1,374,160 | 1 | 2,760 |
+| `settle`, Rung 3 (`settle_direct`) | 1,601,554 | 3 | 3,212 |
+| `claim_share`, one member | 1,603,947 | 5 | 3,420 |
+| `push_shares`, one member | 1,724,697 | 4 | 3,352 |
+| `push_shares`, a full page of 20 (`push_shares_page`) | 12,636,853 | 42 | 10,268 |
+| `sweep_member_pool` | 2,187,017 | 3 | 3,056 |
+| `bind_member_wallet` | 1,116,828 | 3 | 368 |
 
-How each side scales with the member count *N*:
+How to read it:
 
-- **Commit.** The `Vec` write grows linearly (~100 bytes of ledger entry per
-  member) and is capped at 200; the root write is a constant 32-byte hash plus
-  two counters, whatever *N* is — committing 1,000 or 100,000 members costs
-  what committing 200 does.
-- **Claim.** With a `Vec`, every claim loads the whole list to find one
-  member, so each of the *N* claims is O(*N*) and the distribution is
-  O(*N*²) in reads. With a root, a claim hashes one leaf and its RFC 9162
-  audit path: ⌈log₂ *N*⌉ + 1 SHA-256 calls (9 at 200 members, 11 at 1,000,
-  18 at 100,000) and a fixed footprint (the paid-bitmap word, the member's
-  wallet entry, the state record).
-- **What the `Vec` buys.** The member list is readable on chain
-  (`get_allocation`), which a root deliberately is not — only the members
-  claimed so far are revealed, one at a time. That is why `set_allocation`
-  is kept, not deprecated: it remains the simple choice for a small Rung 1
-  cooperative that wants the list on chain. The two are mutually exclusive on
-  one commitment ([allocation-merkle.md](./allocation-merkle.md)).
+- **The root does not replace the list.** `transparency-ladder.md` §4 keeps
+  `set_allocation` as the readable record and commits the root alongside it,
+  so a Rung 2/3 commitment pays for both: the list's 20 KB write plus a
+  2.5 KB root entry. `set_allocation_root` also reads the list once, to copy
+  `member_count` and `total_share_bps`. What the root buys is not a cheaper
+  commit but a payout that never loads the list: a claim or a push walks one
+  proof of ⌈log₂ n⌉ hashes (8 at 200 members, 10 at 1,000), and its cost does
+  not grow with the cooperative.
+- **Paying 200 members from the list inside `settle` is not an option.** Each
+  payment is a token transfer and a write; 200 of them in one invocation is
+  past the 200-write-entry limit below before counting anything else, and
+  would make settlement — the one call that must always land — scale with
+  cooperative size (`transparency-ladder.md` §3). Pull, and Rung 3's paged
+  push, spread the same work over calls that each stay small.
+- **A push page spreads the fixed cost of a call over 20 members.** Each
+  entry after the first adds about 0.57M instructions, 3 reads and 2 writes; 20
+  entries use about 3% of the 400M instruction limit and a fifth of the
+  write entries. That is why `MAX_PUSH_SHARES` is 20: comfortably inside the
+  limits even allowing for native metering understating WASM cost.
+- **The sweep reads the list once** to disclose the rounding remainder
+  (`AllocationRemainder`, #377): about 1.1M instructions over
+  `get_member_pool` in the same scene, paid once per commitment.
+- **Scene overhead.** Calls that load the commitment in these 200-member
+  scenes start from about 1M instructions (`get_member_pool` 1,055,283)
+  against 171,615 for `has_claimed`, which loads nothing else; compare rows
+  with each other, not with the two-member scenes above.
 
-`settle` itself costs 814,431 CPU insns in a direct rung against 700,377 in
-Rung 1 (+16%): one extra instance write (the `MemberPayouts` state) and the
-`member_payouts_opened` event. The members' transfers move to the
-permissionless `claim_member_payout`, one per member, because pushing 1,000
-transfers from one `settle` call would exceed the per-transaction
-ledger-entry limit (see the next section's limits table).
+### The member lifecycle (#380–#383)
+
+Same 200-member scenes:
+
+| Call | CPU insns | Read entries | Write entries | Write bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `amend_allocation` — a new 200-member list and root | 2,925,564 | 7 | 4 | 22,796 |
+| `mark_member_departed` — after settlement, paid at once | 2,383,461 | 11 | 6 | 3,752 |
+| `settle` with 20 departures under `RedistributeProRata` (`settle_with_departures`) | 2,331,829 | 5 | 1 | 7,052 |
+| `sweep_unclaimed_member_shares` — the transfer plus a page of 20 `MemberShareSwept` | 11,231,050 | 26 | 3 | 7,388 |
+
+- **An amendment rewrites the list**, so it costs what `set_allocation` does
+  plus the root entry; it is a rare, two-signature call.
+- **Departures are bounded at 20** (`MAX_DEPARTED_MEMBERS`) because `settle`
+  resolves all of them, each at most a transfer and an event; at 20 that is
+  well inside the per-transaction limits, and settlement stays the call that
+  always lands.
+- **A sweep page reads 20 claimed markers** and emits 20 events of 168 bytes
+  each (3,360 bytes, a fifth of the 16,384-byte event budget), which is why
+  `MAX_SWEEP_DISCLOSURES` is 20 and a 200-member allocation is disclosed in
+  ten calls.
+- **The two new terms cost every Rung 2/3 call about 1–2% CPU** and 112
+  bytes of instance writes: `PayoutTerms` carries `departed_member_policy`
+  and `member_claim_window_secs`, and the instance entry is loaded and
+  re-rented by every call. A Rung 1 commitment with default terms stores no
+  `PayoutTerms` and pays nothing extra.
+
+Event sizes (`tests/event_cost.rs`, `member_event_costs_are_measured_and_bounded`;
+each bounded at 320 bytes so a future field cannot quietly grow it):
+
+| Event | Bytes |
+| --- | ---: |
+| `ShareClaimed` (the issue's `MemberShareClaimed`) | 248 |
+| `SharePushed` (the issue's `MemberPaid`) | 200 |
+| `ShareToCooperative` | 168 |
+| `MemberShareRedirected` | 256 |
+| `MemberShareSwept` | 168 |
+| `MemberDeparted` | 228 |
+| `AllocationAmended` | 212 |
+
+Proof verification against the root is also checked off chain at 1,000
+members (`tests/member_payouts.rs`, `tests/allocation_merkle_fixtures.rs`).
+On chain the allocation stays capped at `MAX_ALLOCATION_MEMBERS` (200)
+because the root is committed alongside the list.
 
 ---
 

@@ -181,7 +181,6 @@ impl Terms {
         self
     }
 
-    /// Optional lifetime (seconds) for an unlocked `Draft` commitment (#454).
     /// The transparency-ladder rung, Rung 3 margin and wallet re-binding
     /// cooldown (#378, #379).
     pub fn payout(
@@ -196,8 +195,8 @@ impl Terms {
         self
     }
 
-    /// The departed-member policy and member claim window (#381, #382).
-    pub fn member_lifecycle(
+    /// The departed-member policy (#381) and member claim window (#382).
+    pub fn members(
         mut self,
         departed_member_policy: DepartedMemberPolicy,
         member_claim_window_secs: u64,
@@ -207,6 +206,7 @@ impl Terms {
         self
     }
 
+    /// Optional lifetime (seconds) for an unlocked `Draft` commitment (#454).
     pub fn draft_expiry_secs(mut self, draft_expiry_secs: u64) -> Self {
         self.draft_expiry_secs = draft_expiry_secs;
         self
@@ -634,4 +634,71 @@ impl World {
         self.drive_to_remainder_funded();
         self.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
     }
+}
+
+// The integration suites link this module without `cfg(test)`, where the
+// crate root has no `std`; the tree builder below needs a growable vector.
+extern crate std;
+
+/// One member of a Rung 2/3 allocation as the cooperative's off-chain list
+/// holds them: the three values its leaf commits to (#376,
+/// `docs/transparency-ladder.md` §5).
+#[derive(Clone)]
+pub struct MemberLeaf {
+    pub member_hash: BytesN<32>,
+    pub share_bps: u32,
+    pub wallet: Address,
+}
+
+/// Build the allocation tree over `leaves` exactly as
+/// `examples/ts/member-claim/merkle.ts` does — leaves sorted ascending, pairs
+/// hashed with [`crate::allocation_node`], an odd node promoted — and return
+/// the root plus each leaf's bottom-up proof, in `leaves`' order.
+///
+/// Written independently of the contract's verifier
+/// ([`crate::allocation_root_from_proof`]), so the two agreeing means
+/// something.
+pub fn allocation_tree(
+    env: &Env,
+    leaves: &[MemberLeaf],
+) -> (BytesN<32>, std::vec::Vec<soroban_sdk::Vec<BytesN<32>>>) {
+    assert!(!leaves.is_empty(), "an allocation tree needs a member");
+    let mut indexed: std::vec::Vec<(usize, BytesN<32>)> = leaves
+        .iter()
+        .map(|l| crate::allocation_leaf(env, &l.member_hash, l.share_bps, &l.wallet))
+        .enumerate()
+        .collect();
+    indexed.sort_by_key(|(_, h)| h.to_array());
+    let order: std::vec::Vec<usize> = indexed.iter().map(|(i, _)| *i).collect();
+    let mut level: std::vec::Vec<BytesN<32>> = indexed.into_iter().map(|(_, h)| h).collect();
+    let mut paths: std::vec::Vec<std::vec::Vec<BytesN<32>>> =
+        (0..level.len()).map(|_| std::vec::Vec::new()).collect();
+    let mut positions: std::vec::Vec<usize> = (0..level.len()).collect();
+    while level.len() > 1 {
+        let next: std::vec::Vec<BytesN<32>> = level
+            .chunks(2)
+            .map(|pair| match pair {
+                [a, b] => crate::allocation_node(env, a, b),
+                [a] => a.clone(),
+                _ => unreachable!(),
+            })
+            .collect();
+        for (leaf, pos) in positions.iter_mut().enumerate() {
+            let sibling = if *pos % 2 == 0 { *pos + 1 } else { *pos - 1 };
+            if sibling < level.len() {
+                paths[leaf].push(level[sibling].clone());
+            }
+            *pos /= 2;
+        }
+        level = next;
+    }
+    let mut proofs: std::vec::Vec<soroban_sdk::Vec<BytesN<32>>> = (0..leaves.len())
+        .map(|_| soroban_sdk::Vec::new(env))
+        .collect();
+    for (sorted, original) in order.iter().enumerate() {
+        for h in &paths[sorted] {
+            proofs[*original].push_back(h.clone());
+        }
+    }
+    (level[0].clone(), proofs)
 }

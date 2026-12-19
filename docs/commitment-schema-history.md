@@ -567,108 +567,112 @@ once by `initialize`.
 `get_price_index_base`, `claim_all_open_tranches`. `initialize` gains `meta`
 and `price_index_config` arguments.
 
-## 15. Next unreleased — member payouts (#376–#379), view schema 4
+## 15. Next unreleased — member pool and the transparency ladder (#376–#379, #388–#391), view schema 4
 
 **WASM:** not uploaded yet. Adds to §14's shape; the next upload records its
 hash and version label here and in CHANGELOG.
 
-**`Commitment` — unchanged** (34 fields). The new terms are stored apart from
-it, so `get_commitment` returns the same shape and no old reader breaks.
+**`Commitment` — unchanged** (34 fields). Everything below is stored apart
+from it, so `get_commitment` returns the same shape and no old reader breaks.
 
 **`CommitmentTerms` (the `initialize` argument and `CommitmentView.terms`) —
-3 fields added:**
+3 fields added (#378, #379):**
 
 | field | type | meaning |
 | --- | --- | --- |
-| `payout_rung` | `PayoutRung` | PRD §4.9 transparency rung, fixed at `initialize` |
+| `payout_rung` | `PayoutRung` | transparency-ladder rung, fixed at `initialize` |
 | `coop_margin_bps` | `u32` | the cooperative's Rung 3 margin, `0..=10_000`; `0` in Rungs 1 and 2 |
 | `wallet_rebind_cooldown_secs` | `u64` | minimum time between two bindings of one member's wallet; `0` = none |
 
-`PayoutRung` is a unit enum (`ScVec([Symbol])` on the wire):
-`Transparent` (Rung 1), `OptInDirect` (Rung 2), `DirectByDefault` (Rung 3).
+`PayoutRung` is a unit enum (`ScVec([Symbol])` on the wire): `Transparent`
+(Rung 1), `MemberClaims` (Rung 2), `DirectByDefault` (Rung 3).
 
-**Read view:** `CommitmentView` schema version bumped `3` → `4`. A
-commitment initialized without the new terms reads `Transparent`, `0`, `0`
-— the exact behaviour every version-3 commitment has, so a version-3 reader
-loses nothing but the new fields. An `initialize` caller built against the
-version-3 `CommitmentTerms` must add the three fields (Soroban decodes a
-missing non-`Option` key as an error, §0 rule 2).
+**Read view:** `CommitmentView` schema version bumped `3` → `4`. A commitment
+initialized without the new terms reads `Transparent`, `0`, `0` — the Rung 1
+behaviour every version-3 commitment without a root has. An `initialize`
+caller built against the version-3 `CommitmentTerms` must add the three
+fields (Soroban decodes a missing non-`Option` key as an error, §0 rule 2).
 
-**New stored types (persistent/instance storage, not `Commitment` fields):**
+**New stored entries (not `Commitment` fields):**
 
-| key | type | fields | written by |
+| key | storage | type | written by |
 | --- | --- | --- | --- |
-| `DataKey::PayoutTerms` | `PayoutTerms` | `payout_rung`, `coop_margin_bps`, `wallet_rebind_cooldown_secs` | `initialize`, only when not Rung 1/0/0 |
-| `DataKey::AllocationRoot` | `AllocationRoot` | `root: BytesN<32>`, `member_count: u32`, `total_share_bps: u32` | `set_allocation_root` |
-| `DataKey::MemberWallet(member_hash)` | `MemberWallet` | `wallet: Address`, `bound_at: u64` | `bind_member_wallet` |
-| `DataKey::MemberPayouts` | `MemberPayouts` | `members_pool`, `members_reserve`, `paid`, `members_paid`, `shares_paid_bps`, `member_count`, `total_share_bps` | `settle` in Rungs 2/3 |
-| `DataKey::MemberPaid(word)` | `u128` | bitmask of paid positions `128·word … 128·word+127` | `claim_member_payout` |
+| `DataKey::MemberRegistry` | instance | `Address` | `set_member_registry` (#391) |
+| `DataKey::AllocationRoot` | instance | `AllocationCommitment { root, member_count, total_share_bps }` | `set_allocation_root` (#388) |
+| `DataKey::MemberPoolFunded` | instance | `i128` | `settle` in Rungs 2/3 |
+| `DataKey::MemberPool` | instance | `MemberPool { remaining, claim_deadline, claimed_count }` | `settle`; removed by `sweep_member_pool` |
+| `DataKey::MemberClaimed(member_hash)` | persistent | `bool` | `claim_share`, `push_shares` |
+| `DataKey::PayoutTerms` | instance | `PayoutTerms { payout_rung, coop_margin_bps, wallet_rebind_cooldown_secs }` | `initialize`, only when not the Rung 1 defaults (#378) |
+| `DataKey::MemberWallet(member_hash)` | persistent | `MemberWallet { wallet, bound_at }` | `bind_member_wallet` (#379) |
 
-**Error — 9 added:** `InvalidCoopMargin=108`, `DirectPayoutsDisabled=109`,
-`WalletRebindTooSoon=110`, `InvalidMemberWallet=111`,
-`InvalidAllocationProof=112`, `MemberAlreadyPaid=113`,
-`MemberPayoutsNotOpen=114`, `AllocationRequired=115`,
-`YieldWithDirectPayouts=116`.
+**Error — 16 added:** `MemberRegistryAlreadySet=108`,
+`MemberRegistryNotSet=109`, `MemberAlreadyCommitted=110`,
+`MemberReleaseNotTerminal=111`, `AllocationRootAlreadySet=112`,
+`AllocationRootNotSet=113`, `InvalidProof=114`, `MemberAlreadyClaimed=115`,
+`ClaimWindowClosed=116`, `ClaimWindowOpen=117` (#388–#391);
+`InvalidCoopMargin=118`, `PayoutRungMismatch=119`,
+`AllocationRootRequired=120`, `WalletRebindTooSoon=121`,
+`InvalidMemberWallet=122`, `PushBatchTooLarge=123` (#378, #379).
 
-**Events added (6):** `AllocationRootCommitted`, `MemberWalletBound`,
-`MemberPayoutsOpened`, `MemberPaid`, `MemberPaidViaCooperative`,
-`AllocationRemainder` — see [events.md](./events.md).
+**Events added (8):** `allocation_root_set`, `member_pool_funded_event`,
+`share_claimed`, `member_pool_swept` (#388); `share_pushed`,
+`share_to_cooperative`, `member_wallet_bound`, `allocation_remainder`
+(#377–#379) — see [events.md](./events.md).
 
-**Functions added (6):** `set_allocation_root`, `get_allocation_root`,
-`bind_member_wallet`, `get_member_wallet`, `claim_member_payout`,
-`get_member_payouts`. `PayoutParty` gains `Member`; `AuthParty` gains
-`CooperativeAndMemberWallet` (in `available_actions`).
+**Functions added (14):** `set_allocation_root`, `get_allocation_root`,
+`get_member_pool`, `has_claimed`, `quote_share`, `claim_share`,
+`sweep_member_pool`, `set_member_registry`, `get_member_registry`,
+`consent_multi_commitment`, `release_members` (#388–#391); `push_shares`,
+`bind_member_wallet`, `get_member_wallet` (#378, #379).
 
-## 16. Next unreleased — member lifecycle (#380–#383), view schema 5
+## 16. Next unreleased — the member lifecycle (#380–#383), view schema 5
 
-**WASM:** not uploaded yet. Adds to §15's shape.
+**WASM:** not uploaded yet. Adds to §15's shape; the next upload records its
+hash and version label here and in CHANGELOG.
 
 **`Commitment` — unchanged** (34 fields).
 
-**`CommitmentTerms` — 2 fields added:**
+**`CommitmentTerms` (the `initialize` argument and `CommitmentView.terms`) —
+2 fields added (#381, #382):**
 
 | field | type | meaning |
 | --- | --- | --- |
-| `departed_member_policy` | `DepartedMemberPolicy` | where a departed or deceased member's share goes (#381); `ToCooperative` by default and the only value allowed in `Transparent` |
-| `member_claim_window_secs` | `u64` | how long members have to claim after `settle` before the unclaimed total can be swept (#382); `0` = no window; at most `MAX_MEMBER_CLAIM_WINDOW_SECS` (90 days); `0` in `Transparent` |
+| `departed_member_policy` | `DepartedMemberPolicy` | where a departed member's share goes, fixed at `initialize` |
+| `member_claim_window_secs` | `u64` | how long members may claim once the pool is funded; `0` = `claim_window_secs`; at most 90 days |
 
 `DepartedMemberPolicy` is a unit enum (`ScVec([Symbol])` on the wire):
-`ToEstate`, `ToCooperative`, `RedistributeProRata`.
+`ToCooperative`, `ToEstate`, `RedistributeProRata`. `PayoutTerms` gains the
+same two fields, and is now also stored when either differs from its
+default.
 
 **Read view:** `CommitmentView` schema version bumped `4` → `5`. A commitment
-initialized without the new terms reads `ToCooperative`, `0`, which is how a
-version-4 commitment pays members. An `initialize` caller built against the
-version-4 `CommitmentTerms` must add the two fields.
+initialized without the new terms reads `ToCooperative`, `0` — exactly how a
+version-4 commitment behaves. An `initialize` caller built against the
+version-4 `CommitmentTerms` must add the two fields (§0 rule 2). The factory's
+mirror `CommitmentTerms` and `DepartedMemberPolicy` change in step.
 
-**Stored types — extended and added:**
+**New stored entries (not `Commitment` fields):**
 
-| key | type | change | written by |
+| key | storage | type | written by |
 | --- | --- | --- | --- |
-| `DataKey::PayoutTerms` | `PayoutTerms` | + `departed_member_policy`, `member_claim_window_secs`; still stored only when any term differs from the default | `initialize` |
-| `DataKey::MemberPayouts` | `MemberPayouts` | + `claim_deadline: u64`, `swept: bool`, `redistribute_active_bps: u32` | `settle`, `claim_member_payout`, `sweep_unclaimed_member_shares` |
-| `DataKey::AllocationVersion` | `u32` | new; absent = `0` | `amend_allocation`, `amend_allocation_root` |
-| `DataKey::DepartedMember(member_hash)` | `DepartedMember` | new: `index`, `share_bps`, `estate_wallet: Option<Address>`, `voluntary`, `departed_at` | `mark_member_departed` |
-| `DataKey::DepartedShares` | `DepartedShares` | new: `members: u32`, `share_bps: u32` | `mark_member_departed` |
+| `DataKey::AllocationVersion` | instance | `u32` | `amend_allocation` (#380); absent = version 1 |
+| `DataKey::DepartedMembers` | instance | `Vec<DepartedMember { member_hash, share_bps, estate_wallet, voluntary, departed_at, resolved }>` | `mark_member_departed`, `settle` (#381); at most 20 |
+| `DataKey::SweepCursor` | instance | `u32` | `sweep_unclaimed_member_shares` (#382) |
 
-Both `PayoutTerms` and `MemberPayouts` first appear in §15, which is
-unreleased too, so no deployed instance holds the narrower shapes.
+**Error — 11 added:** `AllocationTotalChanged=124`,
+`AllocationHasDepartures=125`, `MemberAlreadyDeparted=126`,
+`InvalidEstateWallet=127`, `MemberConsentUnverifiable=128`,
+`InvalidMemberClaimWindow=129`, `RedistributionFixed=130`,
+`MemberNotInAllocation=131`, `AmendmentRootRequired=132`,
+`TooManyDepartedMembers=133`, `NothingToSweep=134`.
 
-**Error — 11 added:** `AllocationTotalChanged=117`,
-`AllocationHasDepartures=118`, `MemberAlreadyDeparted=119`,
-`InvalidEstateWallet=120`, `MemberWalletRequired=121`,
-`InvalidMemberClaimTerms=122`, `ClaimWindowClosed=123`,
-`ClaimWindowOpen=124`, `MemberSharesSwept=125`, `NothingToSweep=126`,
-`RedistributionFixed=127`.
+**Events added (4):** `allocation_amended` (#380), `member_departed`,
+`member_share_redirected` (#381), `member_share_swept` (#382) — see
+[events.md](./events.md).
 
-**Events added (7):** `AllocationAmended`, `MemberDeparted`,
-`MemberShareClaimed`, `MemberShareRedirected`, `MemberShareSwept`,
-`UnclaimedSharesSwept` (and the policy enum inside `MemberShareRedirected`)
-— see [events.md](./events.md). `claim_member_payout` now emits
-`MemberShareClaimed` before its destination event.
-
-**Functions added (6):** `amend_allocation`, `amend_allocation_root`,
-`get_allocation_version`, `mark_member_departed`, `get_departed_member`,
-`sweep_unclaimed_member_shares`.
+**Functions added (5):** `amend_allocation`, `get_allocation_version`
+(#380); `mark_member_departed`, `get_departed_members` (#381);
+`sweep_unclaimed_member_shares` (#382).
 
 ## 17. Maintaining this file
 

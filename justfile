@@ -25,7 +25,7 @@ coverage_min_lines := "70"
 coverage_min_diff := "90"
 
 # Run the CI checks that do not need network access.
-ci: fmt test coverage model-test econ-sim-test permissionless-release-review deadline-boundary address-equality oracle-fault-injection snapshot-replay window-overflow build repro error-discriminants auth-docs
+ci: fmt test coverage model-test econ-sim-test permissionless-release-review deadline-boundary address-equality oracle-fault-injection snapshot-replay window-overflow build repro error-discriminants auth-docs member-claim-test
 
 # CI job "cargo test" -> "Check Rust formatting".
 fmt:
@@ -136,6 +136,20 @@ error-discriminants:
 # CI job "auth doc comments".
 auth-docs:
     bash .github/scripts/check_auth_docs.sh
+
+# The member-claim example's offline tests (#389): the Merkle tree builder and
+# the cross-language leaf vector it shares with
+# `contracts/escrow/src/test.rs::allocation_leaf_cross_language_vector`. Needs
+# Node 20+ and one `npm install` in the example directory; no network and no
+# chain, which is why it can sit next to the other offline checks.
+member-claim-test:
+    cd examples/ts/member-claim && npm test
+
+# The member-claim example against a running network (#389). Not part of `ci`:
+# it needs the quickstart container, a deployed Rung 2 commitment and a funded
+# member key. See examples/ts/member-claim/README.md for the variables.
+member-claim-e2e:
+    cd examples/ts/member-claim && npm start
 
 # CI job "mutation testing (changed lines)". Mirrors the PR-only job: mutate only the Rust lines this branch changes relative to `base`. Needs network to install cargo-mutants, hence outside `ci`.
 mutants-diff base="main":
