@@ -209,6 +209,34 @@ remaining handling is operational:
    "nobody ever touches a live deal for longer than the network's
    maximum instance lifetime", which prevention step 1 bounds.
 
+## The member claim window (#382)
+
+Unclaimed member shares live in the escrow's token balance, but the record of
+who is owed what lives in this contract's entries: the instance entry
+(`DataKey::MemberPayouts`, `PayoutTerms`, `DepartedShares`, the allocation
+root) and three kinds of persistent entry (`DataKey::Allocation` for a stored
+list, the `MemberPaid(n)` bitmap words, and `MemberWallet` / `DepartedMember`
+per member). If those were archived during the window, a member could not
+claim and the sweep could not run. The strategy:
+
+| Entry | How it is kept alive through the window |
+|---|---|
+| Instance entry (`MemberPayouts`, `PayoutTerms`, `DepartedShares`, `AllocationRoot`) | `settle` extends it to the network `max_ttl` when it opens a claim window, and every later call re-rents it through `load()` as before. |
+| `DataKey::Allocation` (stored list) | Re-rented with the instance by `bump_allocation_ttl` on every `load()`. |
+| `MemberPaid(n)` bitmap words | Extended to `max_ttl` when written by a claim; an unwritten word reads as "unpaid", so an archived-and-never-written word cannot strand anyone. |
+| `MemberWallet`, `DepartedMember` | Extended to `max_ttl` when written. A wallet bound long before settlement could age out; a claim then pays the cooperative instead (the documented no-wallet fallback), never nobody. |
+
+`member_claim_window_secs` is capped at `MAX_MEMBER_CLAIM_WINDOW_SECS` (90
+days) at `initialize`, well inside the network's maximum entry lifetime, so
+the extension `settle` gives the instance on its own outlives the deadline
+even if nobody calls the contract during the window. The sweep itself is
+permissionless, so the cooperative, the API or any keeper can close the
+window as soon as it lapses; until someone does, members who missed the
+deadline still cannot claim (`ClaimWindowClosed`), and the shares wait,
+recoverable, for the sweep. A commitment with no window (`0`) keeps today's
+behaviour: claims never close and the instance needs keeping alive for as
+long as anyone may still claim, as described above.
+
 ## What the failed-transaction case costs
 
 `extend_ttl` from `load()` runs before guards can still reject (e.g.

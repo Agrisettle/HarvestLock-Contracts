@@ -619,7 +619,58 @@ missing non-`Option` key as an error, §0 rule 2).
 `get_member_payouts`. `PayoutParty` gains `Member`; `AuthParty` gains
 `CooperativeAndMemberWallet` (in `available_actions`).
 
-## 16. Maintaining this file
+## 16. Next unreleased — member lifecycle (#380–#383), view schema 5
+
+**WASM:** not uploaded yet. Adds to §15's shape.
+
+**`Commitment` — unchanged** (34 fields).
+
+**`CommitmentTerms` — 2 fields added:**
+
+| field | type | meaning |
+| --- | --- | --- |
+| `departed_member_policy` | `DepartedMemberPolicy` | where a departed or deceased member's share goes (#381); `ToCooperative` by default and the only value allowed in `Transparent` |
+| `member_claim_window_secs` | `u64` | how long members have to claim after `settle` before the unclaimed total can be swept (#382); `0` = no window; at most `MAX_MEMBER_CLAIM_WINDOW_SECS` (90 days); `0` in `Transparent` |
+
+`DepartedMemberPolicy` is a unit enum (`ScVec([Symbol])` on the wire):
+`ToEstate`, `ToCooperative`, `RedistributeProRata`.
+
+**Read view:** `CommitmentView` schema version bumped `4` → `5`. A commitment
+initialized without the new terms reads `ToCooperative`, `0`, which is how a
+version-4 commitment pays members. An `initialize` caller built against the
+version-4 `CommitmentTerms` must add the two fields.
+
+**Stored types — extended and added:**
+
+| key | type | change | written by |
+| --- | --- | --- | --- |
+| `DataKey::PayoutTerms` | `PayoutTerms` | + `departed_member_policy`, `member_claim_window_secs`; still stored only when any term differs from the default | `initialize` |
+| `DataKey::MemberPayouts` | `MemberPayouts` | + `claim_deadline: u64`, `swept: bool`, `redistribute_active_bps: u32` | `settle`, `claim_member_payout`, `sweep_unclaimed_member_shares` |
+| `DataKey::AllocationVersion` | `u32` | new; absent = `0` | `amend_allocation`, `amend_allocation_root` |
+| `DataKey::DepartedMember(member_hash)` | `DepartedMember` | new: `index`, `share_bps`, `estate_wallet: Option<Address>`, `voluntary`, `departed_at` | `mark_member_departed` |
+| `DataKey::DepartedShares` | `DepartedShares` | new: `members: u32`, `share_bps: u32` | `mark_member_departed` |
+
+Both `PayoutTerms` and `MemberPayouts` first appear in §15, which is
+unreleased too, so no deployed instance holds the narrower shapes.
+
+**Error — 11 added:** `AllocationTotalChanged=117`,
+`AllocationHasDepartures=118`, `MemberAlreadyDeparted=119`,
+`InvalidEstateWallet=120`, `MemberWalletRequired=121`,
+`InvalidMemberClaimTerms=122`, `ClaimWindowClosed=123`,
+`ClaimWindowOpen=124`, `MemberSharesSwept=125`, `NothingToSweep=126`,
+`RedistributionFixed=127`.
+
+**Events added (7):** `AllocationAmended`, `MemberDeparted`,
+`MemberShareClaimed`, `MemberShareRedirected`, `MemberShareSwept`,
+`UnclaimedSharesSwept` (and the policy enum inside `MemberShareRedirected`)
+— see [events.md](./events.md). `claim_member_payout` now emits
+`MemberShareClaimed` before its destination event.
+
+**Functions added (6):** `amend_allocation`, `amend_allocation_root`,
+`get_allocation_version`, `mark_member_departed`, `get_departed_member`,
+`sweep_unclaimed_member_shares`.
+
+## 17. Maintaining this file
 
 A new deployment that changes any of these five shapes needs a section here in
 the same PR that adds its CHANGELOG entry: the added fields with types, the new

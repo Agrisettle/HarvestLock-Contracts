@@ -605,7 +605,7 @@ fn payout_terms_are_validated_at_initialize() {
 fn the_view_reports_the_rung_margin_and_cooldown() {
     let w = deal(PayoutRung::DirectByDefault, 750, 3_600);
     let view = w.contract.get_commitment_view();
-    assert_eq!(view.schema_version, 4);
+    assert_eq!(view.schema_version, 5);
     assert_eq!(view.terms.payout_rung, PayoutRung::DirectByDefault);
     assert_eq!(view.terms.coop_margin_bps, 750);
     assert_eq!(view.terms.wallet_rebind_cooldown_secs, 3_600);

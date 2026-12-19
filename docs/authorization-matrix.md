@@ -23,6 +23,10 @@ full matrix.
   (10 permissionless state changes + 16 no-auth views). The member-payout
   surface (#376–#379) added `set_allocation_root` and `bind_member_wallet`
   (gated), `claim_member_payout` (permissionless) and three views.
+  The member-lifecycle surface (#380–#382) added `amend_allocation`,
+  `amend_allocation_root` and `mark_member_departed` (gated: buyer and
+  cooperative, plus the member's own wallet for a voluntary departure),
+  `sweep_unclaimed_member_shares` (permissionless) and two views.
 - **Permissionless is deliberate, and safe by construction** — a
   permissionless call can only complete a check the deal already fixed at
   lock-in (a deadline lapsed, both tranches resolved, FX comparison
@@ -50,6 +54,9 @@ calls no `require_auth()` at all.
 | `set_allocation_root` | **Cooperative** | #376 — the same record as `set_allocation`, committed as a Merkle root; same author, same status window, and mutually exclusive with the stored list. |
 | `bind_member_wallet` | **Member's wallet + cooperative** | #379 — binds a salted `member_hash` to the address its direct payouts go to. The wallet signs so nobody can be named a payee (or have a member's funds routed to them) without their key; the cooperative signs because it vouches that the hash is its member. A re-binding needs both signatures again and `wallet_rebind_cooldown_secs` since the last binding. Refused in Rung 1, after `Delivered`, and for the cooperative's own address or the escrow's. |
 | `claim_member_payout` | **Permissionless** | #378 — pays one member the floor of their share of the pool `settle` already reserved, to the wallet bound before settlement, or to the cooperative if none. The caller supplies only a proof of an entry the cooperative already committed; it chooses no recipient and no amount, and each position pays once. Anyone (the member, the cooperative, a relayer) can submit it, so an unresponsive cooperative cannot hold a member's payout hostage. |
+| `amend_allocation` / `amend_allocation_root` | **Buyer + cooperative** | #380 — the PRD's "immutable post-lock-in except by joint amendment". Re-divides the members' total share; the total itself cannot change (`AllocationTotalChanged`), so neither party can move value between the members and the cooperative. Both sign because the buyer funded a deal priced against this allocation and the cooperative vouches for its members. Refused while `Disputed`, after `settle`, and once a member is marked departed. |
+| `mark_member_departed` | **Buyer + cooperative** (+ **member's wallet** if `voluntary`) | #381 — records a departed or deceased member so their share follows the `departed_member_policy` fixed at `initialize`. The two parties together can mark an involuntary departure (a death the member cannot sign for); a voluntary one also needs the member's own bound wallet. The policy decides the recipient; the callers choose nothing but the estate wallet under `ToEstate`. |
+| `sweep_unclaimed_member_shares` | **Permissionless** | #382 — once `now > claim_deadline`, pays every unclaimed share to the cooperative (the Rung 1 fallback). The amount and recipient are fixed by recorded state and the claim guard is its exact complement, so a sweep can never take a share a member could still claim. |
 | `get_allocation_root`, `get_member_wallet`, `get_member_payouts` | **None (views)** | Read-only (#376, #378, #379). |
 | `set_cover` | **Buyer + cooperative** | #435 — attaches or detaches a parametric cover before the lock. Both sign because it changes what `lock` charges the buyer and what the cooperative is protected by. |
 | `lock` | **Buyer** | §8 — deposit of the advance tranches happens "on lock-in". |

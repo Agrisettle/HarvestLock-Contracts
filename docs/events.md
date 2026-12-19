@@ -169,6 +169,12 @@ indexed topic you want to narrow.
 | `member_paid` | `claim_member_payout` | after a member's share is paid to their bound wallet (#378) |
 | `member_paid_via_cooperative` | `claim_member_payout` | after an unbound member's share falls back to the cooperative (#378) |
 | `allocation_remainder` | `claim_member_payout` | once, after the last member is paid: the rounding remainder and who received it (#377) |
+| `allocation_amended` | `amend_allocation`, `amend_allocation_root` | after each joint amendment, carrying the new version (#380) |
+| `member_departed` | `mark_member_departed` | after a member is marked departed or deceased (#381) |
+| `member_share_claimed` | `claim_member_payout` | on every successful claim, before the event saying where the money went (#383) |
+| `member_share_redirected` | `claim_member_payout` | when a departed member's share is settled under the departed-member policy (#381, #383) |
+| `member_share_swept` | `sweep_unclaimed_member_shares` | once per unclaimed member of a stored-list allocation (#382, #383) |
+| `unclaimed_shares_swept` | `sweep_unclaimed_member_shares` | once, after the unclaimed total is paid to the cooperative (#382) |
 | `oracle_config_replaced` | `replace_oracle_config` | after the consented swap |
 | `yield_configured` | `configure_yield` | once in `Draft` (#429) |
 | `yield_distributed` | every terminal path of a yield-configured commitment; `retry_withdrawal` | after yield is paid per `YieldRecipient`, zeros included (#430) |
@@ -477,6 +483,77 @@ shortfall refund).
   cooperative). Emitted with `amount: 0` too, so every distribution ends with
   one disclosure. Policy: [allocation-rounding.md](./allocation-rounding.md).
 - RPC filter (all): `topics: [["AAAADwAAABRhbGxvY2F0aW9uX3JlbWFpbmRlcg=="]]`
+
+### `allocation_amended`
+
+- Topics: `[symbol("allocation_amended")]`
+- Data: `{ member_count: u32, total_share_bps: u32, version: u32 }`
+- Emitted by `amend_allocation` and `amend_allocation_root` after the buyer
+  and the cooperative jointly amend the allocation (#380). `version` is `1`
+  for the first amendment and counts up by one; `total_share_bps` always equals
+  the total before the amendment. The full history of an allocation is the
+  `allocation_recorded` or `allocation_root_committed` that set it (version
+  `0`) followed by these in `version` order, so a gap means a missed event
+  (`tests/event_sourcing.rs` rebuilds it from events alone). When to amend
+  rather than dispute: [allocation-amendments.md](./allocation-amendments.md).
+- RPC filter (all): `topics: [["AAAADwAAABJhbGxvY2F0aW9uX2FtZW5kZWQAAA=="]]`
+
+### `member_departed`
+
+- Topics: `[symbol("member_departed"), member_hash: BytesN<32> @topic]`
+- Data: `{ estate_wallet: Option<Address>, voluntary: bool }`
+- Emitted by `mark_member_departed` (#381). `estate_wallet` is present only
+  under `ToEstate`; when it is `None` the key is absent from the data map.
+  `voluntary` says the member consented through their own bound wallet.
+- RPC filter (all): `topics: [["AAAADwAAAA9tZW1iZXJfZGVwYXJ0ZWQA"]]`
+
+### `member_share_claimed`
+
+- Topics: `[symbol("member_share_claimed"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128, index: u32 }`
+- Emitted by every successful `claim_member_payout` (#383): allocation
+  position `index` is settled and `amount` was paid for it. It is the one
+  event to key "has this member been paid, and how much" on, whatever path
+  the money took; the event right after it says where it went:
+  `member_paid`, `member_paid_via_cooperative` or `member_share_redirected`.
+  `amount` is `0` for a departed member under `RedistributeProRata`.
+- RPC filter (all): `topics: [["AAAADwAAABRtZW1iZXJfc2hhcmVfY2xhaW1lZA=="]]`
+- Per member: `topics: [["AAAADwAAABRtZW1iZXJfc2hhcmVfY2xhaW1lZA==", "<member_hash ScVal>"]]`
+
+### `member_share_redirected`
+
+- Topics: `[symbol("member_share_redirected"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128, policy: DepartedMemberPolicy, recipient: Option<Address> }`
+- Emitted by `claim_member_payout` when the member was marked departed
+  (#381). `recipient` is the estate wallet (`ToEstate`) or the cooperative
+  (`ToCooperative`, or `RedistributeProRata` with nobody left to share it);
+  it is absent when the share was spread over the remaining members, whose
+  payouts were scaled up to cover `amount`, the departed member's own share.
+- RPC filter (all): `topics: [["AAAADwAAABdtZW1iZXJfc2hhcmVfcmVkaXJlY3RlZAA="]]`
+
+### `member_share_swept`
+
+- Topics: `[symbol("member_share_swept"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128 }`
+- Emitted by `sweep_unclaimed_member_shares`, once per member who had not
+  claimed when the claim window closed (#382), with what they would have been
+  paid. Only for a stored-list allocation: behind a Merkle root the contract
+  holds no member list to name them from, so an indexer derives them from the
+  off-chain tree and the `member_share_claimed` events it has seen.
+- RPC filter (all): `topics: [["AAAADwAAABJtZW1iZXJfc2hhcmVfc3dlcHQAAA=="]]`
+
+### `unclaimed_shares_swept`
+
+- Topics: `[symbol("unclaimed_shares_swept")]`
+- Data: `{ amount: i128, members_unclaimed: u32, recipient: Address }`
+- Emitted once by `sweep_unclaimed_member_shares` (#382), after `amount`
+  (every unclaimed share, plus the rounding remainder) is paid to `recipient`,
+  the cooperative. Followed by the `payout` event for that transfer.
+- RPC filter (all): `topics: [["AAAADwAAABZ1bmNsYWltZWRfc2hhcmVzX3N3ZXB0AAA="]]`
+
+All of these carry the salted `member_hash` only, never a phone number or a
+name, so deleting the off-chain salt makes them permanently unlinkable to a
+person (the same NDPA s.34 property as `allocation_recorded`).
 
 ### `oracle_config_replaced`
 

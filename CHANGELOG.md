@@ -21,6 +21,29 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Member lifecycle: joint amendment, departed members, claim window and
+sweep, member-level events (#380–#383)** — builds on the member payouts
+below. `CommitmentTerms` gains `departed_member_policy` (`ToEstate` |
+`ToCooperative` | `RedistributeProRata`) and `member_claim_window_secs`, both
+fixed at `initialize` and both default-only in `Transparent`; the defaults
+(`ToCooperative`, `0`) pay members exactly as before. New entry points:
+`amend_allocation` / `amend_allocation_root` (buyer + cooperative; re-divide
+the members' unchanged total, allowed `Draft`–`Delivered`, never while
+`Disputed`; each bumps `get_allocation_version` and emits
+`AllocationAmended`), `mark_member_departed` (buyer + cooperative, plus the
+member's own wallet when voluntary; claims then follow the departed-member
+policy) and `sweep_unclaimed_member_shares` (permissionless, strictly after
+`claim_deadline`; pays every unclaimed share to the cooperative). Claims are
+refused after the window (`ClaimWindowClosed`) and after the sweep
+(`MemberSharesSwept`). Every claim now emits `MemberShareClaimed` before its
+destination event; departed shares emit `MemberShareRedirected`, sweeps
+`MemberShareSwept` (per member, stored-list allocations) and
+`UnclaimedSharesSwept`. View schema `4` → `5`; errors 117–127. See
+[`docs/allocation-amendments.md`](./docs/allocation-amendments.md),
+[`docs/terminal-outcomes.md`](./docs/terminal-outcomes.md) §3.6,
+[`docs/storage-ttl.md`](./docs/storage-ttl.md) and
+[`docs/commitment-schema-history.md`](./docs/commitment-schema-history.md) §16.
+
 **Member payouts: Merkle allocation, direct rungs, wallet binding, disclosed
 rounding (#376–#379)** — `CommitmentTerms` gains `payout_rung`
 (`Transparent` | `OptInDirect` | `DirectByDefault`, PRD §4.9 Rungs 1–3),

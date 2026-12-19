@@ -204,6 +204,54 @@ fund a 17 USDC shortfall before `settle` runs. If the buyer funds it, the
 cooperative receives the full fresh-rate value and the buyer's FX risk is
 realized as a cash cost. If the buyer does not, see §4.2.
 
+### 3.6 Member payouts after `Settled`: departed members and the claim window (#381, #382)
+
+In a direct-payout rung (`OptInDirect` or `DirectByDefault`, #378) `settle`
+pays the cooperative its margin and the unallocated part of the members'
+pool and holds the members' reserve for `claim_member_payout`. Two terms
+fixed at `initialize` decide the branches that follow, so nobody can pick an
+outcome after learning who left or who never claimed.
+
+**A departed or deceased member** (`mark_member_departed`, buyer and
+cooperative auth, plus the member's own wallet when they leave voluntarily)
+is paid under `departed_member_policy`:
+
+| Policy | Departed member's share goes to | Other members receive | Event |
+| --- | --- | --- | --- |
+| `ToEstate` | the estate wallet named at marking | their own share | `member_share_redirected { recipient: estate }` |
+| `ToCooperative` (default) | the cooperative | their own share | `member_share_redirected { recipient: cooperative }` |
+| `RedistributeProRata` | the remaining members | `floor(reserve × share / remaining_bps)` | `member_share_redirected { recipient: None }` |
+
+Worked numbers (`tests/member_lifecycle.rs`): a cooperative share of 700,003,
+members holding 4,000 / 3,500 / 2,499 bps, the third departed. Own shares
+are 280,001 / 245,001 / 174,930 and 71 is unallocated. Under `ToEstate` the
+estate receives 174,930; under `ToCooperative` the cooperative does; under
+`RedistributeProRata` the other two receive 373,297 and 326,634 over the
+remaining 7,500 bps, and the 1-unit rounding remainder goes to the cooperative
+(`allocation_remainder`). Every branch pays out exactly the reserve.
+
+- A departure can be marked from `Locked` until the member is paid, but not
+  in `Disputed`. Under `RedistributeProRata` it must happen before `settle`,
+  which fixes the split (`RedistributionFixed`). If every member departed,
+  there is nobody to redistribute to and the shares go to the cooperative.
+- A bound wallet does not override the policy: a departed member's share
+  follows the policy, not the wallet.
+
+**A member who never claims.** With `member_claim_window_secs > 0`, claims
+are accepted while `now <= claim_deadline` (`settle` time plus the window).
+Strictly after it, anyone may call `sweep_unclaimed_member_shares`, which pays
+every unclaimed share, and the rounding remainder, to the cooperative (the
+Rung 1 fallback), emitting `member_share_swept` per unclaimed member of a
+stored list and `unclaimed_shares_swept` with the total. A claim after the
+deadline fails with `ClaimWindowClosed`, after the sweep with
+`MemberSharesSwept`. An unclaimed departed member is swept like any other.
+With no window (`0`) claims never close and nothing is swept.
+
+**Conservation.** Whatever subset claims before the sweep, member wallets,
+estates and the cooperative together receive exactly the cooperative's
+settlement share and the escrow ends at zero (the `conservation` property
+test in `tests/member_lifecycle.rs`).
+
 ## 4. `Defaulted`
 
 `Defaulted` has two triggers, both deadline-based and both permissionless

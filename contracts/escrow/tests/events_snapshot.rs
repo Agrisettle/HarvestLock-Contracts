@@ -31,18 +31,20 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, AllocationRemainder, AllocationRootCommitted, ArbiterAccepted,
-    ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded, BuyerApprovalSet, BuyerReassigned,
-    CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta, CoverSet,
-    DeliveryConfirmed, DepegBreakerConfigured, DepegLossAllocated, DisputeEnded, DisputeEscalated,
-    DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired,
-    EscrowContract, EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired,
-    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, MemberPaid,
-    MemberPaidViaCooperative, MemberPayoutsOpened, MemberWalletBound, OracleConfigReplaced,
-    PanelRuled, PanelVoteCommitted, PanelVoteRevealed, Payout, PegHoldEntered, PegHoldRecovered,
-    ReceivableAssigned, ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged,
-    TrancheAdded, TrancheClaimed, TrancheReclaimed, UnwindTerms, WithdrawalPending,
-    YieldConfigured, YieldDistributed, YieldLossRealized, YieldRecipient,
+    AllocationAmended, AllocationRecorded, AllocationRemainder, AllocationRootCommitted,
+    ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded, BuyerApprovalSet,
+    BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta,
+    CoverSet, DeliveryConfirmed, DepartedMemberPolicy, DepegBreakerConfigured, DepegLossAllocated,
+    DisputeEnded, DisputeEscalated, DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled,
+    DisputeSplitSettled, DraftExpired, EscrowContract, EscrowRolledOver, EvidenceAdded,
+    FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
+    LossBearer, MemberDeparted, MemberPaid, MemberPaidViaCooperative, MemberPayoutsOpened,
+    MemberShareClaimed, MemberShareRedirected, MemberShareSwept, MemberWalletBound,
+    OracleConfigReplaced, PanelRuled, PanelVoteCommitted, PanelVoteRevealed, Payout,
+    PegHoldEntered, PegHoldRecovered, ReceivableAssigned, ReceivableRevoked, RemainderFunded,
+    RulingOutcome, Status, StatusChanged, TrancheAdded, TrancheClaimed, TrancheReclaimed,
+    UnclaimedSharesSwept, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
+    YieldLossRealized, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -362,6 +364,71 @@ fn every_event_matches_the_committed_snapshot() {
             &contract,
             AllocationRemainder {
                 amount: 1,
+                recipient: new_party.clone(),
+            },
+        ),
+        // #380-#383: allocation amendments and the member-level payout events.
+        line(
+            &env,
+            &contract,
+            AllocationAmended {
+                version: 2,
+                member_count: 3,
+                total_share_bps: 9_999,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberDeparted {
+                member_hash: BytesN::from_array(&env, &[0x33u8; 32]),
+                voluntary: true,
+                estate_wallet: Some(new_party.clone()),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareClaimed {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                index: 0,
+                amount: 221_645,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareRedirected {
+                member_hash: BytesN::from_array(&env, &[0x33u8; 32]),
+                policy: DepartedMemberPolicy::ToEstate,
+                recipient: Some(new_party.clone()),
+                amount: 221_645,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareRedirected {
+                member_hash: BytesN::from_array(&env, &[0x33u8; 32]),
+                policy: DepartedMemberPolicy::RedistributeProRata,
+                recipient: None,
+                amount: 221_645,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareSwept {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                amount: 221_645,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            UnclaimedSharesSwept {
+                members_unclaimed: 2,
+                amount: 443_291,
                 recipient: new_party.clone(),
             },
         ),

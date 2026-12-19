@@ -144,6 +144,8 @@ fn oracle_world(denominated_amount: i128) -> World {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -671,6 +673,7 @@ fn push_flag_dispute_pair(w: &World, v: &mut Vec<Action>) {
 enum Call {
     SetAllocation,
     SetAllocationRoot,
+    AmendAllocation,
     SetCover,
     Lock,
     Release1,
@@ -727,6 +730,7 @@ impl Call {
         match self {
             Call::SetAllocation => "set_allocation",
             Call::SetAllocationRoot => "set_allocation_root",
+            Call::AmendAllocation => "amend_allocation",
             Call::SetCover => "set_cover",
             Call::Lock => "lock",
             Call::Release1 => "release_advance_1",
@@ -812,6 +816,17 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
             &1,
             &10_000,
         )),
+        // #380: a joint amendment that splits the same 10_000 bps two ways.
+        Call::AmendAllocation => {
+            let mut members = Vec::new(&w.env);
+            for n in [9u8, 10] {
+                members.push_back(AllocationMember {
+                    member_hash: BytesN::from_array(&w.env, &[n; 32]),
+                    share_bps: 5_000,
+                });
+            }
+            outcome(w.contract.try_amend_allocation(&members)).map(|_| ())
+        }
         Call::Lock => outcome(w.contract.try_lock()),
         Call::Release1 => outcome(w.contract.try_release_advance_1()),
         Call::Claim1 => outcome(w.contract.try_claim_advance_1()),
@@ -1094,6 +1109,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 let mut v = Vec::new(&w.env);
                 v.push_back(act(
                     &w.env,
+                    "amend_allocation",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "set_cover",
                     AuthParty::BuyerAndCooperative,
                     none(),
@@ -1114,6 +1135,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::AmendAllocation,
                 Call::SetCover,
                 Call::ConfigureArbitration,
                 Call::Lock,

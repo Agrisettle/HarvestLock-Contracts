@@ -136,6 +136,27 @@ The comment above each affected event in `contracts/escrow/src/lib.rs`
 points back to this section, so the next event author sees the measurement
 before choosing a format.
 
+### Member-level payout events (#383)
+
+Measured by `member_payout_event_costs_are_measured_and_bounded` in
+[`tests/event_cost.rs`](../contracts/escrow/tests/event_cost.rs), each
+published from its own top-level call so the host meters it as on chain. All
+use the `map` format, per the rule above.
+
+| Event | Data fields | Event bytes | CPU instructions | Memory bytes |
+| --- | --- | ---: | ---: | ---: |
+| `MemberPaid` | `amount`, `wallet` | 216 | 16,859 | 6,375 |
+| `MemberPaidViaCooperative` | `amount` | 176 | 16,796 | 6,351 |
+| `MemberShareClaimed` | `amount`, `index` | 192 | 16,800 | 6,368 |
+| `MemberShareRedirected` | `amount`, `policy`, `recipient` | 276 | 17,898 | 6,515 |
+| `MemberShareSwept` | `amount` | 168 | 16,791 | 6,342 |
+
+Each carries the 32-byte `member_hash` as a topic, which is most of its size.
+A claim publishes two of them, `MemberShareClaimed` plus its destination
+event, so a claim's member events cost 368 to 468 bytes. The test fails if
+any one of them passes 320 bytes, which leaves room for an address encoding
+change but not for a new field.
+
 ## Offline regression baseline — `contracts/escrow/tests/budget.rs` (#222)
 
 Everything recorded in this document needs a live RPC and a deployed

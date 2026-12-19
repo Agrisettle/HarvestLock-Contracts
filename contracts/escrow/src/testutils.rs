@@ -50,7 +50,8 @@
 //! unification and there is no behavior worth changing in renaming them.
 
 use crate::{
-    CommitmentMeta, CommitmentTerms, EscrowContract, EscrowContractClient, PayoutRung, Status,
+    CommitmentMeta, CommitmentTerms, DepartedMemberPolicy, EscrowContract, EscrowContractClient,
+    PayoutRung, Status,
 };
 use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuthInvoke, StellarAssetIssuer};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Val, Vec};
@@ -112,6 +113,8 @@ pub struct Terms {
     pub payout_rung: PayoutRung,
     pub coop_margin_bps: u32,
     pub wallet_rebind_cooldown_secs: u64,
+    pub departed_member_policy: DepartedMemberPolicy,
+    pub member_claim_window_secs: u64,
 }
 
 impl Default for Terms {
@@ -131,6 +134,8 @@ impl Default for Terms {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         }
     }
 }
@@ -191,6 +196,17 @@ impl Terms {
         self
     }
 
+    /// The departed-member policy and member claim window (#381, #382).
+    pub fn member_lifecycle(
+        mut self,
+        departed_member_policy: DepartedMemberPolicy,
+        member_claim_window_secs: u64,
+    ) -> Self {
+        self.departed_member_policy = departed_member_policy;
+        self.member_claim_window_secs = member_claim_window_secs;
+        self
+    }
+
     pub fn draft_expiry_secs(mut self, draft_expiry_secs: u64) -> Self {
         self.draft_expiry_secs = draft_expiry_secs;
         self
@@ -216,6 +232,8 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         payout_rung: terms.payout_rung,
         coop_margin_bps: terms.coop_margin_bps,
         wallet_rebind_cooldown_secs: terms.wallet_rebind_cooldown_secs,
+        departed_member_policy: terms.departed_member_policy,
+        member_claim_window_secs: terms.member_claim_window_secs,
     }
 }
 

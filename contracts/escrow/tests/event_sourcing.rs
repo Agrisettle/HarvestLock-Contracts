@@ -62,6 +62,22 @@ struct IndexerView {
     buyer_reassigned: bool,
     member_count: Option<u32>,
     total_share_bps: Option<u32>,
+    /// #380: the allocation's version history, `(version, member_count,
+    /// total_share_bps)`, rebuilt from `AllocationRecorded` /
+    /// `AllocationRootCommitted` (version 0) and `AllocationAmended`.
+    allocation_history: std::vec::Vec<(u32, u32, u32)>,
+}
+
+/// The `u32` value of `key` in an event's data map, if present.
+fn map_u32(data: &soroban_sdk::xdr::ScVal, key: &[u8]) -> Option<u32> {
+    use soroban_sdk::xdr::ScVal;
+    let ScVal::Map(Some(map)) = data else {
+        return None;
+    };
+    map.iter().find_map(|entry| match (&entry.key, &entry.val) {
+        (ScVal::Symbol(k), ScVal::U32(v)) if AsRef::<[u8]>::as_ref(k) == key => Some(*v),
+        _ => None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -153,7 +169,27 @@ fn fold_log(log: &EventLog, env: &Env, contract: &Address) -> IndexerView {
             b"buyer_reassigned" => {
                 view.buyer_reassigned = true;
             }
+            b"allocation_root_committed" | b"allocation_amended" => {
+                let member_count = map_u32(&body.data, b"member_count");
+                let total = map_u32(&body.data, b"total_share_bps");
+                let version = if sym_bytes == b"allocation_amended" {
+                    map_u32(&body.data, b"version")
+                } else {
+                    Some(0)
+                };
+                if let (Some(v), Some(m), Some(t)) = (version, member_count, total) {
+                    view.allocation_history.push((v, m, t));
+                    view.member_count = Some(m);
+                    view.total_share_bps = Some(t);
+                }
+            }
             b"allocation_recorded" => {
+                if let (Some(m), Some(t)) = (
+                    map_u32(&body.data, b"member_count"),
+                    map_u32(&body.data, b"total_share_bps"),
+                ) {
+                    view.allocation_history.push((0, m, t));
+                }
                 if let ScVal::Map(Some(map)) = &body.data {
                     for entry in map.iter() {
                         if let ScVal::Symbol(k) = &entry.key {
@@ -395,6 +431,68 @@ fn path_allocation_recorded() {
     let view = fold_log(&log, &w.env, &w.contract.address);
     assert_eq!(view.member_count, Some(2), "member_count");
     assert_eq!(view.total_share_bps, Some(10_000), "total_share_bps");
+}
+
+// ---------------------------------------------------------------------------
+// Path 6b: allocation amendments (#380) — the version history from events
+// ---------------------------------------------------------------------------
+
+fn member(env: &Env, n: u8, share_bps: u32) -> AllocationMember {
+    AllocationMember {
+        member_hash: BytesN::from_array(env, &[n; 32]),
+        share_bps,
+    }
+}
+
+#[test]
+fn path_allocation_amended_history_rebuilds_from_events_alone() {
+    let w = world(3_000, 2_000);
+    let mut log = EventLog::new();
+
+    // Version 0: two members.
+    w.contract.set_allocation(&soroban_sdk::vec![
+        &w.env,
+        member(&w.env, 1, 6_000),
+        member(&w.env, 2, 4_000)
+    ]);
+    log.collect(&w.env, &w.contract.address);
+    w.contract.lock();
+    log.collect(&w.env, &w.contract.address);
+
+    // Version 1: a member's share was mistyped and a third member joins.
+    let v1 = w.contract.amend_allocation(&soroban_sdk::vec![
+        &w.env,
+        member(&w.env, 1, 5_000),
+        member(&w.env, 2, 4_000),
+        member(&w.env, 3, 1_000)
+    ]);
+    log.collect(&w.env, &w.contract.address);
+    // Version 2: re-committed as a Merkle root of four members.
+    let v2 =
+        w.contract
+            .amend_allocation_root(&BytesN::from_array(&w.env, &[0xABu8; 32]), &4, &10_000);
+    log.collect(&w.env, &w.contract.address);
+    assert_eq!((v1, v2), (1, 2));
+
+    let view = fold_log(&log, &w.env, &w.contract.address);
+    assert_eq!(
+        view.allocation_history,
+        std::vec![(0, 2, 10_000), (1, 3, 10_000), (2, 4, 10_000)],
+        "version history from events"
+    );
+    // The last version the events name is the one the contract reports.
+    assert_eq!(
+        view.allocation_history.last().map(|h| h.0),
+        Some(w.contract.get_allocation_version())
+    );
+    assert_eq!(
+        view.member_count,
+        Some(w.contract.get_allocation_root().member_count)
+    );
+    // Versions are gap-free and in order, so a dropped event is detectable.
+    for (i, (version, _, _)) in view.allocation_history.iter().enumerate() {
+        assert_eq!(*version, i as u32, "versions must be 0, 1, 2, ...");
+    }
 }
 
 // ---------------------------------------------------------------------------

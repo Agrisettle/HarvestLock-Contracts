@@ -104,6 +104,12 @@ const PUBLIC_METHODS: &[&str] = &[
     "get_member_wallet",
     "claim_member_payout",
     "get_member_payouts",
+    "amend_allocation",
+    "amend_allocation_root",
+    "get_allocation_version",
+    "mark_member_departed",
+    "get_departed_member",
+    "sweep_unclaimed_member_shares",
     "set_cover",
     "get_cover",
     "lock",
@@ -456,6 +462,24 @@ fn scene(with_oracle: bool) -> Scene {
 
 /// [`scene`] in a given transparency-ladder rung (#378).
 fn scene_with(with_oracle: bool, rung: harvestlock_escrow::PayoutRung, margin_bps: u32) -> Scene {
+    scene_with_lifecycle(
+        with_oracle,
+        rung,
+        margin_bps,
+        harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+        0,
+    )
+}
+
+/// [`scene_with`] plus the departed-member policy and claim window (#381,
+/// #382).
+fn scene_with_lifecycle(
+    with_oracle: bool,
+    rung: harvestlock_escrow::PayoutRung,
+    margin_bps: u32,
+    departed_member_policy: harvestlock_escrow::DepartedMemberPolicy,
+    member_claim_window_secs: u64,
+) -> Scene {
     let env = fresh_env();
     env.mock_all_auths();
 
@@ -513,6 +537,8 @@ fn scene_with(with_oracle: bool, rung: harvestlock_escrow::PayoutRung, margin_bp
         payout_rung: rung,
         coop_margin_bps: margin_bps,
         wallet_rebind_cooldown_secs: 0,
+        departed_member_policy,
+        member_claim_window_secs,
     };
     contract.initialize(
         &buyer,
@@ -618,6 +644,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -723,6 +751,60 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
                 .claim_member_payout(&0, &first.member_hash, &first.share_bps, &empty)
         });
     }
+    // --- amendment, departures and the unclaimed sweep (#380-#382) ----------
+    {
+        let s = scene(false);
+        let members = members_200(&s.env);
+        s.contract.set_allocation(&members);
+        s.contract.lock();
+        // The same 200 members, in reverse order: same total share.
+        let mut reversed = OnChainVec::new(&s.env);
+        for m in members.iter().rev() {
+            reversed.push_back(m);
+        }
+        rec.measure(&s, "amend_allocation", || {
+            s.contract.amend_allocation(&reversed)
+        });
+        let (_, _, root) = tree_200(&s.env);
+        rec.measure(&s, "amend_allocation_root", || {
+            s.contract.amend_allocation_root(&root, &200, &10_000)
+        });
+        rec.measure(&s, "get_allocation_version", || {
+            s.contract.get_allocation_version()
+        });
+    }
+    {
+        let s = scene_with_lifecycle(
+            false,
+            harvestlock_escrow::PayoutRung::DirectByDefault,
+            500,
+            harvestlock_escrow::DepartedMemberPolicy::ToEstate,
+            86_400,
+        );
+        let (members, leaves, root) = tree_200(&s.env);
+        s.contract.set_allocation_root(&root, &200, &10_000);
+        s.to_delivered();
+        let first = members.get(0).unwrap();
+        let proof = harvestlock_escrow::allocation::inclusion_proof(&s.env, &leaves, 0);
+        rec.measure(&s, "mark_member_departed", || {
+            s.contract.mark_member_departed(
+                &0,
+                &first.member_hash,
+                &first.share_bps,
+                &proof,
+                &Some(s.stranger.clone()),
+                &false,
+            )
+        });
+        rec.measure(&s, "get_departed_member", || {
+            s.contract.get_departed_member(&first.member_hash)
+        });
+        s.contract.settle();
+        s.advance(86_401);
+        rec.measure(&s, "sweep_unclaimed_member_shares", || {
+            s.contract.sweep_unclaimed_member_shares()
+        });
+    }
 
     // --- funding and the advance tranches -----------------------------------
     {
@@ -756,6 +838,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         };
         contract.initialize(
             &buyer,
@@ -928,6 +1012,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         };
         contract.initialize(
             &buyer,
@@ -989,6 +1075,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         };
         contract.initialize(
             &buyer,
@@ -1236,6 +1324,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(

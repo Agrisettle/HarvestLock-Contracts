@@ -396,3 +396,102 @@ fn resolve_dispute_remains_allowed_at_and_after_negotiation_deadline() {
     assert_eq!(s_post_esc.status(), Status::Locked);
     assert_eq!(s_post_esc.contract.get_dispute_context(), None);
 }
+
+// ---------- #382: the member claim window, the exact boundary ----------
+//
+// `claim_member_payout`: `if timestamp > claim_deadline { Err(ClaimWindowClosed) }`
+// → claiming is **inclusive** of the deadline instant.
+// `sweep_unclaimed_member_shares`: `if timestamp <= claim_deadline { Err(ClaimWindowOpen) }`
+// → sweeping is **exclusive** of it (earliest success is `deadline + 1`).
+// The same complementary pair as the tranche claim / reclaim guards above, so
+// no instant lets a member claim a share the sweep could also take.
+
+/// A settled `OptInDirect` deal with a one-day member claim window and two
+/// members of 5,000 bps on a stored list. Returns the claim deadline.
+fn settled_with_member_claim_window() -> (
+    common::World,
+    soroban_sdk::Vec<harvestlock_escrow::AllocationMember>,
+    u64,
+) {
+    use harvestlock_escrow::{AllocationMember, DepartedMemberPolicy, PayoutRung};
+    let w = common::world_with_terms(
+        common::Terms::new()
+            .payout(PayoutRung::OptInDirect, 0, 0)
+            .member_lifecycle(DepartedMemberPolicy::ToCooperative, 86_400),
+    );
+    let mut members = soroban_sdk::Vec::new(&w.env);
+    for n in [1u8, 2] {
+        members.push_back(AllocationMember {
+            member_hash: soroban_sdk::BytesN::from_array(&w.env, &[n; 32]),
+            share_bps: 5_000,
+        });
+    }
+    w.contract.set_allocation(&members);
+    w.drive_to_delivered();
+    w.contract.settle();
+    let deadline = w.contract.get_member_payouts().claim_deadline;
+    (w, members, deadline)
+}
+
+fn claim_member(
+    w: &common::World,
+    members: &soroban_sdk::Vec<harvestlock_escrow::AllocationMember>,
+    i: u32,
+) -> Result<i128, Error> {
+    let m = members.get(i).unwrap();
+    match w.contract.try_claim_member_payout(
+        &i,
+        &m.member_hash,
+        &m.share_bps,
+        &soroban_sdk::Vec::new(&w.env),
+    ) {
+        Ok(Ok(amount)) => Ok(amount),
+        Err(Ok(e)) => Err(e),
+        other => panic!("unexpected host result: {other:?}"),
+    }
+}
+
+#[test]
+fn member_claim_exactly_at_the_claim_deadline_succeeds_and_the_sweep_is_refused() {
+    let (w, members, deadline) = settled_with_member_claim_window();
+    w.set_time(deadline);
+    assert_eq!(
+        w.contract.try_sweep_unclaimed_member_shares(),
+        Err(Ok(Error::ClaimWindowOpen))
+    );
+    assert!(claim_member(&w, &members, 0).is_ok());
+}
+
+#[test]
+fn member_claim_one_tick_past_the_claim_deadline_is_refused_and_the_sweep_succeeds() {
+    let (w, members, deadline) = settled_with_member_claim_window();
+    w.set_time(deadline + 1);
+    assert_eq!(claim_member(&w, &members, 0), Err(Error::ClaimWindowClosed));
+    assert!(w.contract.try_sweep_unclaimed_member_shares().is_ok());
+    assert_eq!(claim_member(&w, &members, 0), Err(Error::MemberSharesSwept));
+}
+
+#[test]
+fn every_instant_around_the_claim_deadline_belongs_to_exactly_one_side() {
+    for offset in [-1i64, 0, 1] {
+        let (w, members, deadline) = settled_with_member_claim_window();
+        w.set_time((deadline as i64 + offset) as u64);
+        let can_claim = !matches!(
+            w.contract.try_claim_member_payout(
+                &0,
+                &members.get(0).unwrap().member_hash,
+                &5_000,
+                &soroban_sdk::Vec::new(&w.env)
+            ),
+            Err(Ok(Error::ClaimWindowClosed))
+        );
+        let can_sweep = !matches!(
+            w.contract.try_sweep_unclaimed_member_shares(),
+            Err(Ok(Error::ClaimWindowOpen))
+        );
+        assert!(
+            can_claim != can_sweep,
+            "at deadline{offset:+}: claim={can_claim}, sweep={can_sweep}"
+        );
+    }
+}
