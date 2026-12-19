@@ -392,6 +392,16 @@ impl SixDecimalAsset {
     }
 }
 
+#[contract]
+pub struct FourDecimalAsset;
+
+#[contractimpl]
+impl FourDecimalAsset {
+    pub fn decimals(_env: Env) -> u32 {
+        4
+    }
+}
+
 // ---------- builders ----------
 
 /// `FaultyOracle`'s generated client, exposed only when the test registered
@@ -1440,6 +1450,22 @@ fn settle_swap_uses_scaled_min_out_and_accepts_exact_threshold() {
         (575_000, 99_618),
         "the quote, oracle scale, token scale, and slippage must all affect min_out"
     );
+}
+
+#[test]
+fn settle_swap_scales_min_out_for_four_decimal_asset() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.contract.resolve_fx_shortfall();
+    let payout_asset = s.w.env.register(FourDecimalAsset, ());
+    let router = s.w.env.register(RecordingRouter, ());
+    set_router_config(&s, &router, &payout_asset);
+    let router_client = RecordingRouterClient::new(&s.w.env, &router);
+
+    s.w.contract
+        .settle_with_options(&Some(payout_asset), &Some(100));
+
+    assert_eq!(router_client.last_swap(), (575_000, 995));
 }
 
 #[test]
