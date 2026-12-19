@@ -126,3 +126,24 @@ gate (error #12 `TrancheUnresolved`) instead of the status gate
    latter, annotate it with `known_divergence`, list it in
    `the_recorded_divergences_are_still_divergences`, and say what you found in
    the PR.
+
+## `allocation-merkle/` — allocation-tree golden fixtures (#376)
+
+Not deployment transcripts: these are written by the TypeScript member-claim
+example ([`examples/ts/member-claim/fixtures.ts`](../../../../examples/ts/member-claim/fixtures.ts),
+`node fixtures.ts`) and pin the allocation leaf and tree encoding
+([`transparency-ladder.md` §5](../../../../docs/transparency-ladder.md)) across
+languages. Each `members-N.json` (N = 1, 2, 3, 7, 200, 1000) holds a
+deterministic member list — every fourth wallet a contract (`C...`) — with each
+member's leaf, the root, and sorted-pair proofs for every member of the small
+trees and a spread of members of the large ones. Hashes are lowercase hex.
+
+- `examples/ts/member-claim/merkle.test.ts` fails if the TypeScript code no
+  longer reproduces them.
+- `contracts/escrow/tests/allocation_merkle_fixtures.rs` fails if the
+  contract's `allocation_leaf` / `allocation_node` /
+  `allocation_root_from_proof` reach a different leaf, root or proof, and pays
+  claims made with the TypeScript proofs against the 200-member root.
+
+`snapshot_replay.rs` reads only `*.snap` files, so this directory does not
+affect it.

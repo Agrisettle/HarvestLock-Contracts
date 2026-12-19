@@ -74,6 +74,9 @@ fn escrow(w: &World) -> (Address, EscrowContractClient<'static>) {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &harvestlock_escrow::CommitmentMeta {
             crop: Symbol::new(&w.env, "MAIZE"),
