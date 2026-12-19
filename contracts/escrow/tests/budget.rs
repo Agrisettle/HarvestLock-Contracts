@@ -41,11 +41,13 @@
 //! this is a *relative* regression guard against the same build harness, not a
 //! fee quote. Absolute testnet charges stay in `docs/gas-costs.md`.
 
-use harvestlock_escrow::testutils::test_meta;
+use harvestlock_escrow::testutils::{allocation_tree, test_meta, MemberLeaf};
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
     panel_commitment, AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason,
-    EscalationConfig, EscrowContract, EscrowContractClient, LossBearer, OracleConfig, PanelConfig,
-    PanelVote, RulingOutcome, YieldConfig, YieldRecipient, MAX_PANEL_ARBITERS,
+    EscalationConfig, EscrowContract, EscrowContractClient, LossBearer, MemberShare, OracleConfig,
+    PanelConfig, PanelVote, RulingOutcome, YieldConfig, YieldRecipient, MAX_PANEL_ARBITERS,
+    MAX_PUSH_SHARES,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
@@ -98,6 +100,16 @@ const PUBLIC_METHODS: &[&str] = &[
     "oracle_rate",
     "set_allocation",
     "get_allocation",
+    "set_allocation_root",
+    "get_allocation_root",
+    "get_member_pool",
+    "has_claimed",
+    "quote_share",
+    "claim_share",
+    "sweep_member_pool",
+    "bind_member_wallet",
+    "get_member_wallet",
+    "push_shares",
     "set_cover",
     "get_cover",
     "lock",
@@ -445,6 +457,11 @@ fn yield_cfg(pool: &Address) -> YieldConfig {
 }
 
 fn scene(with_oracle: bool) -> Scene {
+    scene_with(with_oracle, PayoutRung::Transparent, 0)
+}
+
+/// [`scene`] on a given transparency-ladder rung (#378).
+fn scene_with(with_oracle: bool, payout_rung: PayoutRung, coop_margin_bps: u32) -> Scene {
     let env = fresh_env();
     env.mock_all_auths();
 
@@ -499,6 +516,9 @@ fn scene(with_oracle: bool) -> Scene {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        payout_rung,
+        coop_margin_bps,
+        wallet_rebind_cooldown_secs: 0,
     };
     contract.initialize(
         &buyer,
@@ -535,6 +555,32 @@ impl Recorder {
         }
     }
 
+    /// [`Self::measure`] with no budget limit during the call, for a call whose
+    /// test-only bookkeeping would overrun the SDK's default test budget.
+    fn measure_unbounded<R>(
+        &mut self,
+        scene: &Scene,
+        method: &'static str,
+        call: impl FnOnce() -> R,
+    ) -> R {
+        scene.env.cost_estimate().budget().reset_unlimited();
+        let out = call();
+        let budget = scene.env.cost_estimate().budget();
+        let used = scene.env.cost_estimate().resources();
+        self.samples.push((
+            method,
+            Sample {
+                cpu: budget.cpu_instruction_cost(),
+                mem: budget.memory_bytes_cost(),
+                read_entries: u64::from(used.memory_read_entries),
+                write_entries: u64::from(used.write_entries),
+                read_bytes: u64::from(used.disk_read_bytes),
+                write_bytes: u64::from(used.write_bytes),
+            },
+        ));
+        out
+    }
+
     /// Resets the meter, runs exactly one successful contract call, then reads
     /// the metered figures. `reset_default()` before the call is what keeps
     /// scenario setup out of the measurement; the SDK additionally resets
@@ -555,6 +601,10 @@ impl Recorder {
                 write_bytes: u64::from(used.write_bytes),
             },
         ));
+        // Lift the limit again for whatever setup follows in the same scene
+        // (building a 200-member tree, binding 20 wallets): it is not
+        // measured, and the next `measure` resets to the default first.
+        scene.env.cost_estimate().budget().reset_unlimited();
         out
     }
 }
@@ -601,6 +651,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -645,6 +698,102 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         rec.measure(&s, "get_allocation", || s.contract.get_allocation());
     }
 
+    // --- member payouts: the allocation root, Rungs 2 and 3 (#376–#379) ----
+    // Every scene here uses the largest allocation `set_allocation` records
+    // (200 members), so these are the worst cases the `Vec` path can reach.
+    {
+        let s = scene(false);
+        let (members, _) = members_200(&s.env);
+        // Building 200 leaves (and the tree) runs host hashing outside any
+        // contract call, which no invocation resets; `measure` resets the
+        // meter to the default budget before each measured call anyway.
+        s.env.cost_estimate().budget().reset_unlimited();
+        rec.measure(&s, "set_allocation_200", || {
+            s.contract.set_allocation(&members)
+        });
+        rec.measure(&s, "get_allocation_200", || s.contract.get_allocation());
+    }
+    {
+        let s = scene_with(false, PayoutRung::MemberClaims, 0);
+        let (members, leaves) = members_200(&s.env);
+        // Building 200 leaves (and the tree) runs host hashing outside any
+        // contract call, which no invocation resets; `measure` resets the
+        // meter to the default budget before each measured call anyway.
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.contract.set_allocation(&members);
+        let (root, proofs) = allocation_tree(&s.env, &leaves);
+        rec.measure(&s, "set_allocation_root", || {
+            s.contract.set_allocation_root(&root)
+        });
+        rec.measure(&s, "get_allocation_root", || {
+            s.contract.get_allocation_root()
+        });
+        s.to_delivered();
+        rec.measure(&s, "settle_member_pool", || s.contract.settle());
+        rec.measure(&s, "get_member_pool", || s.contract.get_member_pool());
+        let first = &leaves[0];
+        rec.measure(&s, "quote_share", || {
+            s.contract.quote_share(&first.share_bps)
+        });
+        rec.measure(&s, "claim_share", || {
+            s.contract.claim_share(
+                &first.member_hash,
+                &first.share_bps,
+                &first.wallet,
+                &proofs[0],
+            )
+        });
+        rec.measure(&s, "has_claimed", || {
+            s.contract.has_claimed(&first.member_hash)
+        });
+        s.advance(WINDOW + 1);
+        rec.measure(&s, "sweep_member_pool", || s.contract.sweep_member_pool());
+    }
+    {
+        let s = scene_with(false, PayoutRung::DirectByDefault, 500);
+        let (members, leaves) = members_200(&s.env);
+        // Building 200 leaves (and the tree) runs host hashing outside any
+        // contract call, which no invocation resets; `measure` resets the
+        // meter to the default budget before each measured call anyway.
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.contract.set_allocation(&members);
+        let (root, proofs) = allocation_tree(&s.env, &leaves);
+        s.contract.set_allocation_root(&root);
+        let first = &leaves[0];
+        rec.measure(&s, "bind_member_wallet", || {
+            s.contract
+                .bind_member_wallet(&first.member_hash, &first.wallet)
+        });
+        rec.measure(&s, "get_member_wallet", || {
+            s.contract.get_member_wallet(&first.member_hash)
+        });
+        for l in leaves.iter().take(MAX_PUSH_SHARES as usize + 1).skip(1) {
+            s.contract.bind_member_wallet(&l.member_hash, &l.wallet);
+        }
+        s.to_delivered();
+        rec.measure(&s, "settle_direct", || s.contract.settle());
+        let page = |from: usize, n: usize| {
+            let mut v = OnChainVec::new(&s.env);
+            for i in from..from + n {
+                v.push_back(MemberShare {
+                    member_hash: leaves[i].member_hash.clone(),
+                    share_bps: leaves[i].share_bps,
+                    wallet: leaves[i].wallet.clone(),
+                    proof: proofs[i].clone(),
+                });
+            }
+            v
+        };
+        let one = page(0, 1);
+        rec.measure(&s, "push_shares", || s.contract.push_shares(&one));
+        let full = page(1, MAX_PUSH_SHARES as usize);
+        // A full page: the host's test-only auth recording (run after the
+        // call, on the same meter) overruns the SDK's default test budget at
+        // this size, though the call itself is far inside the network limits
+        // (`docs/gas-costs.md`). Same figures, measured with the limit lifted.
+        rec.measure_unbounded(&s, "push_shares_page", || s.contract.push_shares(&full));
+    }
+
     // --- funding and the advance tranches -----------------------------------
     {
         let s = scene(false);
@@ -674,6 +823,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 100,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         };
         contract.initialize(
             &buyer,
@@ -843,6 +995,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 900,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         };
         contract.initialize(
             &buyer,
@@ -901,6 +1056,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 900,
             caller_bounty_bps: 50,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         };
         contract.initialize(
             &buyer,
@@ -1145,6 +1303,9 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(
@@ -1622,4 +1783,26 @@ fn budget_baseline_covers_every_public_method() {
             "the baseline must keep its `{required}` coverage (#222)"
         );
     }
+}
+
+/// The largest allocation `set_allocation` records: 200 members of 50 bps
+/// (#376), with the wallets their Rung 2/3 leaves commit to.
+fn members_200(env: &Env) -> (OnChainVec<AllocationMember>, std::vec::Vec<MemberLeaf>) {
+    let mut members = OnChainVec::new(env);
+    let mut leaves = std::vec::Vec::new();
+    for i in 0..200u32 {
+        let mut bytes = [0u8; 32];
+        bytes[..4].copy_from_slice(&i.to_be_bytes());
+        let member_hash = BytesN::from_array(env, &bytes);
+        members.push_back(AllocationMember {
+            member_hash: member_hash.clone(),
+            share_bps: 50,
+        });
+        leaves.push(MemberLeaf {
+            member_hash,
+            share_bps: 50,
+            wallet: Address::generate(env),
+        });
+    }
+    (members, leaves)
 }

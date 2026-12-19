@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "25205"
+                        "u64": "73294"
                       }
                     },
                     {
@@ -109,6 +109,14 @@
                       },
                       "val": {
                         "u32": 1000
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
                       }
                     },
                     {
@@ -155,10 +163,22 @@
                     },
                     {
                       "key": {
+                        "symbol": "payout_rung"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "77127"
+                        "u64": "10707"
                       }
                     },
                     {
@@ -167,6 +187,14 @@
                       },
                       "val": {
                         "i128": "1000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -254,26 +282,12 @@
     ],
     [],
     [],
-    [
-      [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
-        {
-          "function": {
-            "contract_fn": {
-              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-              "function_name": "claim_advance_1",
-              "args": []
-            }
-          },
-          "sub_invocations": []
-        }
-      ]
-    ]
+    []
   ],
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 94518973646,
+    "timestamp": 47858575399,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -313,13 +327,14 @@
                   "nonce": "801925984706572462"
                 }
               },
-              "durability": "temporary",,
-              "val": "void
+              "durability": "temporary",
+              "val": "void"
             }
           },
-          "ext": ""v0"        },
+          "ext": "v0"
+        },
         "live_until": 6311999
-       },
+      },
       {
         "entry": {
           "last_modified_ledger_seq": 0,
@@ -338,7 +353,7 @@
           },
           "ext": "v0"
         },
-       "live_until": 6311999
+        "live_until": 6311999
       },
       {
         "entry": {
@@ -362,14 +377,14 @@
       },
       {
         "entry": {
-           "last_modified_ledger_seq": 0,
+          "last_modified_ledger_seq": 0,
           "data": {
             "contract_data": {
               "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "2032731177588607455"
+                  "nonce": "5541220902715666415"
                 }
               },
               "durability": "temporary",
@@ -381,33 +396,29 @@
         "live_until": 6311999
       },
       {
-        "entry": {          "llast_modified_ledger_se"::0,,          "ddat"::{
-            "ccontract_dat"::{
-              "eex"::"vv",,              "ccontrac"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA",,              "kke"::{
-                "lledger_key_nonc"::{
-                  "nnonc"::"5554122090271566641"
-                }
-              },,              "ddurabilit"::"ttemporar",,              "vva"::"vvoi"
-            }
-          },,          "eex"::"vv"
-        },,        "llive_unti"::6631199
-      },,      {
-        "eentr"::{
-          "llast_modified_ledger_se"::0,,          "ddat"::{
-            "ccontract_dat"::{
-              "eex"::"vv",,              "ccontrac"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR",,              "kke"::"lledger_key_contract_instanc",,              "ddurabilit"::"ppersisten",,              "vva"::{
-                "ccontract_instanc"::{{
-                 "eexecutabl"::{
-                    "wwas"::"996666117777ff554455119911ddcc11bb88990f99ffaacceeff8866cc3311ff"
-                  },,                  "sstorag"::[
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "key": "ledger_key_contract_instance",
+              "durability": "persistent",
+              "val": {
+                "contract_instance": {
+                  "executable": {
+                    "wasm": "95616f137b71f2524c5c1a9911d7c51abf81930f93f7a6cae2fa8967c03d14fb"
+                  },
+                  "storage": [
                     {
-                      "kke"::{
-                        "vve"::[
-                           {
-                           "ssymbo"::"Commmitment"
-                         }
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Commitment"
+                          }
                         ]
-                      },,                       "val": {
+                      },
+                      "val": {
                         "map": [
                           {
                             "key": {
@@ -422,15 +433,15 @@
                               "symbol": "advance1_claimed"
                             },
                             "val": {
-                              "bool": true
+                              "bool": false
                             }
-                         },
+                          },
                           {
                             "key": {
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "94518973646"
+                              "u64": "47858575398"
                             }
                           },
                           {
@@ -445,27 +456,21 @@
                             "key": {
                               "symbol": "advance2_bps"
                             },
-,
-                          "vav": {
-                              "u3u": 1515
-                            }
-                           ,},
-                         
- 
-                           k"ke:":
- 
-                            "sysymb": "advance2_claimed"
- 
-                           ,},
-                          "vav": {
- 
-                            "bobo": fafal
+                            "val": {
+                              "u32": 1500
                             }
                           },
                           {
-                             k"ke:":
-{
-                             s"symbo:":advavance2_adline"
+                            "key": {
+                              "symbol": "advance2_claimed"
+                            },
+                            "val": {
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "advance2_deadline"
                             },
                             "val": {
                               "u64": "0"
@@ -500,7 +505,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "25205"
+                              "u64": "73294"
                             }
                           },
                           {
@@ -513,7 +518,7 @@
                           },
                           {
                             "key": {
-                              "symbol": : "cooperative"
+                              "symbol": "cooperative"
                             },
                             "val": {
                               "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
@@ -524,7 +529,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "835995144801"
+                              "u64": "47858457459"
                             }
                           },
                           {
@@ -540,7 +545,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "835995344801"
+                              "u64": "47858657459"
                             }
                           },
                           {
@@ -597,7 +602,7 @@
                           },
                           {
                             "key": {
-                              "symbol": "floor_topuadline"
+                              "symbol": "floor_topup_deadline"
                             },
                             "val": {
                               "u64": "0"
@@ -624,12 +629,12 @@
                               "symbol": "fx_quote_stale"
                             },
                             "val": {
-                              "bool": falsf
+                              "bool": false
                             }
                           },
                           {
                             "key": {
-                              "symbsy": "fx_recorded_price"
+                              "symbol": "fx_recorded_price"
                             },
                             "val": {
                               "i128": "0"
@@ -645,18 +650,16 @@
                           },
                           {
                             "key": {
-                               s  "symbo"fx_resolved"
- d"
+                              "symbol": "fx_resolved"
                             },
-                         val": {
-                                  "boof": fals 
-                         
-   
-                      },
+                            "val": {
+                              "bool": false
+                            }
+                          },
                           {
                             "key": {
-                              "sym"sym: "fx_shortfall_amount"
-                                },
+                              "symbol": "fx_shortfall_amount"
+                            },
                             "val": {
                               "i128": "0"
                             }
@@ -674,7 +677,7 @@
                               "symbol": "fx_shortfall_funded"
                             },
                             "val": {
-                          "bool": false
+                              "bool": false
                             }
                           },
                           {
@@ -697,7 +700,7 @@
                                 {
                                   "u32": 9000
                                 },
-                                 
+                                {
                                   "u32": 7500
                                 }
                               ]
@@ -730,7 +733,7 @@
                                     "symbol": "region"
                                   },
                                   "val": {
-                                        "symbol": "KADUNA"
+                                    "symbol": "KADUNA"
                                   }
                                 },
                                 {
@@ -771,7 +774,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "90500"
+                              "u64": "10707"
                             }
                           },
                           {
@@ -819,18 +822,6 @@
                             }
                           }
                         ]
-                      }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "ExtraTranches"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "vec": []
                       }
                     }
                   ]
@@ -907,58 +898,6 @@
                     "symbol": "Balance"
                   },
                   {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "map": [
-                  {
-                    "key": {
-                      "symbol": "amount"
-                    },
-                    "val": {
-                      "i128": "150000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "authorized"
-                    },
-                    "val": {
-                      "bool": true
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "clawback"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 518400
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "Balance"
-                  },
-                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                   }
                 ]
@@ -971,7 +910,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "150000"
+                      "i128": "300000"
                     }
                   },
                   {
@@ -1117,75 +1056,5 @@
       }
     ]
   },
-  "events": [
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "transfer"
-              },
-              {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
-              },
-              {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-              },
-              {
-                "string": "aaa:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL7NV"
-              }
-            ],
-            "data": {
-              "i128": "150000"
-            }
-          }
-        }
-      },
-      "failed_call": false
-    },
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "tranche_claimed"
-              },
-              {
-                "u32": 1
-              }
-            ],
-            "data": {
-              "map": [
-                {
-                  "key": {
-                    "symbol": "amount"
-                  },
-                  "val": {
-                    "i128": "150000"
-                  }
-                },
-                {
-                  "key": {
-                    "symbol": "to"
-                  },
-                  "val": {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      },
-      "failed_call": false
-    }
-  ]
+  "events": []
 }

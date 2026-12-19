@@ -98,10 +98,18 @@ npm install
 npm test          # or: just member-claim-test
 ```
 
-Ten tests over the tree builder: every member proves at every tree size, the
-root is independent of list order, changing any committed field changes the
-root, a proof does not transfer to another member or another share, duplicates
-are rejected.
+Eleven tests over the tree builder: every member proves at every tree size,
+the root is independent of list order, changing any committed field changes
+the root, a proof does not transfer to another member or another share,
+duplicates are rejected — and the shared golden fixtures (#376) are exactly
+what this code builds.
+
+The fixtures, `contracts/escrow/tests/fixtures/allocation-merkle/members-N.json`
+for N = 1, 2, 3, 7, 200 and 1,000 (account and contract wallets), are written
+by `node fixtures.ts` and checked from both sides: here, and by the contract's
+`tests/allocation_merkle_fixtures.rs`, which recomputes every leaf, root and
+proof with the contract's own hashing and pays claims made with them. Rewrite
+them only when §5 changes.
 
 One of them is a **cross-language vector**: it asserts the exact digest that
 `contracts/escrow/src/test.rs::allocation_leaf_cross_language_vector` asserts
@@ -181,4 +189,5 @@ committed copy.
 |---|---|
 | [`member-claim.ts`](./member-claim.ts) | The six steps above |
 | [`merkle.ts`](./merkle.ts) | The tree, written from §5 rather than translated from the Rust |
-| [`merkle.test.ts`](./merkle.test.ts) | Offline tests, including the cross-language vector |
+| [`merkle.test.ts`](./merkle.test.ts) | Offline tests, including the cross-language vector and the golden fixtures |
+| [`fixtures.ts`](./fixtures.ts) | Writes the golden fixtures shared with the Rust suite (#376) |

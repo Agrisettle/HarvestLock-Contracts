@@ -60,6 +60,9 @@ fn setup(
         floor_price_per_unit,
         caller_bounty_bps,
         draft_expiry_secs,
+        payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+        coop_margin_bps: 0,
+        wallet_rebind_cooldown_secs: 0,
     };
     contract.initialize(
         &buyer,
@@ -109,6 +112,9 @@ fn initialize_validates_floor_price_and_caller_bounty_boundaries() {
         floor_price_per_unit: floor,
         caller_bounty_bps: bounty,
         draft_expiry_secs: 0,
+        payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+        coop_margin_bps: 0,
+        wallet_rebind_cooldown_secs: 0,
     };
 
     // Negative floor rejected.
@@ -405,6 +411,9 @@ fn floor_price_topup_on_confirm_claim_reclaim_and_fx() {
         floor_price_per_unit: 900,
         caller_bounty_bps: 50,
         draft_expiry_secs: 0,
+        payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+        coop_margin_bps: 0,
+        wallet_rebind_cooldown_secs: 0,
     };
     let oc = OracleConfig {
         oracle_contract: oracle_id,

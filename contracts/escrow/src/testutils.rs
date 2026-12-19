@@ -49,7 +49,9 @@
 //! because `src/test.rs`'s thousands of existing assertions predate the
 //! unification and there is no behavior worth changing in renaming them.
 
-use crate::{CommitmentMeta, CommitmentTerms, EscrowContract, EscrowContractClient, Status};
+use crate::{
+    CommitmentMeta, CommitmentTerms, EscrowContract, EscrowContractClient, PayoutRung, Status,
+};
 use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuthInvoke, StellarAssetIssuer};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Val, Vec};
 
@@ -107,6 +109,9 @@ pub struct Terms {
     pub floor_price_per_unit: i128,
     pub caller_bounty_bps: u32,
     pub draft_expiry_secs: u64,
+    pub payout_rung: PayoutRung,
+    pub coop_margin_bps: u32,
+    pub wallet_rebind_cooldown_secs: u64,
 }
 
 impl Default for Terms {
@@ -123,6 +128,9 @@ impl Default for Terms {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         }
     }
 }
@@ -168,6 +176,20 @@ impl Terms {
         self
     }
 
+    /// The transparency-ladder rung, Rung 3 margin and wallet re-binding
+    /// cooldown (#378, #379).
+    pub fn payout(
+        mut self,
+        payout_rung: PayoutRung,
+        coop_margin_bps: u32,
+        wallet_rebind_cooldown_secs: u64,
+    ) -> Self {
+        self.payout_rung = payout_rung;
+        self.coop_margin_bps = coop_margin_bps;
+        self.wallet_rebind_cooldown_secs = wallet_rebind_cooldown_secs;
+        self
+    }
+
     /// Optional lifetime (seconds) for an unlocked `Draft` commitment (#454).
     pub fn draft_expiry_secs(mut self, draft_expiry_secs: u64) -> Self {
         self.draft_expiry_secs = draft_expiry_secs;
@@ -191,6 +213,9 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         floor_price_per_unit: terms.floor_price_per_unit,
         caller_bounty_bps: terms.caller_bounty_bps,
         draft_expiry_secs: terms.draft_expiry_secs,
+        payout_rung: terms.payout_rung,
+        coop_margin_bps: terms.coop_margin_bps,
+        wallet_rebind_cooldown_secs: terms.wallet_rebind_cooldown_secs,
     }
 }
 
@@ -591,4 +616,71 @@ impl World {
         self.drive_to_remainder_funded();
         self.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
     }
+}
+
+// The integration suites link this module without `cfg(test)`, where the
+// crate root has no `std`; the tree builder below needs a growable vector.
+extern crate std;
+
+/// One member of a Rung 2/3 allocation as the cooperative's off-chain list
+/// holds them: the three values its leaf commits to (#376,
+/// `docs/transparency-ladder.md` §5).
+#[derive(Clone)]
+pub struct MemberLeaf {
+    pub member_hash: BytesN<32>,
+    pub share_bps: u32,
+    pub wallet: Address,
+}
+
+/// Build the allocation tree over `leaves` exactly as
+/// `examples/ts/member-claim/merkle.ts` does — leaves sorted ascending, pairs
+/// hashed with [`crate::allocation_node`], an odd node promoted — and return
+/// the root plus each leaf's bottom-up proof, in `leaves`' order.
+///
+/// Written independently of the contract's verifier
+/// ([`crate::allocation_root_from_proof`]), so the two agreeing means
+/// something.
+pub fn allocation_tree(
+    env: &Env,
+    leaves: &[MemberLeaf],
+) -> (BytesN<32>, std::vec::Vec<soroban_sdk::Vec<BytesN<32>>>) {
+    assert!(!leaves.is_empty(), "an allocation tree needs a member");
+    let mut indexed: std::vec::Vec<(usize, BytesN<32>)> = leaves
+        .iter()
+        .map(|l| crate::allocation_leaf(env, &l.member_hash, l.share_bps, &l.wallet))
+        .enumerate()
+        .collect();
+    indexed.sort_by_key(|(_, h)| h.to_array());
+    let order: std::vec::Vec<usize> = indexed.iter().map(|(i, _)| *i).collect();
+    let mut level: std::vec::Vec<BytesN<32>> = indexed.into_iter().map(|(_, h)| h).collect();
+    let mut paths: std::vec::Vec<std::vec::Vec<BytesN<32>>> =
+        (0..level.len()).map(|_| std::vec::Vec::new()).collect();
+    let mut positions: std::vec::Vec<usize> = (0..level.len()).collect();
+    while level.len() > 1 {
+        let next: std::vec::Vec<BytesN<32>> = level
+            .chunks(2)
+            .map(|pair| match pair {
+                [a, b] => crate::allocation_node(env, a, b),
+                [a] => a.clone(),
+                _ => unreachable!(),
+            })
+            .collect();
+        for (leaf, pos) in positions.iter_mut().enumerate() {
+            let sibling = if *pos % 2 == 0 { *pos + 1 } else { *pos - 1 };
+            if sibling < level.len() {
+                paths[leaf].push(level[sibling].clone());
+            }
+            *pos /= 2;
+        }
+        level = next;
+    }
+    let mut proofs: std::vec::Vec<soroban_sdk::Vec<BytesN<32>>> = (0..leaves.len())
+        .map(|_| soroban_sdk::Vec::new(env))
+        .collect();
+    for (sorted, original) in order.iter().enumerate() {
+        for h in &paths[sorted] {
+            proofs[*original].push_back(h.clone());
+        }
+    }
+    (level[0].clone(), proofs)
 }
