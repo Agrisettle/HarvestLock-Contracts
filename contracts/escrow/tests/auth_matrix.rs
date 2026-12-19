@@ -594,9 +594,18 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
 
     let oracle_config = OracleConfig {
         oracle_contract: oracle_id.clone(),
-        price_asset: Symbol::new(&env, "GBP"),
+        price_asset: Some(Symbol::new(&env, "GBP")),
+        stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 1_500_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
 
     let token_admin = Address::generate(&env);

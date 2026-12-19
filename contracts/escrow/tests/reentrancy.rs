@@ -562,9 +562,18 @@ fn oracle_harness() -> Harness {
     mock_oracle::MockOracleClient::new(&env, &oracle_id).set_price(&66_700_000_000, &0);
     let oracle = OracleConfig {
         oracle_contract: oracle_id,
-        price_asset: symbol_short!("NGN"),
+        price_asset: Some(symbol_short!("NGN")),
+        stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 2_000_000_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
     harness_with(env, Terms::default(), Some(oracle))
 }

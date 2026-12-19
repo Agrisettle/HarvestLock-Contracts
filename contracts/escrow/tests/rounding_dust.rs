@@ -239,11 +239,20 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             // 200 fiat units x 1.75 = 350 settlement units, well over the
             // 199 escrowed, so resolution finds a real shortfall.
             denominated_amount: 200,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );

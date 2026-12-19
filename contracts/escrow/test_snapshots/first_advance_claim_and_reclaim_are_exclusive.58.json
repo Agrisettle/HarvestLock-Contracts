@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "3021"
+                        "u64": "32349"
                       }
                     },
                     {
@@ -158,7 +158,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "2336"
+                        "u64": "709"
                       }
                     },
                     {
@@ -258,7 +258,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 132747803971,
+    "timestamp": 146753148737,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -412,7 +412,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "132747803971"
+                              "u64": "146753148738"
                             }
                           },
                           {
@@ -476,7 +476,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "3021"
+                              "u64": "32349"
                             }
                           },
                           {
@@ -500,7 +500,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "132747729022"
+                              "u64": "146753060060"
                             }
                           },
                           {
@@ -516,7 +516,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "132747929022"
+                              "u64": "146753260060"
                             }
                           },
                           {
@@ -555,7 +555,7 @@
                               "u64": "0"
                             }
                           },
-                          {
+                   isput  {
                             "key": {
                               "symbol": "floor_price_per_unit"
                             },
@@ -632,6 +632,32 @@
                               "symbol": "fx_shortfall_amount"
                             },
                             "val": {
+               },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fx_recorded_timestamp"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fx_resolved"
+                            },
+                            "val": {
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fx_shortfall_amount"
+                            },
+                            "val": {
                               "i128": "0"
                             }
                           },
@@ -671,18 +697,18 @@
                                 {
                                   "u32": 9000
                                 },
+   s           op"
+                                  },
+                                  "val": {
+                                    "symbol": "MAIZE"
+                                  }
+                                },
                                 {
-                                  "u32": 7500
-                                }
-                              ]
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "meta"
-                            },
-                            "val": {
-                              "map": [
+                                  "key": {
+                                    "sym    },
+ egion"
+                                  },
+                      "map": [
                                 {
                                   "key": {
                                     "symbol": "agreement_hash"
@@ -745,7 +771,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "2336"
+                              "u64": "97036"
                             }
                           },
                           {
@@ -794,6 +820,18 @@
                           }
                         ]
                       }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
+                      }
                     }
                   ]
                 }
@@ -829,7 +867,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "2700000"
+                      "i128": "2850000"
                     }
                   },
                   {
@@ -881,7 +919,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "300000"
+                      "i128": "150000"
                     }
                   },
                   {
@@ -1027,5 +1065,75 @@
       }
     ]
   },
-  "events": []
+  "events": [
+    {
+      "event": {
+        "ext": "v0",
+        "contract_id": "CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG",
+        "type": "contract",
+        "body": {
+          "v0": {
+            "topics": [
+              {
+                "symbol": "transfer"
+              },
+              {
+                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
+              },
+              {
+                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+              },
+              {
+                "string": "aaa:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL7NV"
+              }
+            ],
+            "data": {
+              "i128": "150000"
+            }
+          }
+        }
+      },
+      "failed_call": false
+    },
+    {
+      "event": {
+        "ext": "v0",
+        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+        "type": "contract",
+        "body": {
+          "v0": {
+            "topics": [
+              {
+                "symbol": "tranche_reclaimed"
+              },
+              {
+                "u32": 1
+              }
+            ],
+            "data": {
+              "map": [
+                {
+                  "key": {
+                    "symbol": "amount"
+                  },
+                  "val": {
+                    "i128": "150000"
+                  }
+                },
+                {
+                  "key": {
+                    "symbol": "to"
+                  },
+                  "val": {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "failed_call": false
+    }
+  ]
 }

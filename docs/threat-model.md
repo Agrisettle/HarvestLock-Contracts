@@ -353,6 +353,11 @@ is rejected at `initialize`. Tests:
 `initialize_rejects_a_zero_max_age_secs_oracle_config`,
 `get_oracle_config_is_none_when_initialize_never_set_one`.
 
+A single feed going down no longer has to block settlement: with
+`OracleConfig::secondary_oracle` set (#419) the other source answers alone. Tests:
+`one_stale_source_leaves_the_other_to_answer`, `one_source_down_still_settles`,
+`any_unusable_source_is_set_aside` (`tests/oracle_median_twap.rs`).
+
 #### 18. Either side games the FX number by choosing when to resolve
 **Verdict: partially defended — the number is final once set, but *which*
 moment gets locked is a first-caller race.** `resolve_fx_shortfall` runs
@@ -378,6 +383,15 @@ oracle itself published at a legal moment, and any party can `flag_dispute`
 to freeze the commitment before `settle` runs. Residual exposure: the
 oracle contract's own correctness (including a compromised Reflector) is
 upstream — see "Out of scope".
+
+Two opt-in terms narrow this. `secondary_oracle` (#419) refuses to resolve while two
+sources disagree by more than `max_divergence_bps`, so one wrong feed cannot set
+the rate **while the other is usable**. An attacker who can also silence the
+honest source is back to the single-source case; that is the price of not
+letting one outage block settlement. `twap_records` / `twap_window_secs` (#420) weight each print by how
+long it held, so a spike moves the rate only by its share of the window. Tests:
+`divergent_sources_hold_the_commitment_until_they_converge`,
+`an_outlier_moves_the_rate_only_by_its_share_of_the_window`.
 
 #### 20. The needed currency isn't quoted at all (NGN today)
 **Verdict: defended by failure — the gap is explicit, not silent.** A
@@ -713,6 +727,7 @@ insolvency, arbitration isolation). Design: `docs/yield-and-receivables.md`.
 | Compromising Reflector, wrong-but-fresh rates, Stellar consensus, Horizon, ledger reversion | Upstream of every oracle read and every ledger fact this contract consumes; it reads them, it doesn't secure them (entry 19 bounds the on-chain half) |
 | Reflector not quoting NGN | Upstream feed gap, fail-closed here (entry 20), tracked in HANDOFF |
 | Testnet resets; mainnet deployment | Testnet only, thrown away by design; nothing here is audited or deployable to mainnet yet — see README's Status section |
+| Yield-bearing escrow (supplying idle escrowed funds to a lending pool) | Not built yet. Whether this changes the custody posture under PRD §4.5 is an open regulatory question for counsel — see [`yield-bearing-escrow-regulatory-note.md`](./yield-bearing-escrow-regulatory-note.md) (#439). |
 | API-layer availability, censorship, or mis-built transactions | Off chain; the contract can't stop the API from refusing to build a transaction, and doesn't need to |
 | Confidentiality of amounts, parties, or terms | Nothing here is secret; a public ledger is the design, and no confidentiality is claimed |
 | Front-running / MEV around permissionless calls | Not fully out of scope: the claim/reclaim boundary itself is pinned (`claim_exactly_at_deadline_still_succeeds`) and no third party can profit, but two ordering-dependent transfers exist and are analysed in [`dispute-frontrunning.md`](./dispute-frontrunning.md) — a post-deadline `confirm_delivery` beating `reclaim_on_nondelivery` (entry 28), and an expiry sweep beating a vested `reclaim_advance_*` (entry 21) |

@@ -1,0 +1,358 @@
+{
+  "network": "testnet",
+  "timestamp": "20261218T101243Z",
+  "stellar_cli": "stellar 30.1.0 (91ab0ef30cfe5c01264433970f496d54fac70b7a)",
+  "blend_pool": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+  "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "adapter": "CBJQH3TIFSNBM264Y27YLLJ7LRD2ZGGMOCBVC2AVYC2WDFDI4CPW3B4U",
+  "escrow": "CDGR2V4MIYVH7B7VGVXUN6JNKZDT4WNUFO5LBW2MYI56FKETMUZDPQQJ",
+  "wasm_sha256": {
+    "escrow": "322f5fd5e2229f4488d2336acd9ffc56e2a785820ac2890a6c06ba574583d0f1",
+    "adapter": "fab8941974bda50339b202453d5ad6923c995c5bdeafe1f31fe59d73ffbb6a2e"
+  },
+  "identities": {
+    "buyer": "GCLBSIFJM2NX5BVOCYLRDDQPPLB64PTXVZZW3353LBRKT2EL5CIYT7OW",
+    "cooperative": "GB3XMJEVHIEOJIZBS5CCECCMHBE5AZN7MWEYT25TP5OBV4PGFJVHIXMO",
+    "warehouse": "GAQJADH4CZLFTJMMJ74QCRKVQCEZ4KXHD2AIFROB5MYZX2YEENEFIEOT"
+  },
+  "starting_balances": {
+    "buyer": "99563169328",
+    "cooperative": "100000000000"
+  },
+  "terms": {
+    "total_amount": "80000000000",
+    "advance1_bps": 1500,
+    "advance2_bps": 3500,
+    "claim_window_secs": 3600,
+    "remainder_window_secs": 3600,
+    "delivery_window_secs": 86400,
+    "contracted_quantity": 1000,
+    "grade_price_bps": [
+      10000,
+      9000,
+      7500
+    ],
+    "floor_price_per_unit": "0",
+    "caller_bounty_bps": 0,
+    "draft_expiry_secs": 0
+  },
+  "yield_config": {
+    "pool": "CBJQH3TIFSNBM264Y27YLLJ7LRD2ZGGMOCBVC2AVYC2WDFDI4CPW3B4U",
+    "max_utilisation_bps": 10000,
+    "recipient": "Buyer",
+    "loss_bearer": "Buyer"
+  },
+  "measured": {
+    "principal_supplied": 28000000000,
+    "position_right_after_lock": 28000055836,
+    "yield_distributed": 949245,
+    "seconds_lock_to_settle": 532,
+    "b_rate_at_lock": "3375370948760",
+    "b_rate_at_settle": "3375517695077",
+    "loss_realized": 0,
+    "left_in_escrow": 0,
+    "left_in_adapter": 0,
+    "pending": 0
+  },
+  "steps": [
+    {
+      "step": 1,
+      "action": "initialize",
+      "caller": "blend-buyer",
+      "tx_hash": "98629c3f8b6e0763c3e200c0b8270afdcb010730bdfd575202a9829dc3b734c0",
+      "at": "2026-12-18T10:14:57Z",
+      "after": {
+        "status": "Draft",
+        "escrow_balance": "0",
+        "buyer_balance": "88748783683",
+        "cooperative_balance": "100000000000",
+        "adapter_position": "0",
+        "adapter_btokens": "0",
+        "pool_b_rate": "3375342678125",
+        "pool_b_supply": "530921320524449",
+        "pool_d_rate": "4755433465661",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "0",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 2,
+      "action": "configure_yield",
+      "caller": "blend-buyer + blend-coop",
+      "tx_hash": "551a1639c4c324de2b82ae49e5611746d7fdc4efd188f3383077185c6543cd8a",
+      "at": "2026-12-18T10:15:52Z",
+      "after": {
+        "status": "Draft",
+        "escrow_balance": "0",
+        "buyer_balance": "88745272866",
+        "cooperative_balance": "100000000000",
+        "adapter_position": "0",
+        "adapter_btokens": "0",
+        "pool_b_rate": "3375358832759",
+        "pool_b_supply": "530921320524449",
+        "pool_d_rate": "4755459331004",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "0",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 3,
+      "action": "lock",
+      "caller": "blend-buyer",
+      "tx_hash": "1fba9e5276369cec23b0017012e18e10e6b27f8e4ac08a7741d7970aab0fb077",
+      "at": "2026-12-18T10:16:40Z",
+      "after": {
+        "status": "Locked",
+        "escrow_balance": "12000000000",
+        "buyer_balance": "48733783635",
+        "cooperative_balance": "100000000000",
+        "adapter_position": "28000055836",
+        "adapter_btokens": "8295391161",
+        "pool_b_rate": "3375370948760",
+        "pool_b_supply": "530929615915610",
+        "pool_d_rate": "4755478730120",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "28000000000",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 4,
+      "action": "release_advance_1",
+      "caller": "blend-coop",
+      "tx_hash": "747929f534b226232036b3b6f88e905bdd0fab743c16395cc0772839b56df8b0",
+      "at": "2026-12-18T10:17:35Z",
+      "after": {
+        "status": "Advance1Released",
+        "escrow_balance": "12000000000",
+        "buyer_balance": "48733783635",
+        "cooperative_balance": "99999872433",
+        "adapter_position": "28000156343",
+        "adapter_btokens": "8295391161",
+        "pool_b_rate": "3375384411107",
+        "pool_b_supply": "530929615915610",
+        "pool_d_rate": "4755500285154",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "28000000000",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 5,
+      "action": "claim_advance_1",
+      "caller": "blend-coop",
+      "tx_hash": "9178ce04b4db3e138c878f9c9f8e52a7a7c354c7570cfaa75f9c563f4b551f2d",
+      "at": "2026-12-18T10:18:36Z",
+      "after": {
+        "status": "Advance1Released",
+        "escrow_balance": "0",
+        "buyer_balance": "48733783635",
+        "cooperative_balance": "111999862891",
+        "adapter_position": "28000279186",
+        "adapter_btokens": "8295391161",
+        "pool_b_rate": "3375399219690",
+        "pool_b_supply": "530929615915610",
+        "pool_d_rate": "4755523995693",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "28000000000",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 6,
+      "action": "wait 120s",
+      "caller": "-",
+      "tx_hash": "-",
+      "at": "2026-12-18T10:21:30Z",
+      "after": {
+        "status": "Advance1Released",
+        "escrow_balance": "0",
+        "buyer_balance": "48733783635",
+        "cooperative_balance": "111999862891",
+        "adapter_position": "28000658883",
+        "adapter_btokens": "8295391161",
+        "pool_b_rate": "3375443645421",
+        "pool_b_supply": "530929615915610",
+        "pool_d_rate": "4755595127280",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "28000000000",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 7,
+      "action": "mark_checkpoint",
+      "caller": "blend-wh",
+      "tx_hash": "6b52d8d163f31a55b3fb4bf3df0b857351ca8f367d885b755a5bea868d99b699",
+      "at": "2026-12-18T10:22:21Z",
+      "after": {
+        "status": "CheckpointPassed",
+        "escrow_balance": "0",
+        "buyer_balance": "48733783635",
+        "cooperative_balance": "111999862891",
+        "adapter_position": "28000815228",
+        "adapter_btokens": "8295391161",
+        "pool_b_rate": "3375462492711",
+        "pool_b_supply": "530929615915610",
+        "pool_d_rate": "4755625304332",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "28000000000",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 8,
+      "action": "release_advance_2",
+      "caller": "blend-coop",
+      "tx_hash": "d1e153f654279ddf2ef89314fe7e1a67cff8c0fef30317c1a3c50dad8c1d5fe2",
+      "at": "2026-12-18T10:22:58Z",
+      "after": {
+        "status": "Advance2Released",
+        "escrow_balance": "0",
+        "buyer_balance": "48733783635",
+        "cooperative_balance": "111999858103",
+        "adapter_position": "28000904569",
+        "adapter_btokens": "8295391161",
+        "pool_b_rate": "3375474608814",
+        "pool_b_supply": "530929615915610",
+        "pool_d_rate": "4755644703848",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "28000000000",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 9,
+      "action": "claim_advance_2",
+      "caller": "blend-coop",
+      "tx_hash": "873bb19aaf8a491c1b61bc5599e9210c7f2fee753b24f6800d17ca114c9e7f89",
+      "at": "2026-12-18T10:23:32Z",
+      "after": {
+        "status": "Advance2Released",
+        "escrow_balance": "0",
+        "buyer_balance": "48733783635",
+        "cooperative_balance": "139999838743",
+        "adapter_position": "949237",
+        "adapter_btokens": "281215",
+        "pool_b_rate": "3375485379204",
+        "pool_b_supply": "530921320805664",
+        "pool_d_rate": "4755661948629",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "0",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 10,
+      "action": "ready_for_delivery",
+      "caller": "blend-coop",
+      "tx_hash": "a8640ccbadc6b28c36fe7df1064c2051b5d30c7b6758f86390e48c8ac797dd22",
+      "at": "2026-12-18T10:24:01Z",
+      "after": {
+        "status": "ReadyForDelivery",
+        "escrow_balance": "0",
+        "buyer_balance": "48733783635",
+        "cooperative_balance": "139999833784",
+        "adapter_position": "949239",
+        "adapter_btokens": "281215",
+        "pool_b_rate": "3375492111676",
+        "pool_b_supply": "530921320805664",
+        "pool_d_rate": "4755672728055",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "0",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 11,
+      "action": "fund_remainder",
+      "caller": "blend-buyer",
+      "tx_hash": "287b801cdb05551f8cc1e492c58cc56d172b98d437b5564904ca064d231137f9",
+      "at": "2026-12-18T10:24:30Z",
+      "after": {
+        "status": "ReadyForDelivery",
+        "escrow_balance": "40000000000",
+        "buyer_balance": "8733773844",
+        "cooperative_balance": "139999833784",
+        "adapter_position": "949241",
+        "adapter_btokens": "281215",
+        "pool_b_rate": "3375500190639",
+        "pool_b_supply": "530921320805664",
+        "pool_d_rate": "4755685663363",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "0",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 12,
+      "action": "confirm_delivery",
+      "caller": "blend-wh",
+      "tx_hash": "510e1ddfbb13027321e5626354465fa279bf77614097050c44eb78e885722917",
+      "at": "2026-12-18T10:25:01Z",
+      "after": {
+        "status": "Delivered",
+        "escrow_balance": "40000000000",
+        "buyer_balance": "8733773844",
+        "cooperative_balance": "139999833784",
+        "adapter_position": "949243",
+        "adapter_btokens": "281215",
+        "pool_b_rate": "3375508269606",
+        "pool_b_supply": "530921320805664",
+        "pool_d_rate": "4755698598676",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "0",
+        "yield_distributed": "0",
+        "loss_realized": "0",
+        "pending": []
+      }
+    },
+    {
+      "step": 13,
+      "action": "settle",
+      "caller": "blend-buyer",
+      "tx_hash": "0ac6b1e25406f3a84da150abdcb20f8f2511abb66d8b9737877eb9554873d962",
+      "at": "2026-12-18T10:25:32Z",
+      "after": {
+        "status": "Settled",
+        "escrow_balance": "0",
+        "buyer_balance": "8734698857",
+        "cooperative_balance": "179999833784",
+        "adapter_position": "0",
+        "adapter_btokens": "0",
+        "pool_b_rate": "3375517695077",
+        "pool_b_supply": "530921320524449",
+        "pool_d_rate": "4755713689891",
+        "pool_d_supply": "368439790889510",
+        "principal_supplied": "0",
+        "yield_distributed": "949245",
+        "loss_realized": "0",
+        "pending": []
+      }
+    }
+  ]
+}

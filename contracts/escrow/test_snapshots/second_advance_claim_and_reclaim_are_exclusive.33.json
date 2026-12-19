@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "85556"
+                        "u64": "8881"
                       }
                     },
                     {
@@ -158,7 +158,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "33237"
+                        "u64": "36946"
                       }
                     },
                     {
@@ -304,7 +304,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 904797686100,
+    "timestamp": 180723690571,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -440,7 +440,7 @@
               "ext": "v0",
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
               "key": {
-                "ledger_key_nonce": {
+                 "ledger_key_nonce": {
                   "nonce": "4270020994084947596"
                 }
               },
@@ -504,7 +504,7 @@
                             "val": {
                               "u32": 1500
                             }
-                          },
+                         },
                           {
                             "key": {
                               "symbol": "advance1_claimed"
@@ -518,7 +518,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "904797686100"
+                              "u64": "180723690572"
                             }
                           },
                           {
@@ -538,7 +538,7 @@
                             }
                           },
                           {
-                            "key": {
+                             "key": {
                               "symbol": "advance2_claimed"
                             },
                             "val": {
@@ -550,7 +550,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "904797686100"
+                              "u64": "777331974294"
                             }
                           },
                           {
@@ -562,7 +562,7 @@
                             }
                           },
                           {
-                            "key": {
+                           "key": {
                               "symbol": "buyer"
                             },
                             "val": {
@@ -582,7 +582,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "85556"
+                              "u64": "8881"
                             }
                           },
                           {
@@ -606,7 +606,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "904797582976"
+                              "u64": "180723593278"
                             }
                           },
                           {
@@ -622,7 +622,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "904797782976"
+                              "u64": "180723793278"
                             }
                           },
                           {
@@ -808,7 +808,7 @@
                                 {
                                   "key": {
                                     "symbol": "region"
-                                  },
+                                    },
                                   "val": {
                                     "symbol": "KADUNA"
                                   }
@@ -851,7 +851,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "33237"
+                              "u64": "64748"
                             }
                           },
                           {
@@ -899,6 +899,18 @@
                             }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
                       }
                     }
                   ]

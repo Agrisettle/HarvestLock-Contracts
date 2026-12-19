@@ -36,6 +36,10 @@ error Error::DeliveryDeadlineNotExtended = 48
 error Error::DeliveryDeadlineNotPassed = 17
 error Error::DeliveryDeadlinePassed = 43
 error Error::DeliveryGraceWindowNotPassed = 41
+error Error::DeliveryNotAttested = 95
+error Error::DepegAlreadyConfigured = 90
+error Error::DepegDetected = 94
+error Error::DepegNotConfigured = 92
 error Error::DisallowedDisputeOutcome = 71
 error Error::DisputeAlreadyEscalated = 69
 error Error::DisputeCapReached = 42
@@ -61,6 +65,7 @@ error Error::InvalidArbiterConfig = 52
 error Error::InvalidBountyRecipient = 82
 error Error::InvalidBps = 4
 error Error::InvalidCallerBounty = 81
+error Error::InvalidDepegConfig = 91
 error Error::InvalidFloorPrice = 74
 error Error::InvalidGradeIndex = 20
 error Error::InvalidGradeSchedule = 19
@@ -69,6 +74,7 @@ error Error::InvalidPriceIndexConfig = 67
 error Error::InvalidQuantity = 18
 error Error::InvalidReceivable = 66
 error Error::InvalidState = 3
+error Error::InvalidTranche = 89
 error Error::InvalidUnwindTerms = 80
 error Error::InvalidWindow = 6
 error Error::InvalidYieldConfig = 62
@@ -77,16 +83,29 @@ error Error::NegotiationWindowNotPassed = 68
 error Error::NoFloorTopup = 76
 error Error::NoFxShortfall = 31
 error Error::NoPendingWithdrawal = 63
+error Error::NotAPanelArbiter = 96
 error Error::NotAParty = 35
 error Error::NotInitialized = 2
 error Error::NotYetOpened = 7
 error Error::OracleConversionOutOfRange = 44
+error Error::OracleHistoryTooThin = 107
 error Error::OracleNotConfigured = 25
 error Error::OraclePriceInvalid = 40
 error Error::OraclePriceUnavailable = 26
+error Error::OraclePricesDiverged = 106
 error Error::OracleStale = 27
 error Error::OracleTimestampInFuture = 45
 error Error::OracleUnavailable = 46
+error Error::PanelCommitClosed = 97
+error Error::PanelCommitmentMismatch = 102
+error Error::PanelNoRuling = 104
+error Error::PanelRevealClosed = 100
+error Error::PanelRevealNotOpen = 99
+error Error::PanelRulingPending = 105
+error Error::PanelVoteAlreadyCast = 98
+error Error::PanelVoteNotCommitted = 101
+error Error::PanelVotingOpen = 103
+error Error::PegHoldActive = 93
 error Error::PredecessorNotSettled = 72
 error Error::ReceivableAlreadyAssigned = 64
 error Error::ReceivableNotAssigned = 65
@@ -97,6 +116,7 @@ error Error::RemainderWindowPassed = 14
 error Error::RolloverPartyMismatch = 73
 error Error::RulingWindowNotPassed = 58
 error Error::RulingWindowPassed = 57
+error Error::TrancheCapReached = 88
 error Error::TrancheUnresolved = 12
 error Error::YieldAlreadyConfigured = 60
 error Error::YieldNotConfigured = 61
@@ -113,6 +133,8 @@ event CancelledWithUnwind(topics: [cancelled_with_unwind]; unwind: UnwindTerms @
 event CommitmentCreated(topics: [commitment_created]; meta: CommitmentMeta @data; data: map)
 event CoverSet(topics: [cover_set]; cover: Option<Address> @data; data: map)
 event DeliveryConfirmed(topics: [delivery_confirmed]; grade_index: u32 @topic, delivered_quantity: u32 @data, settlement_bps: u32 @data; data: map)
+event DepegBreakerConfigured(topics: [depeg_breaker_configured]; oracle_contract: Address @data, peg_price: i128 @data, depeg_threshold_bps: u32 @data, max_hold_secs: u64 @data, buyer_loss_share_bps: u32 @data; data: map)
+event DepegLossAllocated(topics: [depeg_loss_allocated]; price: i128 @data, unadjusted: i128 @data, adjusted: i128 @data; data: map)
 event DisputeEnded(topics: [dispute_ended]; outcome: DisputeOutcome @topic, restored: Status @data; data: map)
 event DisputeEscalated(topics: [dispute_escalated]; arbiter: Address @topic, reason: DisputeReason @topic, escalated_at: u64 @data; data: map)
 event DisputeFlagged(topics: [dispute_flagged]; flagger: Address @topic, pre_status: Status @data, deadline: u64 @data, reason_code: Option<u32> @data; data: map)
@@ -124,14 +146,20 @@ event EvidenceAdded(topics: [evidence_added]; submitter: Address @topic, evidenc
 event FloorTopupFunded(topics: [floor_topup_funded]; from: Address @data, amount: i128 @data; data: map)
 event FloorTopupRequired(topics: [floor_topup_required]; amount: i128 @data, deadline: u64 @data; data: map)
 event FxQuoteStaleChanged(topics: [fx_quote_stale_changed]; stale: bool @data; data: single)
-event FxResolved(topics: [fx_resolved]; rate: i128 @data, rate_timestamp: u64 @data, fx_adjusted_total: i128 @data, shortfall: i128 @data, deadline: u64 @data; data: map)
+event FxResolved(topics: [fx_resolved]; rate: i128 @data, raw_rate: i128 @data, rate_timestamp: u64 @data, fx_adjusted_total: i128 @data, shortfall: i128 @data, deadline: u64 @data; data: map)
 event FxShortfallFunded(topics: [fx_shortfall_funded]; from: Address @data, amount: i128 @data; data: map)
 event OracleConfigReplaced(topics: [oracle_config_replaced]; new_oracle_contract: Address @data; data: map)
+event PanelRuled(topics: [panel_ruled]; reason: DisputeReason @topic, outcome: RulingOutcome @data, votes: u32 @data, target_status: Status @data, coop_amount: i128 @data, buyer_amount: i128 @data; data: map)
+event PanelVoteCommitted(topics: [panel_vote_committed]; arbiter: Address @topic, commitment: BytesN<32> @data; data: map)
+event PanelVoteRevealed(topics: [panel_vote_revealed]; arbiter: Address @topic, outcome: RulingOutcome @data, coop_bps: u32 @data; data: map)
 event Payout(topics: [payout]; reason: Symbol @topic, to: Address @data, amount: i128 @data; data: map)
+event PegHoldEntered(topics: [peg_hold_entered]; price: i128 @data, expires_at: u64 @data; data: map)
+event PegHoldRecovered(topics: [peg_hold_recovered]; price: i128 @data; data: single)
 event ReceivableAssigned(topics: [receivable_assigned]; cooperative: Address @topic, lender: Address @topic, amount_cap: i128 @data; data: map)
 event ReceivableRevoked(topics: [receivable_revoked]; cooperative: Address @topic, lender: Address @topic, paid: i128 @data; data: map)
 event RemainderFunded(topics: [remainder_funded]; from: Address @data, amount: i128 @data; data: map)
 event StatusChanged(topics: [status_changed]; from: Status @topic, to: Status @topic; data: single)
+event TrancheAdded(topics: [tranche_added]; tranche: u32 @topic, bps: u32 @data, amount: i128 @data, deadline: u64 @data; data: map)
 event TrancheClaimed(topics: [tranche_claimed]; tranche: u32 @topic, to: Address @data, amount: i128 @data; data: map)
 event TrancheReclaimed(topics: [tranche_reclaimed]; tranche: u32 @topic, to: Address @data, amount: i128 @data; data: map)
 event WithdrawalPending(topics: [withdrawal_pending]; reason: Symbol @topic, to: Address @data, amount: i128 @data; data: map)
@@ -140,17 +168,23 @@ event YieldDistributed(topics: [yield_distributed]; recipient: YieldRecipient @d
 event YieldLossRealized(topics: [yield_loss_realized]; loss: i128 @data, bearer: LossBearer @data, unabsorbed: i128 @data; data: map)
 fn accept_arbitration() -> Result<(), Error>
 fn add_evidence(caller: Address, evidence_hash: BytesN<32>) -> Result<(), Error>
+fn add_tranche(bps: u32, claim_window_secs: u64) -> Result<u32, Error>
 fn arbiter_rule(outcome: RulingOutcome, coop_bps: u32) -> Result<(), Error>
 fn arbiter_rule_split(cooperative_bps: u32) -> Result<(), Error>
 fn assign_receivable(lender: Address, amount_cap: i128) -> Result<(), Error>
 fn available_actions() -> Vec<Action>
 fn cancel() -> Result<(), Error>
 fn cancel_with_unwind(unwind: UnwindTerms) -> Result<(), Error>
+fn check_peg() -> Result<(), Error>
+fn claim_advance(tranche: u32) -> Result<(), Error>
 fn claim_advance_1() -> Result<(), Error>
 fn claim_advance_2() -> Result<(), Error>
 fn claim_all_open_tranches() -> Result<(), Error>
+fn commit_panel_vote(arbiter: Address, commitment: BytesN<32>) -> Result<(), Error>
 fn configure_arbiter(config: EscalationConfig) -> Result<(), Error>
+fn configure_arbiter_panel(config: PanelConfig) -> Result<(), Error>
 fn configure_arbitration(config: ArbiterConfig) -> Result<(), Error>
+fn configure_depeg_breaker(config: DepegConfig) -> Result<(), Error>
 fn configure_yield(config: YieldConfig) -> Result<(), Error>
 fn confirm_delivery(delivered_quantity: u32, grade_index: u32) -> Result<(), Error>
 fn escalate_dispute() -> Result<(), Error>
@@ -177,11 +211,15 @@ fn get_arbitration_state() -> Result<ArbitrationState, Error>
 fn get_commitment() -> Result<Commitment, Error>
 fn get_commitment_view() -> Result<CommitmentView, Error>
 fn get_cover() -> Option<Address>
+fn get_depeg_config() -> Result<Option<DepegConfig>, Error>
 fn get_dispute_context() -> Result<Option<DisputeContext>, Error>
 fn get_dispute_evidence() -> Result<Vec<DisputeEvidence>, Error>
 fn get_escalation_config() -> Result<Option<EscalationConfig>, Error>
 fn get_metadata() -> Result<CommitmentMeta, Error>
 fn get_oracle_config() -> Result<Option<OracleConfig>, Error>
+fn get_panel_config() -> Result<Option<PanelConfig>, Error>
+fn get_panel_state() -> Result<Option<PanelState>, Error>
+fn get_peg_hold() -> Result<Option<PegHold>, Error>
 fn get_previous_escrow() -> Result<Option<Address>, Error>
 fn get_price_index_base() -> Result<Option<i128>, Error>
 fn get_price_index_config() -> Result<Option<PriceIndexConfig>, Error>
@@ -200,6 +238,7 @@ fn oracle_rate() -> Result<OracleRate, Error>
 fn ready_for_delivery() -> Result<(), Error>
 fn reassign_buyer(new_buyer: Address) -> Result<(), Error>
 fn reassign_operator(new_operator: Address) -> Result<(), Error>
+fn reclaim_advance(tranche: u32) -> Result<(), Error>
 fn reclaim_advance_1() -> Result<(), Error>
 fn reclaim_advance_2() -> Result<(), Error>
 fn reclaim_on_nondelivery() -> Result<(), Error>
@@ -211,11 +250,13 @@ fn resolve_dispute() -> Result<(), Error>
 fn resolve_dispute_split(cooperative_bps: u32) -> Result<(), Error>
 fn resolve_fx_shortfall() -> Result<(), Error>
 fn retry_withdrawal() -> Result<(), Error>
+fn reveal_panel_vote(arbiter: Address, vote: PanelVote, salt: BytesN<32>) -> Result<(), Error>
 fn revoke_receivable() -> Result<(), Error>
 fn set_allocation(members: Vec<AllocationMember>) -> Result<(), Error>
 fn set_buyer_approval(candidate: Address, approved: bool) -> Result<(), Error>
 fn set_cover(cover: Option<Address>) -> Result<(), Error>
 fn settle() -> Result<(), Error>
+fn tally_panel() -> Result<(), Error>
 fn transfer_buyer(new_buyer: Address) -> Result<(), Error>
 struct Action.auth: AuthParty
 struct Action.deadline: ActionDeadline
@@ -316,6 +357,7 @@ struct CommitmentTerms.remainder_window_secs: u64
 struct CommitmentTerms.total_amount: i128
 struct CommitmentTranches.advance1: TrancheView
 struct CommitmentTranches.advance2: TrancheView
+struct CommitmentTranches.extra: Vec<ExtraTrancheView>
 struct CommitmentView.created_at: u64
 struct CommitmentView.delivery: CommitmentDelivery
 struct CommitmentView.dispute: CommitmentDispute
@@ -327,6 +369,14 @@ struct CommitmentView.schema_version: u32
 struct CommitmentView.status: Status
 struct CommitmentView.terms: CommitmentTerms
 struct CommitmentView.tranches: CommitmentTranches
+struct DepegConfig.buyer_loss_share_bps: u32
+struct DepegConfig.depeg_threshold_bps: u32
+struct DepegConfig.max_age_secs: u64
+struct DepegConfig.max_hold_secs: u64
+struct DepegConfig.oracle_contract: Address
+struct DepegConfig.peg_price: i128
+struct DepegConfig.price_asset: Option<Symbol>
+struct DepegConfig.stellar_asset: Option<Address>
 struct DisputeContext.escalated: bool
 struct DisputeContext.escalation_deadline: u64
 struct DisputeContext.reason: DisputeReason
@@ -335,12 +385,43 @@ struct DisputeEvidence.submitted_at: u64
 struct DisputeEvidence.submitter: Address
 struct EscalationConfig.arbiter: Address
 struct EscalationConfig.negotiation_window_secs: u64
+struct ExtraTrancheView.bps: u32
+struct ExtraTrancheView.claimed: bool
+struct ExtraTrancheView.deadline: u64
+struct ExtraTrancheView.expired: bool
 struct OracleConfig.denominated_amount: i128
+struct OracleConfig.fx_cap: Option<i128>
+struct OracleConfig.fx_floor: Option<i128>
 struct OracleConfig.max_age_secs: u64
+struct OracleConfig.max_divergence_bps: Option<u32>
 struct OracleConfig.oracle_contract: Address
-struct OracleConfig.price_asset: Symbol
+struct OracleConfig.price_asset: Option<Symbol>
+struct OracleConfig.secondary_oracle: Option<Address>
+struct OracleConfig.secondary_price_asset: Option<Symbol>
+struct OracleConfig.secondary_stellar_asset: Option<Address>
+struct OracleConfig.stellar_asset: Option<Address>
+struct OracleConfig.twap_records: Option<u32>
+struct OracleConfig.twap_window_secs: Option<u64>
 struct OracleRate.price: i128
 struct OracleRate.timestamp: u64
+struct PanelBallot.arbiter: Address
+struct PanelBallot.commitment: BytesN<32>
+struct PanelBallot.vote: Vec<PanelVote>
+struct PanelConfig.arbiters: Vec<Address>
+struct PanelConfig.commit_window_secs: u64
+struct PanelConfig.negotiation_window_secs: u64
+struct PanelConfig.reveal_window_secs: u64
+struct PanelConfig.threshold: u32
+struct PanelState.ballots: Vec<PanelBallot>
+struct PanelState.commit_deadline: u64
+struct PanelState.commit_opens: u64
+struct PanelState.reveal_deadline: u64
+struct PanelVote.coop_bps: u32
+struct PanelVote.outcome: RulingOutcome
+struct PegHold.active: bool
+struct PegHold.expires_at: u64
+struct PegHold.observed_price: i128
+struct PegHold.started_at: u64
 struct PendingWithdrawal.amount: i128
 struct PendingWithdrawal.party: PayoutParty
 struct PendingWithdrawal.reason: Symbol
@@ -389,6 +470,7 @@ union AuthParty::BuyerCooperativeAndNewOperator
 union AuthParty::BuyerOrCooperative
 union AuthParty::Cooperative
 union AuthParty::CooperativeAndLender
+union AuthParty::PanelArbiter
 union AuthParty::WarehouseOperator
 union DisputeOutcome::Arbitrated
 union DisputeOutcome::Expired
@@ -418,6 +500,7 @@ union RulingOutcome::CancelAndRefund
 union RulingOutcome::DefaultToCooperative
 union RulingOutcome::ForfeitToBuyer
 union RulingOutcome::Resume
+union RulingOutcome::SettleAsAttested
 union RulingOutcome::SplitFunds
 union Status::Advance1Released
 union Status::Advance2Released

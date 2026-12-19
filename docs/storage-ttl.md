@@ -176,6 +176,72 @@ about 20 KB by itself. Expanding the grade schedule from the ordinary
 three-entry fixture to the allowed sixteen entries adds 104 B to the
 `Commitment`; the oracle config is comparatively small.
 
+## Factory deployment index (#390)
+
+The factory keeps its own persistent entries, separate from any escrow
+instance: for each of the three parties a `*Count(address)` holding the index
+length and one `*At(address, position)` per commitment. They are append-only —
+a commitment keeps the position it was deployed at for the life of the factory,
+which is what makes `commitments_by_*` paging stable.
+
+| Entry | Storage | Written by | Read by |
+|---|---|---|---|
+| `BuyerCount` / `CooperativeCount` / `OperatorCount` | persistent | `deploy_and_initialize`, `rollover`, `rollover_into` | `*_commitment_count`, every `commitments_by_*` |
+| `BuyerAt` / `CooperativeAt` / `OperatorAt` | persistent | the same three | `commitments_by_*` |
+
+### TTL strategy for index entries
+
+Each entry is extended to the network maximum, refreshed once it has run down
+to half — the same policy and the same `max_ttl() / 2` threshold the escrow
+applies to its allocation entry, so there is one rule to reason about rather
+than two.
+
+Extension happens on **write and on read**: appending bumps both the new entry
+and the count, and `count`/`page` bump each entry they touch. An index that is
+actively read therefore maintains itself and needs no keeper at all.
+
+The gap that needs the keeper is an index that is written once and then never
+read — a buyer who deployed a commitment and whose index nobody queries for
+six months. For those, `tools/ttl-keeper` is the answer, but note what it does
+and does not cover: it extends a **contract instance and its Wasm code entry**,
+not arbitrary persistent entries under them. Keeping a dormant index alive
+therefore needs either
+
+- a periodic read of the index, which is a plain simulation against
+  `commitments_by_buyer` and costs nothing but an RPC call — the index entries
+  are bumped by the read itself, so the keeper can be a read loop rather than a
+  signed transaction; or
+- `stellar contract extend --key` against the specific `FactoryKey` entries,
+  which is what a keeper has to do if it wants to extend without simulating a
+  contract call.
+
+Archival is not loss: an archived index entry can be restored, and the
+commitment it points at is a separate contract whose own instance TTL is
+managed independently. A stale index cannot make a commitment unreachable — it
+can only fail to list it until the entry is restored.
+
+### Measured cost of indexing one deployment
+
+From `deployment_index_cost_is_measured` in `contracts/factory/src/lib.rs`,
+against the pinned SDK:
+
+| Metric | Per deployment |
+|---|---:|
+| CPU instructions | 224,434 |
+| Memory bytes | 84,266 |
+| Write ledger entries | 6 |
+| Write bytes | 944 |
+
+Six writes is one count plus one entry for each of the three parties. That is
+the whole deploy-cost increase the index adds: the rest of
+`deploy_and_initialize` — the deployment itself and `initialize` — is
+unchanged. For scale, the per-transaction write-entry limit in the pinned
+host's configuration is 200, so the index uses 3% of it; the dominant cost of a
+deployment remains the escrow instance it creates, not the six index entries.
+The test asserts the write-entry count exactly and bounds CPU, so a later
+change that makes indexing materially more expensive fails there rather than
+on a testnet bill.
+
 ## Residual risk, documented instead of hidden
 
 The fix makes *any* activity keep the deal alive, but it cannot make the

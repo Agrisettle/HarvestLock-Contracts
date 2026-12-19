@@ -121,6 +121,14 @@ Three independent, checkable sources agree:
    storage and remains write-once; a future implementation *could* add a
    migration that changes it, which is the one scenario §3 covers.)
 
+With a second source configured (#419), `decimals()` is read from each oracle
+when its price is, and both prices are rescaled to 14 decimals before they are
+compared. The rate recorded at delivery is then already at that fixed scale, so
+`resolve_fx_shortfall` does not call `decimals()` again. Between that read and
+resolution a scale change can no longer matter; the assumption below still
+applies at the moment of the read. A changed scale would usually also show up as
+`OraclePricesDiverged`, because the two sources would disagree by a power of ten.
+
 The assumption this contract makes, stated plainly:
 
 > The configured Reflector oracle's `decimals()` is a constant for the life of

@@ -23,6 +23,16 @@ implementation surfaces things neither anticipated. When it drifts, trust
 this file for "what actually exists" and flag the drift rather than
 silently reconciling it.
 
+## Reflector feed selection (#427)
+
+Each commitment selects a symbol or a Stellar token address. The
+[interface guide](docs/0002-interface-spec.md#2-get_oracle_config) covers
+client migration and the delivery quote on replacement. The
+[offline example](examples/reflector-replay/EXAMPLE.md) calls the locally
+built escrow against both Testnet oracles at ledger 6,304,213. No deployment
+was made. Regenerate clients for the new contract only. Existing deployed
+contracts keep their original interface.
+
 ## Toolchain state (as of this session)
 
 - Rust `1.97.1`, target `wasm32v1-none` already installed (this is the
@@ -1710,3 +1720,30 @@ ignored) and static guards (`check_interface_spec.sh`, `check_auth_docs.sh`,
 `check_error_discriminants.sh`) pass. Remaining before merge: full integration
 suite, regenerate `contracts/escrow/interface.snapshot` and TS bindings/XDR
 fixtures with stellar-cli, and capture the #458 zero-XLM testnet transcript.
+
+## Session 2026-12-18 — arbiter panel, bounded arbiter, Blend, cover funding (#436, #438, #441, #442)
+
+- **#442**: k-of-n commit-reveal panel in the escrow (`configure_arbiter_panel`,
+  `commit_panel_vote`, `reveal_panel_vote`, `tally_panel`). No winner means the
+  ordinary dispute timeout; with a winner the timeout is refused until the tally
+  runs. Tests: `contracts/escrow/tests/arbiter_panel.rs`.
+- **#441**: most of it existed as `configure_arbiter`/`arbiter_rule` (#444). Added
+  `RulingOutcome::SettleAsAttested`, refused a party as arbiter, and fixed
+  `arbiter_rule` paying from the raw token balance. All rulings now share
+  `apply_ruling`. `docs/dispute-scope.md` rewritten where it said no arbiter exists.
+- **#438**: `contracts/blend-adapter`, run against the live Blend V2 testnet pool by
+  `scripts/blend-e2e.sh`. Results and limits: `docs/blend-testnet-integration.md`.
+- **#436**: `docs/drought-cover-funding.md` recommends a capped donor-funded pool
+  with a buyer-paid pure premium for the pilot. **Still to do:** link it from the
+  PRD roadmap, which lives in the sibling `HarvestLock` repo.
+
+- With #433/#434 (merged the same day): `transfer_buyer` also refuses an arbiter,
+  and `get_receivable_view` reports what a `SplitFunds` ruling paid.
+
+**The escrow cannot be uploaded as built.** The release WASM is 219,620 bytes
+against a network limit of 131,072, and `main` was already over it: the 129,775 in
+`wasm_size.baseline` predates the merge of #504. About 108 KB is doc-comment text in
+`contractspecv0`. `scripts/strip-spec-docs.mjs` writes a copy without it (110,976
+bytes, all code sections identical), and that copy is what ran on testnet. Moving
+long `///` text to `//` remains the real fix. `scripts/deploy.sh` and
+`scripts/e2e.sh` still upload the full build.

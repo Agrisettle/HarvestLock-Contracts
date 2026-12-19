@@ -92,6 +92,70 @@ values it reads without renaming a single field.
 
 *No auth required — read-only view, callable by anyone.*
 
+Choose the provider with `oracle_contract`. Set exactly one asset field.
+The other field can be absent on input or encoded as void.
+
+See [`fx.md`](./fx.md) for the full decision tree, worked NGN/USDC
+examples, and the generated fault matrix.
+
+| Reflector feed | `price_asset` | `stellar_asset` | Argument to `lastprice` |
+| --- | --- | --- | --- |
+| Fiat or CEX | Symbol, e.g. EUR | None | `Other(symbol)` |
+| Stellar DEX | None | Token contract address | `Stellar(address)` |
+
+The Protocol 30 decoder accepts the earlier four-field fiat map. Newly
+encoded maps include both keys. Update Rust struct literals to wrap the
+symbol in `Some` and set `stellar_asset: None` for fiat. Regenerate typed
+clients before using the new interface. Older contracts still require
+their original encoders. Choose a provider whose base matches the intended
+settlement units. Selecting the feed does not convert between bases.
+
+#### Second source (#419)
+
+| Field | Meaning |
+| --- | --- |
+| `secondary_oracle` | Another SEP-40 contract quoting the same currency pair. Must differ from `oracle_contract`. |
+| `max_divergence_bps` | `1..=10_000`. Required with `secondary_oracle`, refused without it. |
+| `secondary_price_asset` / `secondary_stellar_asset` | At most one, only if the second source names the asset differently. With neither, the primary's asset is used. |
+
+`max_age_secs` applies to both sources. Both must quote in the same base; the
+contract cannot check that.
+
+| Sources | Rate |
+| --- | --- |
+| Both usable, gap within `max_divergence_bps` of the lower price | Median of the two, i.e. their midpoint, with the older timestamp |
+| Both usable, gap larger | `OraclePricesDiverged`; nothing resolves until they agree |
+| One usable (the other stale, down, unquoted or returning nonsense) | The usable one, alone |
+| Neither usable | `OracleStale` if either is stale, otherwise the primary's error |
+
+In the third row no divergence check is possible, so the protection is only as
+good as the surviving source. The alternative, refusing, would let either
+oracle's outage block settlement.
+
+Each price is rescaled from its own oracle's `decimals()` to 14 decimals before
+comparison, so `oracle_rate`, `fx_recorded_price` and the `FxResolved` rate are
+always at 14 decimals when `secondary_oracle` is set. The collar bounds
+`fx_floor` and `fx_cap` must then be given at 14 decimals as well.
+
+#### Time-weighted rate (#420)
+
+Setting both `twap_records` (`2..=12`) and `twap_window_secs` (> 0) replaces
+each source's `lastprice` with an average over `prices(asset, twap_records)`.
+Each record's price is weighted by the time it was in force inside the window,
+up to the next record and for at most `max_age_secs`. A gap in the history
+therefore drops out instead of adding weight to the print before it.
+
+- The newest record must be no older than `max_age_secs` (`OracleStale`).
+- Less than half of `twap_window_secs` covered is `OracleHistoryTooThin`.
+- A non-positive price, or records not ordered newest first, is
+  `OraclePriceInvalid`.
+- Choose them so that `(twap_records - 1) * oracle resolution` is about
+  `twap_window_secs`. Terms that could never cover half the window
+  (`twap_records * max_age_secs`) are refused as `InvalidOracleConfig`.
+
+With both options set, each source is averaged first and the averages compared.
+All six fields may be absent on input, which means single source and last price.
+
 ### 3. `replace_oracle_config`
 
 ```json
@@ -107,7 +171,7 @@ values it reads without renaming a single field.
 }
 ```
 
-*Replaces a broken oracle configuration (#215), e.g. an unreachable oracle contract. Only legal in `Delivered` while `fx_resolved` is false, and only on a commitment that already has an oracle configured. The new config is validated like `initialize`'s (`max_age_secs != 0`). Requires both the buyer's and the cooperative's auth. Emits `OracleConfigReplaced`.*
+*Replaces a broken oracle configuration (#215), e.g. an unreachable oracle contract. Only legal in `Delivered` while `fx_resolved` is false, and only on a commitment that already has an oracle configured. The new config must specify exactly one asset, a positive quote age limit and a denomination in `1..=MAX_DENOMINATED_AMOUNT`. A change of provider, asset, second-source or TWAP terms clears the old delivery quote and staleness flag. Resolution then reads the new configuration. Changing only `max_age_secs` or `denominated_amount` preserves the recorded rate. Requires both the buyer's and the cooperative's auth. Emits `OracleConfigReplaced`.*
 
 ### 4. `oracle_rate`
 
@@ -116,7 +180,7 @@ values it reads without renaming a single field.
   "name": "oracle_rate",
   "args": [],
   "returns": "Result<OracleRate, Error>",
-  "errors": ["OracleNotConfigured", "OraclePriceUnavailable", "OracleStale", "OracleTimestampInFuture"],
+  "errors": ["OracleNotConfigured", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleStale", "OracleTimestampInFuture", "OracleConversionOutOfRange", "OraclePricesDiverged", "OracleHistoryTooThin"],
   "state_transition": null,
   "auth_requirement": "permissionless"
 }
@@ -396,13 +460,13 @@ values it reads without renaming a single field.
   "name": "settle",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
   "state_transition": { "from": "Delivered", "to": "Settled" },
   "auth_requirement": "permissionless"
 }
 ```
 
-*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded.*
+*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded. With a depeg circuit breaker agreed (#417), `settle` also reads the settlement token's price: off-peg with no hold yet returns `DepegDetected` (call `check_peg`), an unreadable feed returns the oracle error, an open hold returns `PegHoldActive`, and once the hold has run out with the token still off-peg the agreed loss-allocation rule moves part of the payout between the two legs (emitting `DepegLossAllocated`).*
 
 ### 23. `resolve_fx_shortfall`
 
@@ -411,13 +475,16 @@ values it reads without renaming a single field.
   "name": "resolve_fx_shortfall",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxAlreadyResolved", "OracleNotConfigured", "OracleTimestampInFuture"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxAlreadyResolved", "OracleNotConfigured", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleStale", "OracleTimestampInFuture", "OracleConversionOutOfRange", "OraclePricesDiverged", "OracleHistoryTooThin"],
   "state_transition": null,
   "auth_requirement": "permissionless"
 }
 ```
 
 *PRD §4.2 option (b): reads a fresh oracle rate, reprices `oracle_config.denominated_amount` (adjusted by `settlement_bps`) into the settlement token, and compares that against what's actually escrowed. Computes `fx_shortfall_amount` for `fund_fx_shortfall` to collect. One-time — re-resolving later is not allowed.*
+
+The branch-by-branch walkthrough and worked numbers are in
+[`fx.md`](./fx.md).
 
 ### 24. `refresh_fx_quote_status`
 
@@ -432,7 +499,7 @@ values it reads without renaming a single field.
 }
 ```
 
-*Stale-quote probe (#1). Runs the same oracle read `resolve_fx_shortfall` would and records the result in `Commitment::fx_quote_stale`: `true` when the quote is too old (`OracleStale` is recorded, not returned), `false` when it is fresh. Emits `FxQuoteStaleChanged` only when the flag changes. Other oracle failures are returned as errors so callers can see why settlement is stuck.*
+*Stale-quote probe (#1). Runs the same oracle read `resolve_fx_shortfall` would and records the result in `Commitment::fx_quote_stale`: `true` when the quote is too old, two sources diverge (#419) or a TWAP window is too thinly covered (#420) (`OracleStale` is recorded, not returned), `false` when it is fresh. Emits `FxQuoteStaleChanged` only when the flag changes. Other oracle failures are returned as errors so callers can see why settlement is stuck.*
 
 *Informational only: no guard reads the flag, and `resolve_fx_shortfall` still checks staleness itself. Only legal in `Delivered` on an oracle-configured commitment whose FX step hasn't been resolved yet. Permissionless: it moves no funds, grants nothing and takes no outcome parameter.*
 
@@ -1097,7 +1164,7 @@ values it reads without renaming a single field.
     { "name": "coop_bps", "type": "u32" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "DisallowedDisputeOutcome", "InvalidBps"],
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "DisallowedDisputeOutcome", "InvalidBps", "DeliveryNotAttested", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
   "state_transition": { "from": "Disputed", "to": "<previous_status>|Cancelled|Forfeited|Defaulted|Settled" },
   "auth_requirement": "arbiter"
 }
@@ -1328,7 +1395,7 @@ values it reads without renaming a single field.
     { "name": "new_buyer", "type": "Address" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved"],
+  "errors": ["NotInitialized", "InvalidState", "BuyerNotApproved", "InvalidArbiterConfig"],
   "state_transition": null,
   "auth_requirement": "buyer_and_new_buyer"
 }
@@ -1372,7 +1439,7 @@ values it reads without renaming a single field.
 
 *No auth required — the attached parametric cover, if any.*
 
----
+----
 
 ### 80. `agree_fallback_rate`
 
@@ -1390,7 +1457,7 @@ values it reads without renaming a single field.
 }
 ```
 
-*Delivered-only, three-party manual fallback agreement. The parties may set a positive, nonzero-reference fallback rate only after the stale-oracle grace window strictly passes and only while no fresh oracle quote is available. The result is one-time and immutable.*
+*Delivered-only, three-party manual fallback agreement. The parties may set a positive, nonzero-reference fallback rate only after the stale-oracle grace window strictly passes and only while no fresh oracle quote is available.*
 
 ---
 
@@ -1407,7 +1474,7 @@ values it reads without renaming a single field.
 }
 ```
 
-*No auth required — reports live oracle freshness, divergence from the delivery-attested peg, collar membership, and overall peg health. Missing or faulting oracle data degrades to a stale, out-of-collar report without storage writes or events.*
+*No auth required; reports live oracle freshness, divergence from the delivery-attested peg, collar membership, and overall peg health.*
 
 ---
 
@@ -1427,18 +1494,384 @@ values it reads without renaming a single field.
 }
 ```
 
-*Permissionless settlement with optional multi-asset payout. The cooperative share is swapped through the configured router into `payout_asset` within `max_slippage_bps`; slippage breaches or router failures fall back to the escrow token.*
+*Permissionless settlement with an optional payout asset and slippage bound.*
+
+---
+
+### 83. `configure_arbiter_panel`
+
+```json
+{
+  "name": "configure_arbiter_panel",
+  "args": [
+    { "name": "config", "type": "PanelConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterAlreadyConfigured", "InvalidArbiterConfig", "InvalidWindow"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Optional, one-time k-of-n arbiter panel (#442). `Draft` only. Excludes `configure_arbiter` and `configure_arbitration`, and they exclude it.*
+
+---
+
+### 84. `get_panel_config`
+
+```json
+{
+  "name": "get_panel_config",
+  "args": [],
+  "returns": "Result<Option<PanelConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view (#442).*
+
+---
+
+### 85. `get_panel_state`
+
+```json
+{
+  "name": "get_panel_state",
+  "args": [],
+  "returns": "Result<Option<PanelState>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the active dispute's voting windows and ballots (#442); `None` outside a panel dispute.*
+
+---
+
+### 86. `commit_panel_vote`
+
+```json
+{
+  "name": "commit_panel_vote",
+  "args": [
+    { "name": "arbiter", "type": "Address" },
+    { "name": "commitment", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "NegotiationWindowNotPassed", "PanelCommitClosed", "PanelVoteAlreadyCast", "NotAPanelArbiter"],
+  "state_transition": null,
+  "auth_requirement": "arbiter"
+}
+```
+
+*Commits a hidden vote while `commit_opens < now <= commit_deadline` (#442). Final once sent. Emits `PanelVoteCommitted`.*
+
+---
+
+### 87. `reveal_panel_vote`
+
+```json
+{
+  "name": "reveal_panel_vote",
+  "args": [
+    { "name": "arbiter", "type": "Address" },
+    { "name": "vote", "type": "PanelVote" },
+    { "name": "salt", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "PanelRevealNotOpen", "PanelRevealClosed", "NotAPanelArbiter", "PanelVoteNotCommitted", "PanelVoteAlreadyCast", "PanelCommitmentMismatch", "DisallowedDisputeOutcome", "InvalidBps", "DeliveryNotAttested"],
+  "state_transition": null,
+  "auth_requirement": "arbiter"
+}
+```
+
+*Opens a committed vote while `commit_deadline < now <= reveal_deadline` (#442). Emits `PanelVoteRevealed`.*
+
+---
+
+### 88. `tally_panel`
+
+```json
+{
+  "name": "tally_panel",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ArbiterNotConfigured", "PanelVotingOpen", "PanelNoRuling"],
+  "state_transition": { "from": "Disputed", "to": "<previous_status>|Cancelled|Forfeited|Defaulted|Settled" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Applies the panel's ruling once every committed vote is revealed or `reveal_deadline` has passed (#442). With no winner it fails with `PanelNoRuling` and `expire_dispute_window` ends the dispute. Emits any `Payout` legs and `PanelRuled`.*
+
+---
+
+### 89. `add_tranche`
+
+```json
+{
+  "name": "add_tranche",
+  "args": [
+    { "name": "bps", "type": "u32" },
+    { "name": "claim_window_secs", "type": "u64" }
+  ],
+  "returns": "Result<u32, Error>",
+  "errors": ["InvalidState", "TrancheCapReached", "InvalidBps", "InvalidWindow"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Adds a consented mid-season advance tranche (#440) while the commitment is active (`Locked` through `ReadyForDelivery`) and under `MAX_TRANCHES`. Requires both buyer and cooperative auth. Transfers `bps * total_amount / 10_000` from the buyer into escrow in the same call, opens the tranche's claim window immediately, and returns its 1-based index (3, 4, ...). Emits `TrancheAdded`.*
+
+### 90. `claim_advance`
+
+```json
+{
+  "name": "claim_advance",
+  "args": [
+    { "name": "tranche", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "InvalidTranche", "NotYetOpened", "AlreadyClaimed", "AlreadyExpired", "ClaimWindowPassed"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Cooperative claims any advance tranche by its 1-based index (1/2 fixed, 3+ added by `add_tranche`), within the inclusive deadline boundary. Requires cooperative auth.*
+
+### 91. `reclaim_advance`
+
+```json
+{
+  "name": "reclaim_advance",
+  "args": [
+    { "name": "tranche", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "InvalidTranche", "NotYetOpened", "AlreadyClaimed", "AlreadyExpired", "ClaimWindowNotPassed"],
+  "state_transition": null,
+  "auth_requirement": "buyer"
+}
+```
+
+*Buyer reclaims any advance tranche by its 1-based index after its claim window has passed unclaimed (strictly after the deadline). Requires buyer auth.*
+
+### 92. `configure_depeg_breaker`
+
+```json
+{
+  "name": "configure_depeg_breaker",
+  "args": [
+    { "name": "config", "type": "DepegConfig" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "DepegAlreadyConfigured", "InvalidDepegConfig"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*One-time, `Draft`-only agreement of the depeg circuit breaker (#417, PRD §16.3): the oracle feed for the settlement token (exactly one of `price_asset` / `stellar_asset`), `peg_price`, `depeg_threshold_bps` (`1..=10_000`), `max_hold_secs` (`1..=MAX_PEG_HOLD_SECS`) and the loss-allocation rule `buyer_loss_share_bps` (`0..=10_000`). Requires buyer and cooperative auth. Emits `DepegBreakerConfigured`. See `docs/fx.md` §"Depeg circuit breaker".*
+
+### 93. `get_depeg_config`
+
+```json
+{
+  "name": "get_depeg_config",
+  "args": [],
+  "returns": "Result<Option<DepegConfig>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the agreed depeg circuit breaker, if any (#417). No auth required.*
+
+### 94. `get_peg_hold`
+
+```json
+{
+  "name": "get_peg_hold",
+  "args": [],
+  "returns": "Result<Option<PegHold>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Read-only view of the commitment's peg hold, if `check_peg` ever opened one (#417): `started_at`, `expires_at`, the last off-peg `observed_price`, and whether it is still `active`. No auth required.*
+
+### 95. `check_peg`
+
+```json
+{
+  "name": "check_peg",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "DepegNotConfigured"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds.*
+
+---
+
+### 96. `set_member_registry`
+
+```json
+{
+  "name": "set_member_registry",
+  "args": [{ "name": "registry", "type": "Address" }],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "MemberRegistryAlreadySet"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*One-time, `Draft`-only member-uniqueness registry configuration.*
+
+---
+
+### 97. `get_member_registry`
+
+```json
+{"name":"get_member_registry","args":[],"returns":"Result<Option<Address>, Error>","errors":["NotInitialized"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only view of the configured member registry.*
+
+---
+
+### 98. `consent_multi_commitment`
+
+```json
+{
+  "name": "consent_multi_commitment",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "other", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "MemberRegistryNotSet"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Cooperative consent for legitimate multi-commitment membership.*
+
+---
+
+### 99. `release_members`
+
+```json
+{"name":"release_members","args":[{"name":"offset","type":"u32"},{"name":"limit","type":"u32"}],"returns":"Result<u32, Error>","errors":["NotInitialized","MemberReleaseNotTerminal","MemberRegistryNotSet"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Permissionless cleanup of registry slots held by terminal commitments.*
+
+---
+
+### 100. `set_allocation_root`
+
+```json
+{"name":"set_allocation_root","args":[{"name":"root","type":"BytesN<32>"}],"returns":"Result<(), Error>","errors":["NotInitialized","InvalidState","AllocationRootAlreadySet","AllocationNotSet"],"state_transition":null,"auth_requirement":"cooperative"}
+```
+
+*Cooperative-gated, `Draft`-only member allocation root.*
+
+---
+
+### 101. `get_allocation_root`
+
+```json
+{"name":"get_allocation_root","args":[],"returns":"Result<Option<AllocationCommitment>, Error>","errors":["NotInitialized"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only view of the allocation commitment root.*
+
+---
+
+### 102. `get_member_pool`
+
+```json
+{"name":"get_member_pool","args":[],"returns":"Result<Option<MemberPool>, Error>","errors":["NotInitialized"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only view of the funded member pool.*
+
+---
+
+### 103. `has_claimed`
+
+```json
+{"name":"has_claimed","args":[{"name":"member_hash","type":"BytesN<32>"}],"returns":"bool","errors":[],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only marker for whether a member has claimed.*
+
+---
+
+### 104. `quote_share`
+
+```json
+{"name":"quote_share","args":[{"name":"share_bps","type":"u32"}],"returns":"Result<i128, Error>","errors":["NotInitialized"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only quote of a member share.*
+
+---
+
+### 105. `claim_share`
+
+```json
+{
+  "name": "claim_share",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "share_bps", "type": "u32" },
+    { "name": "wallet", "type": "Address" },
+    { "name": "proof", "type": "Vec<BytesN<32>>" }
+  ],
+  "returns": "Result<i128, Error>",
+  "errors": ["NotInitialized", "InvalidState", "AllocationRootNotSet", "MemberAlreadyClaimed", "InvalidProof"],
+  "state_transition": null,
+  "auth_requirement": "member_wallet"
+}
+```
+
+*Authenticated member claim against the allocation Merkle proof.*
+
+---
+
+### 106. `sweep_member_pool`
+
+```json
+{"name":"sweep_member_pool","args":[],"returns":"Result<i128, Error>","errors":["NotInitialized","InvalidState","AllocationRootNotSet","ClaimWindowOpen","ClaimWindowClosed"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Settles the remaining member pool after the claim window closes.*
 
 ---
 
 ## Summary
 
-| Total Methods | 82 public methods |
+| Total Methods | 106 public methods |
 |---|---|
-| Auth-gated | 40 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 42 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 29 methods declare a `state_transition`, 21 are read-only views |
-| Error variants | 90 distinct `Error` variants across all methods |
+| Auth-gated | 51 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 55 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 30 methods declare a `state_transition`, 25 are read-only views |
+| Error variants | 119 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

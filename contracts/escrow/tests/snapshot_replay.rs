@@ -616,9 +616,18 @@ fn build(snap: &Snapshot) -> Scene {
                 );
                 OracleConfig {
                     oracle_contract: id,
-                    price_asset: Symbol::new(&env, symbol),
+                    price_asset: Some(Symbol::new(&env, symbol)),
+                    stellar_asset: None,
                     max_age_secs: *max_age,
                     denominated_amount: *denominated,
+                    secondary_oracle: None,
+                    secondary_price_asset: None,
+                    secondary_stellar_asset: None,
+                    max_divergence_bps: None,
+                    twap_records: None,
+                    twap_window_secs: None,
+                    fx_floor: None,
+                    fx_cap: None,
                 }
             });
 

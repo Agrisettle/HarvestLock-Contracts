@@ -366,6 +366,36 @@ an hour of rounds (12) with admin `set_price`. Two shapes:
 - **The full-round worst case adds only ~2–3%.** Reflector's per-asset work
   is small next to its fixed cost.
 
+### A second source (#419) and a TWAP (#420) (measured 2026-12-18)
+
+`fx_cost_of_second_source_and_twap`, same binary, all nine assets per round.
+`resolve_fx_shortfall` is on its dearest path, a live read because no rate was
+recorded at delivery. The oracle holds 24 rounds except in the last row.
+
+| Configuration | `oracle_rate` CPU | `resolve_fx_shortfall` CPU | vs. one source | Mem bytes (resolve) | Read entries (resolve) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 source, last price | 952,747 | 1,689,279 | 1.0× | 709,041 | 7 |
+| 2 sources, last price | 2,537,732 | 2,825,898 | 1.7× | 1,124,354 | 8 |
+| 1 source, N = 5 | 1,493,856 | 2,232,842 | 1.3× | 782,153 | 11 |
+| 1 source, N = 12 | 2,278,267 | 3,020,789 | 1.8× | 907,453 | 18 |
+| 2 sources, N = 5 | 3,620,637 | 3,913,464 | 2.3× | 1,270,658 | 16 |
+| 2 sources, N = 12 | 5,208,417 | 5,508,246 | 3.3× | 1,524,233 | 30 |
+| 2 sources, N = 12, only 12 rounds exist | 21,523,972 | **21,817,450** | 12.9× | 1,726,532 | 28 |
+
+- Two sources cost less than double at resolution, because the normalised rate
+  saves the separate `decimals()` call there. `oracle_rate` pays for it instead.
+- Each extra record costs about 112k instructions and one read entry: Reflector
+  keeps two rounds in its instance cache and loads older ones from temporary
+  storage.
+- **The last row is the one to know about.** `prices` walks back round by round
+  until it has enough records, and this binary collects one more than requested.
+  When the feed has fewer, the walk goes on through empty rounds: the same
+  `prices(N = 12)` call costs 1.97M with 24 rounds published and 10.13M with
+  12. A new or patchy feed is therefore dearer than a full one.
+- The worst row is at **5.5% of the CPU limit**, 4.1% of memory and 15% of read
+  entries, so `MAX_TWAP_RECORDS = 12` leaves ample room. Configurations that use
+  neither option make the same oracle calls as before.
+
 ### Against the per-transaction limits: not close
 
 Measured against the same testnet limits `tests/resource_limits.rs` uses,

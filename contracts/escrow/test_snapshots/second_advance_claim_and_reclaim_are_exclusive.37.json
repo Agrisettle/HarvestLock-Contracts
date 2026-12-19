@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "30439"
+                        "u64": "47105"
                       }
                     },
                     {
@@ -158,7 +158,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "92933"
+                        "u64": "12745"
                       }
                     },
                     {
@@ -269,13 +269,17 @@
       ]
     ],
     [
-      [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
-        {
-          "function": {
-            "contract_fn": {
-              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-              "function_name": "mark_checkpoint",
+      [],
+    []
+  ],
+  "ledger": {
+    "protocol_version": 30,
+    "sequence_number": 0,
+    "timestamp": 703080487823,
+    "network_id": "0000000000000000000000000000000000CAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "base_reserve": 0,
+    "min_persistent_entry_ttl": 4096,
+    "mipoint",
               "args": []
             }
           },
@@ -304,7 +308,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 912771822226,
+    "timestamp": 525321865087,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -518,7 +522,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "912771822226"
+                              "u64": "525321865088"
                             }
                           },
                           {
@@ -550,7 +554,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "912771822226"
+                              "u64": "525321865088"
                             }
                           },
                           {
@@ -582,7 +586,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "30439"
+                              "u64": "47105"
                             }
                           },
                           {
@@ -606,7 +610,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "912771724924"
+                              "u64": "525321773296"
                             }
                           },
                           {
@@ -622,7 +626,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "912771924924"
+                              "u64": "525321973296"
                             }
                           },
                           {
@@ -851,7 +855,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "92933"
+                              "u64": "12745"
                             }
                           },
                           {
@@ -899,6 +903,18 @@
                             }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
                       }
                     }
                   ]

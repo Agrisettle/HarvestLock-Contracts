@@ -86,7 +86,7 @@
 //! resolved, so the comparison uses final, settled figures rather than
 //! a snapshot that could still change — reads a fresh oracle rate,
 //! converts `oracle_config.denominated_amount` (the deal's true value
-//! in `price_asset`, adjusted by `confirm_delivery`'s `settlement_bps`)
+//! in the selected asset, adjusted by `confirm_delivery`'s `settlement_bps`)
 //! into the settlement token, and compares it against what's actually
 //! escrowed. A shortfall (the settlement currency strengthened enough
 //! since funding that the escrowed amount no longer covers the
@@ -202,11 +202,11 @@ mod reflector;
 #[cfg(any(test, feature = "testutils"))]
 pub mod testutils;
 
-use reflector::{Asset as ReflectorAsset, ReflectorPulseClient};
+use reflector::{Asset as ReflectorAsset, PriceData, ReflectorPulseClient};
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
-    Address, BytesN, Env, IntoVal, Symbol, Val, Vec,
+    xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
 // Build metadata embedded in the WASM's `contractmetav0` custom section (#246),
@@ -243,6 +243,13 @@ pub const MAX_GRADE_ENTRIES: u32 = 16;
 /// `AllocationTooLarge` error.
 pub const MAX_ALLOCATION_MEMBERS: u32 = 200;
 
+/// Maximum number of advance tranches, including the two fixed tranches
+/// (tranche 1 and tranche 2). Caps consented extra tranches (#440) at two
+/// mid-season top-ups while keeping every per-tranche loop in `settle`,
+/// `resolve_fx_shortfall`, `available_actions` and `get_commitment_view`
+/// bounded and cheap. See `Error::TrancheCapReached`.
+pub const MAX_TRANCHES: u32 = 4;
+
 /// Largest `OracleConfig::denominated_amount` `initialize` accepts (#247):
 /// the biggest value for which `bps_amount(denominated_amount, 10_000)` —
 /// `denominated_amount * 10_000`, the largest multiply `resolve_fx_shortfall`
@@ -255,6 +262,14 @@ pub const MAX_ALLOCATION_MEMBERS: u32 = 200;
 /// `initialize` cannot know, and is the F4 finding pinned in
 /// `tests/oracle_fault_injection.rs`.
 pub const MAX_DENOMINATED_AMOUNT: i128 = i128::MAX / 10_000;
+
+/// Most records a TWAP may request (#420). Cost at this bound is measured in
+/// `tests/reflector_oracle_costs.rs` and recorded in `docs/gas-costs.md`.
+const MAX_TWAP_RECORDS: u32 = 12;
+
+/// Scale every rate is normalised to when two oracle sources are configured
+/// (#419), so neither source's availability decides how the result is read.
+const DUAL_SOURCE_DECIMALS: u32 = 14;
 
 /// Largest `total_amount` `initialize` accepts.
 ///
@@ -289,6 +304,15 @@ pub const MAX_CALLER_BOUNTY_BPS: u32 = 100;
 /// giving all three parties ample room for receipts, inspection reports, and
 /// rebuttals. See `Error::EvidenceCapReached`.
 pub const MAX_DISPUTE_EVIDENCE: u32 = 16;
+
+/// Most arbiters a panel may hold (#442). Bounds the per-dispute ballot list
+/// and the pairwise tally.
+pub const MAX_PANEL_ARBITERS: u32 = 7;
+
+/// Longest negotiation, commit, or reveal window a panel may be configured
+/// with (#442): 30 days each, so the panel's own windows add at most 90 days
+/// to a dispute.
+pub const MAX_PANEL_WINDOW_SECS: u64 = 30 * 24 * 60 * 60;
 
 /// The lifecycle state of a commitment. Advances monotonically through the
 /// main sequence; `Disputed` is a re-entrant pause; `Settled`, `Cancelled`,
@@ -385,6 +409,9 @@ pub enum AuthParty {
     /// `revoke_receivable`, the lender already on record) — the two
     /// signatures `assign_receivable` / `revoke_receivable` require (#432).
     CooperativeAndLender,
+    /// Any member of the configured arbiter panel, authenticating as the
+    /// `arbiter` it passes. Others are refused with `Error::NotAPanelArbiter`.
+    PanelArbiter,
 }
 
 /// The timestamp, if any, that bounds a callable action. The variant says
@@ -472,7 +499,8 @@ pub enum Error {
     InvalidAllocation = 22,
     /// `get_allocation` called before `set_allocation` ever ran.
     AllocationNotSet = 23,
-    /// `initialize`'s `oracle_config` was `Some` with either:
+    /// The supplied oracle config has one of these problems:
+    /// - both asset fields are present or both are missing;
     /// - `max_age_secs == 0`: a zero staleness bound would reject every
     ///   real quote, which is never what a caller actually wants (that's
     ///   what leaving `oracle_config` as `None` is for); or
@@ -486,7 +514,7 @@ pub enum Error {
     /// functions that read the oracle at all (#124).
     OracleNotConfigured = 25,
     /// The configured Reflector oracle returned `None` for
-    /// `oracle_config.price_asset` — it doesn't quote that asset at all
+    /// the configured asset — it doesn't quote that asset at all
     /// (call the oracle's own `assets()` to check what it does quote).
     OraclePriceUnavailable = 26,
     /// The most recent quote is older than `oracle_config.max_age_secs`
@@ -613,7 +641,11 @@ pub enum Error {
     /// `configure_arbitration` received invalid parameters: negative or
     /// oversized `fee_amount` / `bond_amount` (`> MAX_TOTAL_AMOUNT`),
     /// `buyer_fee_bps > 10_000`, `ruling_window_secs == 0`, or `arbiter`
-    /// equal to `buyer` or `cooperative` (#446).
+    /// equal to `buyer` or `cooperative` (#446). Also returned by
+    /// `configure_arbiter` / `configure_arbiter_panel` for an arbiter who is a
+    /// party, a panel that is empty, too large or has duplicates, or a
+    /// threshold outside `1..=arbiters.len()`; and by `reassign_buyer` /
+    /// `reassign_operator` when the incoming party is an arbiter (#441, #442).
     InvalidArbiterConfig = 52,
     /// `fund_arbiter_fee` called by a party whose share is already funded, or
     /// after the full arbitration fee has already been escrowed (#446).
@@ -732,29 +764,120 @@ pub enum Error {
     /// `lock` could not put the attached cover in force: its provider has not
     /// funded it, its season is over, or the premium transfer failed.
     CoverNotActivated = 87,
+    /// `add_tranche` called when the commitment already has [`MAX_TRANCHES`]
+    /// tranches (the two fixed tranches plus the extra ones) (#440).
+    TrancheCapReached = 88,
+    /// A tranche index passed to `add_tranche`'s downstream callers or to
+    /// `claim_advance`/`reclaim_advance` does not exist (#440).
+    InvalidTranche = 89,
+    /// `configure_depeg_breaker` called a second time — the depeg circuit
+    /// breaker is agreed once, in `Draft`, and never changed (#417).
+    DepegAlreadyConfigured = 90,
+    /// `configure_depeg_breaker` received invalid parameters: not exactly
+    /// one asset selector, `max_age_secs == 0`, `peg_price <= 0`,
+    /// `depeg_threshold_bps` outside `1..=10_000`, `max_hold_secs` outside
+    /// `1..=MAX_PEG_HOLD_SECS`, or `buyer_loss_share_bps > 10_000`, or an
+    /// oracle address that is the settlement token or this escrow (#417).
+    InvalidDepegConfig = 91,
+    /// `check_peg` called on a commitment with no depeg circuit breaker
+    /// configured (#417).
+    DepegNotConfigured = 92,
+    /// `settle` called while a peg hold is open (`now <= expires_at`): the
+    /// settlement token is off its peg and the agreed hold has not yet run
+    /// out. Wait for `check_peg` to record a recovery, or for the hold to
+    /// expire (#417).
+    PegHoldActive = 93,
+    /// `settle` read the settlement token's price outside the agreed depeg
+    /// band and no peg hold has been opened yet. Call `check_peg` to open
+    /// the hold; this error cannot record it itself, since a failed call
+    /// writes nothing (#417).
+    DepegDetected = 94,
+    /// A `RulingOutcome::SettleAsAttested` was requested for a dispute flagged
+    /// before `Delivered`: there is no attestation to settle on (#441).
+    DeliveryNotAttested = 95,
+    /// `commit_panel_vote` or `reveal_panel_vote` called by an address that is
+    /// not on the configured panel (#442).
+    NotAPanelArbiter = 96,
+    /// `commit_panel_vote` called after `commit_deadline` (#442).
+    PanelCommitClosed = 97,
+    /// The arbiter has already committed (or already revealed) its vote for
+    /// this dispute (#442).
+    PanelVoteAlreadyCast = 98,
+    /// `reveal_panel_vote` called at or before `commit_deadline` (#442).
+    PanelRevealNotOpen = 99,
+    /// `reveal_panel_vote` called after `reveal_deadline` (#442).
+    PanelRevealClosed = 100,
+    /// `reveal_panel_vote` called by an arbiter that never committed (#442).
+    PanelVoteNotCommitted = 101,
+    /// The revealed vote and salt do not hash to the arbiter's commitment
+    /// (#442).
+    PanelCommitmentMismatch = 102,
+    /// `tally_panel` called while a vote can still be cast or revealed (#442).
+    PanelVotingOpen = 103,
+    /// `tally_panel` found no single outcome with enough votes (a tie, a split
+    /// vote, or too few reveals). The dispute ends through `resolve_dispute`,
+    /// `resolve_dispute_split`, or `expire_dispute_window` instead (#442).
+    PanelNoRuling = 104,
+    /// `expire_dispute_window` refused because the panel reached a ruling that
+    /// `tally_panel` has not applied yet (#442).
+    PanelRulingPending = 105,
+    /// The two oracle sources differ by more than `max_divergence_bps` (#419).
+    // Nothing resolves until they agree.
+    OraclePricesDiverged = 106,
+    /// Oracle records cover under half of the TWAP window (#420).
+    OracleHistoryTooThin = 107,
+    /// `set_member_registry` called when one is already configured (#391).
+    /// The registry is immutable once agreed: repointing it mid-commitment
+    /// would strand every member already registered under the old one.
+    MemberRegistryAlreadySet = 108,
+    /// A member-uniqueness call was made on a commitment with no registry
+    /// configured (#391).
+    MemberRegistryNotSet = 109,
+    /// `set_allocation` was refused because the configured registry reports a
+    /// member as already counted by another live commitment (#391, PRD
+    /// §16.3). The cooperatives can agree an explicit two-party override for
+    /// legitimate multi-crop membership.
+    MemberAlreadyCommitted = 110,
+    /// `release_members` was called before the commitment reached a terminal
+    /// status (#391). A live commitment's members stay counted.
+    MemberReleaseNotTerminal = 111,
+    /// `set_allocation_root` called when one is already set (#388). The root
+    /// is immutable: a root that can change after `lock` is one the buyer
+    /// never agreed to.
+    AllocationRootAlreadySet = 112,
+    /// A Rung 2 claim was made on a commitment with no allocation root (#388).
+    AllocationRootNotSet = 113,
+    /// `claim_share`'s proof does not reconstruct the committed root (#388).
+    InvalidProof = 114,
+    /// This member has already claimed their share (#388).
+    MemberAlreadyClaimed = 115,
+    /// The claim window has closed, or the pool has already been swept (#388).
+    ClaimWindowClosed = 116,
+    /// `sweep_member_pool` called while the claim window is still open (#388).
+    ClaimWindowOpen = 117,
     /// `agree_fallback_rate` called before the fallback grace period has
     /// strictly passed since the last failed oracle probe (#422).
-    FallbackGraceNotPassed = 88,
+    FallbackGraceNotPassed = 118,
     /// `agree_fallback_rate` or `settle` attempted to use a fallback rate
     /// while a fresh oracle quote is still available (#422).
-    FreshOracleAvailable = 89,
+    FreshOracleAvailable = 119,
     /// `agree_fallback_rate` called when a fallback rate has already been
     /// agreed for this commitment — the rate is one-time and immutable (#422).
-    FallbackRateAlreadySet = 90,
+    FallbackRateAlreadySet = 120,
     /// `settle` asked to use the fallback rate but none has been agreed yet (#422).
-    FallbackRateNotSet = 91,
+    FallbackRateNotSet = 121,
     /// `settle` received a `max_slippage_bps` over 10_000 (#423).
-    InvalidSlippageBps = 92,
+    InvalidSlippageBps = 122,
     /// The on-chain swap returned less than `min_out`, breaching the slippage
     /// bound; `settle` fell back to paying the cooperative in the escrow token
     /// instead (#423).
-    SwapSlippageBreached = 93,
+    SwapSlippageBreached = 123,
     /// `settle` requested a swap but no router is configured for this
     /// commitment (#423).
-    SwapNotConfigured = 94,
+    SwapNotConfigured = 124,
     /// The router contract could not answer at all (unreachable, panicking, or
     /// undecodable reply) (#423).
-    RouterUnavailable = 95,
+    RouterUnavailable = 125,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -799,7 +922,7 @@ pub enum DataKey {
     /// fees or an arbiter no-show bond are held during a dispute (#446).
     Arbitration,
     /// What a split paid the cooperative (`i128`), for `get_receivable_view`.
-    /// Present only in `Status::SettledBySplit`.
+    /// Present only after an agreed split or a `SplitFunds` ruling.
     SplitPaid,
     /// Optional yield strategy (`YieldConfig`) agreed once in `Draft` by buyer
     /// + cooperative consent (#429, #430, #431). Absence means the deposit is
@@ -812,6 +935,11 @@ pub enum DataKey {
     /// The cooperative's receivable assignment (`ReceivableAssignment`), if
     /// any (#432).
     Receivable,
+    /// Consented extra advance tranches beyond the two fixed tranches (#440).
+    /// Stores a `Vec<ExtraTranche>` in the same instance entry as
+    /// `Commitment`, so it shares the instance TTL. Absence means the
+    /// commitment has only its two fixed tranches.
+    ExtraTranches,
     /// Present only when `initialize`'s `price_index_config` was `Some` —
     /// absence means settlement uses a fixed price.
     PriceIndexConfig,
@@ -830,6 +958,37 @@ pub enum DataKey {
     /// `refresh_fx_quote_status` — anchors the fallback grace window for
     /// `agree_fallback_rate` (#422). Absent until the first stale probe.
     FallbackGraceStarted,
+    /// Optional arbiter panel (`PanelConfig`), set once in `Draft` (#442).
+    PanelConfig,
+    /// The active dispute's panel windows and ballots (`PanelState`). Present
+    /// only while `Disputed` with a panel configured (#442).
+    PanelState,
+    /// Optional depeg circuit breaker (`DepegConfig`) agreed once in `Draft`
+    /// by buyer + cooperative consent (#417). Absence means `settle` never
+    /// checks the settlement token's peg.
+    DepegConfig,
+    /// The commitment's one peg hold (`PegHold`), present once `check_peg`
+    /// has seen the settlement token off its peg (#417).
+    PegHold,
+    /// Optional member-uniqueness registry (`Address`), agreed once in
+    /// `Draft` by buyer + cooperative consent (#391). Absence means this
+    /// commitment makes no cross-contract uniqueness check — Rung 1
+    /// behaviour, unchanged.
+    MemberRegistry,
+    /// Optional `AllocationCommitment` (Rung 2, #388). Absence means this
+    /// commitment settles Rung 1: one lump sum to the cooperative.
+    AllocationRoot,
+    /// The claimable `MemberPool`, present from `settle` until the pool is
+    /// emptied or swept (Rung 2, #388).
+    MemberPool,
+    /// `bool` marker that one member has claimed. One persistent entry per
+    /// claimant, written by the claimant: a bitmap in the instance entry
+    /// would be a hot value every claim rewrites and every call loads.
+    MemberClaimed(BytesN<32>),
+    /// `i128` — what the pool held when `settle` funded it. Each share is a
+    /// fraction of this, not of what is left, so a claim amount does not
+    /// depend on how many others have already claimed.
+    MemberPoolFunded,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -877,8 +1036,9 @@ pub enum DisputeReason {
     Grade,
 }
 
-/// Binding resolution outcome an arbiter may order via `arbiter_rule` once the
-/// negotiation window has strictly passed (#444, #449).
+/// Binding resolution outcome an arbiter (`arbiter_rule`) or an arbiter panel
+/// (`tally_panel`) may order once the negotiation window has strictly passed
+/// (#444, #449, #442).
 #[contracttype]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RulingOutcome {
@@ -897,6 +1057,10 @@ pub enum RulingOutcome {
     /// balance between `cooperative` (`coop_bps / 10_000`) and `buyer` (the
     /// remainder).
     SplitFunds,
+    /// Uphold the operator's attestation: pay exactly what `settle` would pay
+    /// and enter `Status::Settled` (#441). Only for a dispute flagged from
+    /// `Delivered`, with everything `settle` requires already resolved.
+    SettleAsAttested,
 }
 
 impl DisputeReason {
@@ -907,10 +1071,11 @@ impl DisputeReason {
     /// full `DisputeReason × RulingOutcome` matrix:
     /// - `Grade`: no on-chain outcomes (rejected at flag time).
     /// - `NonDelivery`: `Resume`, `CancelAndRefund`, `ForfeitToBuyer`.
-    /// - `Quantity`: `Resume`, `SplitFunds`.
-    /// - `Payment`: `Resume`, `DefaultToCooperative`, `SplitFunds`.
-    /// - `CounterpartyConduct`: all five outcomes.
-    /// - `Other`: `Resume`, `CancelAndRefund`, `SplitFunds`.
+    /// - `Quantity`: `Resume`, `SplitFunds`, `SettleAsAttested`.
+    /// - `Payment`: `Resume`, `DefaultToCooperative`, `SplitFunds`,
+    ///   `SettleAsAttested`.
+    /// - `CounterpartyConduct`: all six outcomes.
+    /// - `Other`: `Resume`, `CancelAndRefund`, `SplitFunds`, `SettleAsAttested`.
     ///
     /// Pure helper — no auth required.
     pub fn allows_outcome(self, outcome: RulingOutcome) -> bool {
@@ -922,19 +1087,24 @@ impl DisputeReason {
                     | RulingOutcome::CancelAndRefund
                     | RulingOutcome::ForfeitToBuyer
             ),
-            DisputeReason::Quantity => {
-                matches!(outcome, RulingOutcome::Resume | RulingOutcome::SplitFunds)
-            }
+            DisputeReason::Quantity => matches!(
+                outcome,
+                RulingOutcome::Resume | RulingOutcome::SplitFunds | RulingOutcome::SettleAsAttested
+            ),
             DisputeReason::Payment => matches!(
                 outcome,
                 RulingOutcome::Resume
                     | RulingOutcome::DefaultToCooperative
                     | RulingOutcome::SplitFunds
+                    | RulingOutcome::SettleAsAttested
             ),
             DisputeReason::CounterpartyConduct => true,
             DisputeReason::Other => matches!(
                 outcome,
-                RulingOutcome::Resume | RulingOutcome::CancelAndRefund | RulingOutcome::SplitFunds
+                RulingOutcome::Resume
+                    | RulingOutcome::CancelAndRefund
+                    | RulingOutcome::SplitFunds
+                    | RulingOutcome::SettleAsAttested
             ),
         }
     }
@@ -953,6 +1123,152 @@ pub struct DisputeContext {
     /// `true` once `escalate_dispute` has recorded escalation for the active
     /// dispute window.
     pub escalated: bool,
+}
+
+/// A k-of-n arbiter panel with commit-reveal voting (#442). Agreed once, in
+/// `Draft`, by buyer + cooperative via `configure_arbiter_panel`; mutually
+/// exclusive with the single-arbiter configurations.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelConfig {
+    /// The panel: `1..=MAX_PANEL_ARBITERS` distinct addresses, none of them a
+    /// named party.
+    pub arbiters: Vec<Address>,
+    /// Matching votes an outcome needs, in `1..=arbiters.len()`.
+    pub threshold: u32,
+    /// Seconds after a dispute is flagged before votes may be committed.
+    pub negotiation_window_secs: u64,
+    /// Seconds the commit phase lasts after the negotiation window.
+    pub commit_window_secs: u64,
+    /// Seconds the reveal phase lasts after the commit phase.
+    pub reveal_window_secs: u64,
+}
+
+/// One revealed panel vote (#442). Two votes match only if both fields match.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelVote {
+    /// The outcome voted for.
+    pub outcome: RulingOutcome,
+    /// The cooperative's share for `SplitFunds`; `0` for any other outcome.
+    pub coop_bps: u32,
+}
+
+/// One arbiter's ballot for the active dispute (#442).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelBallot {
+    /// The arbiter that committed.
+    pub arbiter: Address,
+    /// The hash it committed to; see [`panel_commitment`].
+    pub commitment: BytesN<32>,
+    /// The vote once revealed, empty until then. (A list of at most one:
+    /// `Option` of a contract struct is not supported by `#[contracttype]`.)
+    pub vote: Vec<PanelVote>,
+}
+
+/// The panel's phases and ballots for the active dispute (#442).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelState {
+    /// Votes may be committed while `commit_opens < now <= commit_deadline`.
+    pub commit_opens: u64,
+    /// Votes may be revealed while `commit_deadline < now <= reveal_deadline`.
+    /// Also identifies the dispute round inside the vote hash.
+    pub commit_deadline: u64,
+    /// Last second a vote may be revealed.
+    pub reveal_deadline: u64,
+    /// Ballots in commit order, at most one per arbiter.
+    pub ballots: Vec<PanelBallot>,
+}
+
+/// The hash an arbiter commits to with `commit_panel_vote` (#442).
+///
+/// `sha256("HLPANEL1" || xdr(escrow) || xdr(arbiter) || commit_deadline ||
+/// outcome || coop_bps || salt)`, where the addresses are XDR `ScVal`s, the
+/// integers are big-endian (8, 4 and 4 bytes), `outcome` is the variant's
+/// position in [`RulingOutcome`] and `salt` is 32 random bytes.
+///
+/// The arbiter's own address is part of the hash, so copying another
+/// arbiter's commitment yields one the copier can never reveal. Compute this
+/// off-chain: an entry point would send the secret vote to an RPC node.
+///
+/// Pure helper — no auth required.
+pub fn panel_commitment(
+    env: &Env,
+    escrow: &Address,
+    arbiter: &Address,
+    commit_deadline: u64,
+    vote: PanelVote,
+    salt: &BytesN<32>,
+) -> BytesN<32> {
+    let mut preimage = Bytes::from_slice(env, b"HLPANEL1");
+    preimage.append(&escrow.to_xdr(env));
+    preimage.append(&arbiter.to_xdr(env));
+    preimage.extend_from_array(&commit_deadline.to_be_bytes());
+    preimage.extend_from_array(&(vote.outcome as u32).to_be_bytes());
+    preimage.extend_from_array(&vote.coop_bps.to_be_bytes());
+    preimage.extend_from_array(&salt.to_array());
+    env.crypto().sha256(&preimage).into()
+}
+
+/// One member's leaf in the allocation commitment (Transparency Ladder Rung 2;
+/// see `docs/transparency-ladder.md` §5).
+///
+/// `sha256(0x00 || member_hash || be32(share_bps) || wallet_xdr)`. The `0x00`
+/// prefix is domain separation against [`allocation_node`]'s `0x01`: without
+/// it a 64-byte leaf preimage could be presented as an interior node, which is
+/// the second-preimage attack every Merkle distribution has to defend against.
+///
+/// Pure helper — no auth required, callable by anyone, so a client can build
+/// the same leaf the contract will.
+pub fn allocation_leaf(
+    env: &Env,
+    member_hash: &BytesN<32>,
+    share_bps: u32,
+    wallet: &Address,
+) -> BytesN<32> {
+    let mut preimage = Bytes::from_slice(env, &[0u8]);
+    preimage.extend_from_array(&member_hash.to_array());
+    preimage.extend_from_array(&share_bps.to_be_bytes());
+    preimage.append(&wallet.to_xdr(env));
+    env.crypto().sha256(&preimage).into()
+}
+
+/// One interior node of the allocation commitment: `sha256(0x01 || lo || hi)`,
+/// where `lo`/`hi` are the two children in ascending byte order.
+///
+/// Pure helper — no auth required.
+///
+/// Hashing the sorted pair is what removes the leaf index from a proof: the
+/// verifier does not need to know whether a sibling was on the left or the
+/// right. See `docs/transparency-ladder.md` §5.
+pub fn allocation_node(env: &Env, a: &BytesN<32>, b: &BytesN<32>) -> BytesN<32> {
+    let (lo, hi) = if a.to_array() <= b.to_array() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let mut preimage = Bytes::from_slice(env, &[1u8]);
+    preimage.extend_from_array(&lo.to_array());
+    preimage.extend_from_array(&hi.to_array());
+    env.crypto().sha256(&preimage).into()
+}
+
+/// Recompute an allocation root from a leaf and its bottom-up sibling path.
+///
+/// Pure helper — no auth required. A client can call this to check a proof
+/// before paying for a transaction that would fail.
+pub fn allocation_root_from_proof(
+    env: &Env,
+    leaf: &BytesN<32>,
+    proof: &Vec<BytesN<32>>,
+) -> BytesN<32> {
+    let mut node = leaf.clone();
+    for sibling in proof.iter() {
+        node = allocation_node(env, &node, &sibling);
+    }
+    node
 }
 
 /// How already-claimed advances are treated when a commitment is mutually
@@ -1223,10 +1539,11 @@ pub struct ReceivableAssignment {
     pub paid: i128,
 }
 
-/// Which Reflector oracle instance and asset symbol `oracle_rate` and
+/// Which Reflector oracle instance and asset `oracle_rate` and
 /// `resolve_fx_shortfall` read from, how old a quote they'll accept, and
-/// what the deal is actually worth in that currency. Set once, at
-/// `initialize`.
+/// what the deal is actually worth in that currency. Exactly one asset
+/// field selects the feed. A legacy map with only `price_asset` still
+/// decodes as a symbol quote on Protocol 30.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OracleConfig {
@@ -1234,42 +1551,292 @@ pub struct OracleConfig {
     /// "Fiat exchange rates" instance, `CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W`
     /// (see `reflector.rs`).
     pub oracle_contract: Address,
-    /// The asset symbol to quote against that oracle's `base()` — e.g.
-    // `NGN`. Always queried as `ReflectorAsset::Other`, since this
-    // contract's use case is fiat/FX symbols, not Stellar-native assets.
-    pub price_asset: Symbol,
+    /// Fiat/CEX feed, e.g. `Other(EUR)`. Leave unset for a DEX quote.
+    pub price_asset: Option<Symbol>,
+    /// DEX feed, quoted as `Stellar(token_contract)`.
+    pub stellar_asset: Option<Address>,
     /// Maximum age, in seconds, a quote may have and still be accepted —
     /// PRD §16.3's oracle staleness bound.
     // Must be > 0.
     pub max_age_secs: u64,
-    /// The deal's true value in `price_asset`, in the same "smallest unit,
-    /// 7 decimal places" convention `total_amount` already uses for the
-    /// settlement token (so e.g.
-    // 1 NGN == 10_000_000 units here, matching how 1 XLM == 10_000_000
-    // stroops) — **not** the same number as `total_amount`, which is
-    // `denominated_amount`'s value *at whatever rate happened to hold when
-    // the deal was funded*. `resolve_fx_shortfall` reprices this at a fresh
-    // rate; the gap between that and what's actually escrowed is PRD §4.2's
-    // FX risk, make concrete. This field always uses the 7-decimal
-    // convention; `resolve_fx_shortfall` converts the result to the
-    // settlement token's own `decimals()` (which is not necessarily 7 — see
-    // #258) before comparing it with the escrowed balance. See that
-    // function's doc comment for the worked example.
-    //
-    // **Not** the oracle's `decimals()` — that is a property of the oracle,
-    // read live at settlement and assumed immutable (see
-    // `docs/reflector-decimals-assumption.md`, issue #63); this field is
-    // the deal's value in the same 7-decimal units as `total_amount`.
-    //
-    // **Must be in `1..=MAX_DENOMINATED_AMOUNT`** (#247), or `initialize`
-    // refuses with `InvalidOracleConfig`. Zero or negative would make
-    // `resolve_fx_shortfall`'s `fx_adjusted_total <= 0`, so `settle` would
-    // pay the cooperative nothing and refund everything to the buyer after
-    // a full delivery. Above `MAX_DENOMINATED_AMOUNT` (`i128::MAX /
-    // 10_000`), `bps_amount(denominated_amount, settlement_bps)` would
-    // overflow and trap at settlement. Both mistakes are caught at deploy
-    // time instead of only showing up when the deal settles.
+    /// The deal's true value in the selected asset, in the same "smallest
+    /// unit, 7 decimal places" convention `total_amount` already uses
+    /// for the settlement token (so e.g. 1 NGN == 10_000_000 units here,
+    /// matching how 1 XLM == 10_000_000 stroops) — **not** the same
+    /// number as `total_amount`, which is `denominated_amount`'s value
+    /// *at whatever rate happened to hold when the deal was funded*.
+    /// `resolve_fx_shortfall` reprices this at a fresh rate; the gap
+    /// between that and what's actually escrowed is PRD §4.2's FX risk,
+    /// make concrete. This field always uses the 7-decimal convention;
+    /// `resolve_fx_shortfall` converts the result to the settlement token's
+    /// own `decimals()` (which is not necessarily 7 — see #258) before
+    /// comparing it with the escrowed balance. See that function's doc
+    /// comment for the worked example.
+    ///
+    /// **Not** the oracle's `decimals()` — that is a property of the
+    /// oracle, read live at settlement and assumed immutable (see
+    /// `docs/reflector-decimals-assumption.md`, issue #63); this field is
+    /// the deal's value in the same 7-decimal units as `total_amount`.
+    ///
+    /// **Must be in `1..=MAX_DENOMINATED_AMOUNT`** (#247), or `initialize`
+    /// refuses with `InvalidOracleConfig`. Zero or negative would make
+    /// `resolve_fx_shortfall`'s `fx_adjusted_total <= 0`, so `settle` would
+    /// pay the cooperative nothing and refund everything to the buyer after
+    /// a full delivery. Above `MAX_DENOMINATED_AMOUNT` (`i128::MAX / 10_000`),
+    /// `bps_amount(denominated_amount, settlement_bps)` would overflow and
+    /// trap at settlement. Both mistakes are caught at deploy time instead
+    /// of only showing up when the deal settles.
     pub denominated_amount: i128,
+    /// Optional second SEP-40 source for the same pair (#419).
+    // Must differ from `oracle_contract`. `max_age_secs` applies to it too.
+    //
+    // When both sources are usable the rate is their median (for two values,
+    // the midpoint), or `OraclePricesDiverged` beyond the bound. When only one
+    // is usable it answers alone: the point of a second source is that one
+    // outage must not block settlement.
+    //
+    // These are flat `Option`s rather than one `Option<struct>` because the
+    // SDK cannot derive a field of that type. Absent keys decode as `None`, so
+    // configs encoded before #419/#420 stay valid.
+    pub secondary_oracle: Option<Address>,
+    /// Symbol at the second source, if not the primary's asset.
+    // Leaving both `secondary_*_asset` unset reuses the primary's.
+    pub secondary_price_asset: Option<Symbol>,
+    /// Likewise, as a token contract address.
+    pub secondary_stellar_asset: Option<Address>,
+    /// Largest accepted gap, in bps of the lower price (`1..=10_000`).
+    // Required with `secondary_oracle`, refused without it.
+    pub max_divergence_bps: Option<u32>,
+    /// Average this many recent records (`2..=12`) by time (#420).
+    // Applies to every source. Set together with `twap_window_secs`; with both
+    // unset the last price is used.
+    pub twap_records: Option<u32>,
+    /// How far back the average reaches.
+    // Must be > 0, and reachable: no record counts for longer than
+    // `max_age_secs`, so `twap_records * max_age_secs` has to cover at least
+    // the half window `OracleHistoryTooThin` demands.
+    pub twap_window_secs: Option<u64>,
+    /// Lowest rate `resolve_fx_shortfall` will convert at — the FX collar's
+    /// floor (#421, PRD §4.2). Same units as `OracleRate::price` (the
+    /// oracle's raw price, scaled by the oracle's own `decimals()`, or
+    /// 14 decimals with a `secondary_oracle`). A
+    /// quote below the floor is clamped up to it, which caps the
+    /// cooperative's downside. `None` leaves the rate unbounded below.
+    /// Must be > 0 when set, and no greater than `fx_cap`.
+    // With a `secondary_oracle` every rate is rescaled to 14 decimals (#419),
+    // so both bounds are at 14 decimals too, whatever either source uses.
+    pub fx_floor: Option<i128>,
+    /// Highest rate `resolve_fx_shortfall` will convert at — the FX
+    /// collar's cap (#421). Same units as `fx_floor`. A quote above the cap
+    /// is clamped down to it, which caps the buyer's top-up. `None` leaves
+    /// the rate unbounded above. Must be > 0 when set.
+    pub fx_cap: Option<i128>,
+}
+
+/// `OracleConfig`'s second source, with its fields known to be consistent.
+struct SecondSource {
+    oracle_contract: Address,
+    asset: ReflectorAsset,
+    max_divergence_bps: u32,
+}
+
+/// `OracleConfig`'s TWAP terms, with both known to be set.
+struct Twap {
+    records: u32,
+    window_secs: u64,
+}
+
+fn reflector_asset(
+    symbol: &Option<Symbol>,
+    address: &Option<Address>,
+) -> Result<ReflectorAsset, Error> {
+    match (symbol, address) {
+        (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
+        (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+        _ => Err(Error::InvalidOracleConfig),
+    }
+}
+
+impl OracleConfig {
+    fn asset(&self) -> Result<ReflectorAsset, Error> {
+        reflector_asset(&self.price_asset, &self.stellar_asset)
+    }
+
+    fn second_source(&self) -> Result<Option<SecondSource>, Error> {
+        let asset_overridden =
+            self.secondary_price_asset.is_some() || self.secondary_stellar_asset.is_some();
+        match (&self.secondary_oracle, self.max_divergence_bps) {
+            (Some(oracle_contract), Some(max_divergence_bps)) => Ok(Some(SecondSource {
+                oracle_contract: oracle_contract.clone(),
+                asset: if asset_overridden {
+                    reflector_asset(&self.secondary_price_asset, &self.secondary_stellar_asset)?
+                } else {
+                    self.asset()?
+                },
+                max_divergence_bps,
+            })),
+            (None, None) if !asset_overridden => Ok(None),
+            _ => Err(Error::InvalidOracleConfig),
+        }
+    }
+
+    fn twap(&self) -> Result<Option<Twap>, Error> {
+        match (self.twap_records, self.twap_window_secs) {
+            (Some(records), Some(window_secs)) => Ok(Some(Twap {
+                records,
+                window_secs,
+            })),
+            (None, None) => Ok(None),
+            _ => Err(Error::InvalidOracleConfig),
+        }
+    }
+
+    /// Whether a rate read under `self` means the same under `other`: same
+    /// sources, assets and averaging.
+    fn same_rate_terms(&self, other: &Self) -> bool {
+        // Everything but the age bound, the denomination and the collar, none
+        // of which is part of the rate: the recorded price is the raw one, and
+        // `resolve_fx_shortfall` collars it.
+        let mut other = other.clone();
+        other.max_age_secs = self.max_age_secs;
+        other.denominated_amount = self.denominated_amount;
+        other.fx_floor = self.fx_floor;
+        other.fx_cap = self.fx_cap;
+        *self == other
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        if self.max_age_secs == 0
+            || !(1..=MAX_DENOMINATED_AMOUNT).contains(&self.denominated_amount)
+        {
+            return Err(Error::InvalidOracleConfig);
+        }
+        // #421: a collar bound must be a usable rate, and the band must not
+        // be inverted (floor == cap is allowed: a fixed agreed rate).
+        if self.fx_floor.is_some_and(|f| f <= 0) || self.fx_cap.is_some_and(|c| c <= 0) {
+            return Err(Error::InvalidOracleConfig);
+        }
+        if let (Some(floor), Some(cap)) = (self.fx_floor, self.fx_cap) {
+            if floor > cap {
+                return Err(Error::InvalidOracleConfig);
+            }
+        }
+        self.asset()?;
+        if let Some(second) = self.second_source()? {
+            if second.oracle_contract == self.oracle_contract
+                || !(1..=10_000).contains(&second.max_divergence_bps)
+            {
+                return Err(Error::InvalidOracleConfig);
+            }
+        }
+        if let Some(twap) = self.twap()? {
+            let reach = self.max_age_secs.saturating_mul(u64::from(twap.records));
+            if !(2..=MAX_TWAP_RECORDS).contains(&twap.records)
+                || twap.window_secs == 0
+                || reach < twap.window_secs.div_ceil(2)
+            {
+                return Err(Error::InvalidOracleConfig);
+            }
+        }
+        Ok(())
+    }
+
+    /// Clamps `raw` into the agreed FX collar (#421). Without a collar the
+    /// raw rate passes through unchanged.
+    fn clamp_rate(&self, raw: i128) -> i128 {
+        let mut rate = raw;
+        if let Some(floor) = self.fx_floor {
+            rate = rate.max(floor);
+        }
+        if let Some(cap) = self.fx_cap {
+            rate = rate.min(cap);
+        }
+        rate
+    }
+}
+
+/// Largest `DepegConfig::max_hold_secs` `configure_depeg_breaker` accepts
+/// (#417): 30 days. The hold exists to ride out a short depeg, not to park
+/// a delivered deal's money indefinitely.
+pub const MAX_PEG_HOLD_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// The optional depeg circuit breaker (#417, PRD §16.3 "Stablecoin depeg or
+/// issuer failure"). Agreed once, in `Draft`, by `configure_depeg_breaker`
+/// with buyer + cooperative consent, so both sides know the threshold, the
+/// hold and the loss-allocation rule before any money is escrowed.
+///
+/// `settle` compares the settlement token's oracle price with `peg_price`.
+/// Outside `depeg_threshold_bps` of it, settlement waits in a peg hold of at
+/// most `max_hold_secs`; see `check_peg` for how a hold opens and closes.
+/// No admin key exists: every exit is a fresh in-band quote (oracle-driven)
+/// or the hold running out (time-driven).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepegConfig {
+    /// The SEP-40 oracle quoting the settlement token.
+    pub oracle_contract: Address,
+    /// Fiat/CEX feed for the settlement token, e.g. `Other(USDC)`. Leave
+    /// unset for a DEX quote.
+    pub price_asset: Option<Symbol>,
+    /// DEX feed, quoted as `Stellar(token_contract)`.
+    pub stellar_asset: Option<Address>,
+    /// Maximum age, in seconds, a quote may have and still be used. Must be
+    /// > 0.
+    pub max_age_secs: u64,
+    /// The price the token is meant to hold, in the oracle's raw units —
+    /// e.g. `10^14` for $1.00 on a 14-decimal oracle. Must be > 0.
+    pub peg_price: i128,
+    /// Largest deviation from `peg_price`, in basis points of it, that still
+    /// counts as on-peg (`1..=10_000`).
+    pub depeg_threshold_bps: u32,
+    /// How long, in seconds, a peg hold may last before settlement goes
+    /// ahead under the loss-allocation rule (`1..=MAX_PEG_HOLD_SECS`).
+    pub max_hold_secs: u64,
+    /// The loss-allocation rule, applied only when a hold expires with the
+    /// token still off its peg: the share of the depeg, in basis points,
+    /// the buyer bears (`0..=10_000`). `0` leaves the cooperative's token
+    /// payment unchanged (it bears the depeg); `10_000` grosses the payment
+    /// up to its on-peg value, out of the buyer's refund. Symmetric: a token
+    /// trading above its peg scales the payment down by the same rule.
+    pub buyer_loss_share_bps: u32,
+}
+
+impl DepegConfig {
+    fn asset(&self) -> Result<ReflectorAsset, Error> {
+        match (&self.price_asset, &self.stellar_asset) {
+            (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
+            (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+            _ => Err(Error::InvalidDepegConfig),
+        }
+    }
+
+    /// Whether `price` lies inside the agreed band around `peg_price`.
+    fn on_peg(&self, price: i128) -> bool {
+        let deviation = price.abs_diff(self.peg_price);
+        // `peg_price > 0` and `depeg_threshold_bps <= 10_000` are checked at
+        // configuration, so the band is at most `peg_price` wide.
+        let band =
+            (self.peg_price as u128).saturating_mul(u128::from(self.depeg_threshold_bps)) / 10_000;
+        deviation <= band
+    }
+}
+
+/// The commitment's peg hold (#417). At most one is ever opened, so the
+/// whole delay a depeg can add to settlement is bounded by `max_hold_secs`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PegHold {
+    /// When `check_peg` opened the hold.
+    pub started_at: u64,
+    /// The last second of the hold: `settle` refuses while
+    /// `now <= expires_at` and the hold is still `active`.
+    pub expires_at: u64,
+    /// The last fresh off-peg price `check_peg` read, used by the
+    /// loss-allocation rule if the hold expires. `0` when the hold opened on
+    /// an unreadable oracle, or once the peg recovered.
+    pub observed_price: i128,
+    /// `false` once a fresh in-band quote has closed the hold.
+    pub active: bool,
 }
 
 /// The one-time manual fallback FX rate agreed by buyer, cooperative, and
@@ -1356,7 +1923,7 @@ pub struct OracleRate {
     /// fiat exchange rate oracle as of this writing) — not duplicated
     /// into `OracleConfig`, since it's a property of the oracle, not of
     /// this commitment, and callers can read it directly off the oracle
-    /// contract if they need it.
+    /// contract if they need it. Always 14 with a `secondary_oracle`.
     pub price: i128,
     /// The ledger timestamp the oracle recorded this quote at — already
     /// checked against `max_age_secs` by the time this is returned, but
@@ -1446,6 +2013,94 @@ struct TrancheRef<'a> {
     deadline: &'a mut u64,
     claimed: &'a mut bool,
     expired: &'a mut bool,
+}
+
+/// The member-uniqueness registry's entry points this contract calls (#391).
+///
+/// Declared as a client rather than a dependency for the reason the factory
+/// restates its types: linking the registry crate in would export its entry
+/// points from this contract's WASM as well.
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "MemberRegistryClient")]
+trait MemberRegistry {
+    fn register_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>);
+    fn release_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>) -> u32;
+    fn grant_override(env: Env, commitment: Address, member_hash: BytesN<32>, other: Address);
+}
+
+/// Largest number of members this contract pushes to the registry in one
+/// cross-contract call (#391). Matches the registry's own cap; an allocation
+/// larger than this is registered in several calls within the same
+/// invocation.
+pub const MEMBERS_PER_REGISTRY_CALL: u32 = 100;
+
+/// The cooperative's commitment to its member wallet list (Rung 2, #388 §5).
+///
+/// Set once in `Draft` and immutable after: a root the buyer did not agree to
+/// is a root the cooperative could repoint to its own wallets.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllocationCommitment {
+    /// Merkle root over the sorted member leaves.
+    pub root: BytesN<32>,
+    /// How many leaves the tree has. Recorded so an auditor can tell a
+    /// complete list from a truncated one.
+    pub member_count: u32,
+    /// Sum of the allocation's `share_bps`, copied from the recorded
+    /// allocation so `settle` need not re-read the member list.
+    pub total_share_bps: u32,
+}
+
+/// The part of a settlement the members may claim (Rung 2, #388 §4).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberPool {
+    /// What is left to claim, in settlement-token units.
+    pub remaining: i128,
+    /// Ledger timestamp after which unclaimed shares may be swept to the
+    /// cooperative. `settle` sets it to `now + claim_window_secs`.
+    pub claim_deadline: u64,
+    /// How many members have claimed so far, for the sweep event's count.
+    pub claimed_count: u32,
+}
+
+/// Emitted when the cooperative commits to its member wallet list (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllocationRootSet {
+    pub root: BytesN<32>,
+    pub member_count: u32,
+    pub total_share_bps: u32,
+}
+
+/// Emitted by `settle` when a Rung 2 commitment holds back a member pool.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberPoolFundedEvent {
+    pub amount: i128,
+    pub total_share_bps: u32,
+    pub claim_deadline: u64,
+}
+
+/// Emitted when a member pulls their share (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShareClaimed {
+    #[topic]
+    pub member_hash: BytesN<32>,
+    #[topic]
+    pub wallet: Address,
+    pub amount: i128,
+    pub pool_remaining: i128,
+}
+
+/// Emitted when unclaimed shares go to the cooperative after the window
+/// closes (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberPoolSwept {
+    pub amount: i128,
+    pub unclaimed_members: u32,
 }
 
 /// On-chain state for a single escrow commitment instance.
@@ -1875,6 +2530,10 @@ impl Commitment {
 /// terms.delivery_window_secs`; that is the only field whose meaning
 /// moved, and every other field kept its name and meaning.
 ///
+/// **Version 3 (#440)**: `tranches.extra` was added to carry consented
+/// mid-season tranches added by `add_tranche`. It is empty for a commitment
+/// that never called `add_tranche`, so existing version-2 fields keep their
+/// exact meanings.
 /// **Version 3 (#451, #453, #454, #456)**: adds the top-level `meta` field
 /// carrying the immutable [`CommitmentMeta`] set at `initialize`, adds
 /// `floor_price_per_unit`, `caller_bounty_bps`, and `draft_expiry_secs` to
@@ -1961,11 +2620,45 @@ pub struct TrancheView {
     pub expired: bool,
 }
 
+/// A consented mid-season advance tranche added by `add_tranche` (#440).
+/// Its claim window opens immediately when the tranche is added and its
+/// principal is transferred from the buyer into escrow in the same call.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraTranche {
+    /// Basis points of `total_amount` this tranche pays on claim. Together
+    /// with the two fixed tranches and every other extra tranche this stays
+    /// at or below 10_000.
+    pub bps: u32,
+    /// Last ledger timestamp on which the cooperative can claim. Same
+    /// inclusive-claim / strict-reclaim boundary convention as the fixed
+    /// tranches.
+    pub deadline: u64,
+    /// `true` once the cooperative has claimed this tranche.
+    pub claimed: bool,
+    /// `true` once the buyer has reclaimed this lapsed tranche.
+    pub expired: bool,
+}
+
+/// Read-model shape for one extra tranche: its bps plus the same claim state
+/// the fixed tranches expose.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraTrancheView {
+    pub bps: u32,
+    pub deadline: u64,
+    pub claimed: bool,
+    pub expired: bool,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitmentTranches {
     pub advance1: TrancheView,
     pub advance2: TrancheView,
+    /// Additional consented tranches, in the order they were added by
+    /// `add_tranche` (tranche numbers 3, 4, ...).
+    pub extra: Vec<ExtraTrancheView>,
 }
 
 /// Two-phase funding state: the deposit is escrowed by `lock`, the remainder
@@ -2060,7 +2753,12 @@ impl CommitmentView {
     /// a second source of truth. Kept private: the only supported construction
     /// path is the contract's own `get_commitment_view`, so no client can
     /// build a view that disagrees with stored state.
-    fn from_commitment(c: &Commitment, oracle_configured: bool) -> Self {
+    fn from_commitment(
+        env: &Env,
+        c: &Commitment,
+        oracle_configured: bool,
+        extra_tranches: &Vec<ExtraTranche>,
+    ) -> Self {
         Self {
             schema_version: COMMITMENT_VIEW_SCHEMA_VERSION,
             status: c.status,
@@ -2104,6 +2802,18 @@ impl CommitmentView {
                     deadline: c.advance2_deadline,
                     claimed: c.advance2_claimed,
                     expired: c.advance2_expired,
+                },
+                extra: {
+                    let mut out = Vec::new(env);
+                    for t in extra_tranches.iter() {
+                        out.push_back(ExtraTrancheView {
+                            bps: t.bps,
+                            deadline: t.deadline,
+                            claimed: t.claimed,
+                            expired: t.expired,
+                        });
+                    }
+                    out
                 },
             },
             funding: CommitmentFunding {
@@ -2285,6 +2995,19 @@ pub struct TrancheReclaimed {
     pub amount: i128,
 }
 
+/// Emitted by `add_tranche` after a consented mid-season tranche is funded
+/// into escrow and its claim window opens (#440). `tranche` is its 1-based
+/// index (3, 4, ...).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TrancheAdded {
+    #[topic]
+    pub tranche: u32,
+    pub bps: u32,
+    pub amount: i128,
+    pub deadline: u64,
+}
+
 /// Emitted by `fund_remainder` after the buyer's second deposit lands (#202).
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2453,11 +3176,57 @@ pub struct ArbiterBondForfeited {
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FxResolved {
+    /// The rate the conversion actually used: `raw_rate` clamped into the
+    /// FX collar (#421). Equal to `raw_rate` when no collar is set.
     pub rate: i128,
+    /// The oracle's own rate, before the collar (#421).
+    pub raw_rate: i128,
     pub rate_timestamp: u64,
     pub fx_adjusted_total: i128,
     pub shortfall: i128,
     pub deadline: u64,
+}
+
+/// Emitted by `configure_depeg_breaker` when both parties agree the depeg
+/// circuit breaker in `Draft` (#417).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegBreakerConfigured {
+    pub oracle_contract: Address,
+    pub peg_price: i128,
+    pub depeg_threshold_bps: u32,
+    pub max_hold_secs: u64,
+    pub buyer_loss_share_bps: u32,
+}
+
+/// Emitted by `check_peg` when it opens the commitment's peg hold (#417).
+/// `price` is the off-peg quote it read, or `0` if the oracle could not be
+/// read at all.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PegHoldEntered {
+    pub price: i128,
+    pub expires_at: u64,
+}
+
+/// Emitted by `check_peg` when a fresh in-band quote closes an open peg hold
+/// (#417). Carries the on-peg price that closed it.
+#[contractevent(data_format = "single-value")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PegHoldRecovered {
+    pub price: i128,
+}
+
+/// Emitted by `settle` when it applies the depeg loss-allocation rule after a
+/// peg hold ran out with the token still off its peg (#417). `unadjusted` is
+/// the cooperative's token payment before the rule, `adjusted` after it; the
+/// difference came out of (or went back to) the buyer's refund.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegLossAllocated {
+    pub price: i128,
+    pub unadjusted: i128,
+    pub adjusted: i128,
 }
 
 /// Emitted by `refresh_fx_quote_status` when `fx_quote_stale` changes (#210).
@@ -2701,6 +3470,49 @@ pub struct DisputeRuled {
     pub buyer_amount: i128,
 }
 
+/// Emitted by `commit_panel_vote`: an arbiter committed a hidden vote (#442).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PanelVoteCommitted {
+    /// The arbiter that committed.
+    #[topic]
+    pub arbiter: Address,
+    /// The committed hash.
+    pub commitment: BytesN<32>,
+}
+
+/// Emitted by `reveal_panel_vote`: an arbiter opened its vote (#442).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PanelVoteRevealed {
+    /// The arbiter that revealed.
+    #[topic]
+    pub arbiter: Address,
+    /// The outcome voted for.
+    pub outcome: RulingOutcome,
+    /// The cooperative's share, for `SplitFunds`.
+    pub coop_bps: u32,
+}
+
+/// Emitted by `tally_panel` when the panel's ruling is applied (#442).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PanelRuled {
+    /// Categorized reason of the resolved dispute.
+    #[topic]
+    pub reason: DisputeReason,
+    /// The winning outcome.
+    pub outcome: RulingOutcome,
+    /// Votes the winning outcome received.
+    pub votes: u32,
+    /// Commitment status entered after applying the ruling.
+    pub target_status: Status,
+    /// Principal awarded to the cooperative.
+    pub coop_amount: i128,
+    /// Principal awarded to the buyer.
+    pub buyer_amount: i128,
+}
+
 /// Emitted by `initialize_rollover` when a new season's commitment is linked
 /// to its settled predecessor escrow (#450).
 #[contractevent]
@@ -2887,6 +3699,12 @@ const TERMINAL: &[Status] = &[
 #[derive(Clone, Copy)]
 enum Method {
     SetAllocation,
+    /// #391: agree the member-uniqueness registry. `Draft` only, like every
+    /// other configuration the two parties settle before funds move.
+    SetMemberRegistry,
+    /// #388: commit to the member wallet list (Rung 2). `Draft` only, for the
+    /// same reason `set_allocation` is.
+    SetAllocationRoot,
     SetCover,
     Lock,
     ExpireDraft,
@@ -2898,6 +3716,9 @@ enum Method {
     ReleaseAdvance2,
     ClaimAdvance2,
     ReclaimAdvance2,
+    AddTranche,
+    ClaimExtraTranche,
+    ReclaimExtraTranche,
     ReadyForDelivery,
     FundRemainder,
     ExpireRemainderWindow,
@@ -2926,6 +3747,10 @@ enum Method {
     ConfigureArbiter,
     EscalateDispute,
     ArbiterRule,
+    ConfigureArbiterPanel,
+    CommitPanelVote,
+    RevealPanelVote,
+    TallyPanel,
     ConfigureArbitration,
     FundArbiterFee,
     AcceptArbitration,
@@ -2936,6 +3761,8 @@ enum Method {
     AssignReceivable,
     RevokeReceivable,
     AgreeFallbackRate,
+    ConfigureDepegBreaker,
+    CheckPeg,
 }
 
 impl Method {
@@ -2953,7 +3780,11 @@ impl Method {
             | Method::Lock
             | Method::ExpireDraft
             | Method::ConfigureArbitration
-            | Method::ConfigureYield => Some(&[Status::Draft]),
+            | Method::ConfigureArbiterPanel
+            | Method::ConfigureYield
+            | Method::SetMemberRegistry
+            | Method::SetAllocationRoot
+            | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
             // #431: a pending payout must stay collectable whatever the
             // status — including every terminal one, where nothing else runs.
@@ -2966,7 +3797,10 @@ impl Method {
             Method::ClaimAdvance1
             | Method::ReclaimAdvance1
             | Method::ClaimAdvance2
-            | Method::ReclaimAdvance2 => None,
+            | Method::ReclaimAdvance2
+            | Method::ClaimExtraTranche
+            | Method::ReclaimExtraTranche => None,
+            Method::AddTranche => Some(LOCKED_THROUGH_READY),
             Method::FundRemainder | Method::ExpireRemainderWindow | Method::ConfirmDelivery => {
                 Some(&[Status::ReadyForDelivery])
             }
@@ -2981,7 +3815,8 @@ impl Method {
             | Method::ReplaceOracleConfig
             | Method::FundFxShortfall
             | Method::ExpireFxShortfallWindow
-            | Method::AgreeFallbackRate => Some(&[Status::Delivered]),
+            | Method::AgreeFallbackRate
+            | Method::CheckPeg => Some(&[Status::Delivered]),
             Method::Cancel
             | Method::CancelWithUnwind
             | Method::ReassignBuyer
@@ -2996,6 +3831,9 @@ impl Method {
             | Method::ExpireDisputeWindow
             | Method::EscalateDispute
             | Method::ArbiterRule
+            | Method::CommitPanelVote
+            | Method::RevealPanelVote
+            | Method::TallyPanel
             | Method::FundArbiterFee
             | Method::AcceptArbitration
             | Method::ArbiterRuleSplit
@@ -3081,7 +3919,7 @@ impl EscrowContract {
     /// - [`Error::InvalidQuantity`] — `contracted_quantity` is zero.
     /// - [`Error::InvalidGradeSchedule`] — `grade_price_bps` is empty or contains an entry exceeding 10_000.
     /// - [`Error::GradeScheduleTooLong`] — `grade_price_bps` has more than `MAX_GRADE_ENTRIES` entries.
-    /// - [`Error::InvalidOracleConfig`] — `oracle_config` is `Some` with `max_age_secs == 0`.
+    /// - [`Error::InvalidOracleConfig`] — invalid asset selection, quote age or denomination.
     /// - [`Error::InvalidPriceIndexConfig`] — `price_index_config` is `Some` with `max_age_secs == 0` or a bps value over 10_000.
     /// **Signature (#270)**: the eight numeric/list terms travel as one
     /// named [`CommitmentTerms`] struct rather than eight positional
@@ -3222,13 +4060,17 @@ impl EscrowContract {
     ///
     /// - [`Error::NotInitialized`] — `initialize` has not run yet.
     /// - [`Error::InvalidState`] — commitment is `Disputed` or in a terminal state.
-    /// - [`Error::ArbiterAlreadyConfigured`] — an arbiter was already configured.
+    /// - [`Error::ArbiterAlreadyConfigured`] — an arbiter or arbiter panel was already configured.
     /// - [`Error::InvalidWindow`] — `config.negotiation_window_secs == 0`.
+    /// - [`Error::InvalidArbiterConfig`] — `config.arbiter` is the buyer or the cooperative.
     pub fn configure_arbiter(env: Env, config: EscalationConfig) -> Result<(), Error> {
         let c = Self::load(&env)?;
         Self::can_configure_arbiter(&env, &c)?;
         if config.negotiation_window_secs == 0 {
             return Err(Error::InvalidWindow);
+        }
+        if config.arbiter == c.buyer || config.arbiter == c.cooperative {
+            return Err(Error::InvalidArbiterConfig);
         }
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
         env.storage()
@@ -3288,22 +4130,26 @@ impl EscrowContract {
     ///
     /// Only legal in `Status::Delivered` while `fx_resolved` is false.
     /// The new config is validated the same way `initialize` does
-    /// (`max_age_secs != 0`). Requires buyer and cooperative to co-sign.
+    /// (one asset, positive age and bounded denomination). Requires buyer
+    /// and cooperative to co-sign. Switching provider, asset, second source or
+    /// TWAP discards the previous delivery quote so it cannot be priced in the
+    /// new units.
     pub fn replace_oracle_config(env: Env, new_config: OracleConfig) -> Result<(), Error> {
-        let c = Self::load(&env)?;
-        if c.status != Status::Delivered {
-            return Err(Error::InvalidState);
-        }
-        if c.fx_resolved {
-            return Err(Error::FxAlreadyResolved);
-        }
-        if !env.storage().instance().has(&DataKey::OracleConfig) {
-            return Err(Error::OracleNotConfigured);
-        }
-        if new_config.max_age_secs == 0 {
-            return Err(Error::InvalidOracleConfig);
-        }
+        let mut c = Self::load(&env)?;
+        Self::can_replace_oracle_config(&env, &c)?;
+        new_config.validate()?;
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        let old: OracleConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::OracleConfig)
+            .unwrap();
+        if !old.same_rate_terms(&new_config) {
+            c.fx_recorded_price = 0;
+            c.fx_recorded_timestamp = 0;
+            c.fx_quote_stale = false;
+            Self::save(&env, &c);
+        }
         let new_oracle_contract = new_config.oracle_contract.clone();
         env.storage()
             .instance()
@@ -3522,12 +4368,177 @@ impl EscrowContract {
     /// as `Option<PriceData>`, comes back as `Error::OracleUnavailable`
     /// instead of aborting the caller's whole invocation.
     fn read_oracle_rate(env: &Env, config: &OracleConfig) -> Result<OracleRate, Error> {
-        Self::read_sep40_rate(
-            env,
-            &config.oracle_contract,
-            &config.price_asset,
-            config.max_age_secs,
-        )
+        let primary = Self::read_fx_source(env, &config.oracle_contract, &config.asset()?, config);
+        let Some(second) = config.second_source()? else {
+            return primary;
+        };
+        let primary = primary.and_then(|r| Self::normalise_rate(env, &config.oracle_contract, r));
+        let secondary = Self::read_fx_source(env, &second.oracle_contract, &second.asset, config)
+            .and_then(|r| Self::normalise_rate(env, &second.oracle_contract, r));
+        match (primary, secondary) {
+            (Ok(a), Ok(b)) => Self::median_rate(a, b, second.max_divergence_bps),
+            (Ok(only), Err(_)) | (Err(_), Ok(only)) => Ok(only),
+            // Neither is usable. Staleness is the failure waiting cures, so
+            // report it if either source has it; otherwise the primary's.
+            (Err(_), Err(Error::OracleStale)) => Err(Error::OracleStale),
+            (Err(e), Err(_)) => Err(e),
+        }
+    }
+
+    /// One source's rate in that source's own decimals: its last price, or
+    /// its time-weighted average when TWAP terms are configured (#420).
+    fn read_fx_source(
+        env: &Env,
+        oracle_contract: &Address,
+        asset: &ReflectorAsset,
+        config: &OracleConfig,
+    ) -> Result<OracleRate, Error> {
+        match config.twap()? {
+            Some(twap) => {
+                Self::read_sep40_twap(env, oracle_contract, asset, config.max_age_secs, &twap)
+            }
+            None => Self::read_sep40_rate(env, oracle_contract, asset, config.max_age_secs),
+        }
+    }
+
+    fn read_oracle_decimals(env: &Env, oracle_contract: &Address) -> Result<u32, Error> {
+        match ReflectorPulseClient::new(env, oracle_contract).try_decimals() {
+            Ok(Ok(decimals)) => Ok(decimals),
+            Ok(Err(_)) | Err(_) => Err(Error::OracleUnavailable),
+        }
+    }
+
+    /// Rescales a source's rate to `DUAL_SOURCE_DECIMALS` (#419).
+    fn normalise_rate(
+        env: &Env,
+        oracle_contract: &Address,
+        rate: OracleRate,
+    ) -> Result<OracleRate, Error> {
+        let decimals = Self::read_oracle_decimals(env, oracle_contract)?;
+        let power = |exponent| {
+            10i128
+                .checked_pow(exponent)
+                .ok_or(Error::OracleConversionOutOfRange)
+        };
+        let price = match decimals.checked_sub(DUAL_SOURCE_DECIMALS) {
+            Some(excess) => rate.price / power(excess)?,
+            None => rate
+                .price
+                .checked_mul(power(DUAL_SOURCE_DECIMALS - decimals)?)
+                .ok_or(Error::OracleConversionOutOfRange)?,
+        };
+        // A price below the common scale's resolution floors to zero.
+        if price == 0 {
+            return Err(Error::OraclePriceInvalid);
+        }
+        Ok(OracleRate { price, ..rate })
+    }
+
+    /// Median of two same-scale rates, refusing if the gap exceeds
+    /// `max_divergence_bps` of the lower one (#419). Measuring against the
+    /// lower price makes the check independent of source order. The result
+    /// carries the older of the two timestamps.
+    fn median_rate(
+        a: OracleRate,
+        b: OracleRate,
+        max_divergence_bps: u32,
+    ) -> Result<OracleRate, Error> {
+        let low = a.price.min(b.price);
+        let gap = a.price.max(b.price) - low;
+        let scaled_gap = gap
+            .checked_mul(10_000)
+            .ok_or(Error::OracleConversionOutOfRange)?;
+        let allowed = low
+            .checked_mul(i128::from(max_divergence_bps))
+            .ok_or(Error::OracleConversionOutOfRange)?;
+        if scaled_gap > allowed {
+            return Err(Error::OraclePricesDiverged);
+        }
+        Ok(OracleRate {
+            price: low + gap / 2,
+            timestamp: a.timestamp.min(b.timestamp),
+        })
+    }
+
+    /// Time-weighted average of a source's recent records (#420).
+    ///
+    /// Each record's price holds from its own timestamp until the next newer
+    /// record (the newest one until now), so it is weighted by that span,
+    /// clipped to the window. Staleness applies per record: no price counts
+    /// for longer than `max_age_secs` after it was published, so a gap in the
+    /// history is left out of the average rather than filled by whichever
+    /// print happened to precede it. The newest record must itself be fresh,
+    /// and the counted spans must add up to at least half the window.
+    ///
+    /// Records must come newest first, as Reflector returns them; any other
+    /// order is refused as `OraclePriceInvalid`.
+    fn read_sep40_twap(
+        env: &Env,
+        oracle_contract: &Address,
+        price_asset: &ReflectorAsset,
+        max_age_secs: u64,
+        twap: &Twap,
+    ) -> Result<OracleRate, Error> {
+        let client = ReflectorPulseClient::new(env, oracle_contract);
+        let quotes = match client.try_prices(price_asset, &twap.records) {
+            Ok(Ok(quotes)) => quotes,
+            Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
+        }
+        .ok_or(Error::OraclePriceUnavailable)?;
+
+        let now = env.ledger().timestamp();
+        let window_start = now.saturating_sub(twap.window_secs);
+        let mut newest = None;
+        let mut held_until = now;
+        let mut weighted_sum = 0i128;
+        let mut covered = 0u64;
+        // `try_iter`: elements decode lazily, and `iter` would trap on one
+        // that isn't a `PriceData`.
+        for quote in quotes.try_iter().take(twap.records as usize) {
+            let quote = quote.map_err(|_| Error::OracleUnavailable)?;
+            if newest.is_none() {
+                Self::check_quote(&quote, now, max_age_secs)?;
+                newest = Some(quote.timestamp);
+            } else if quote.price <= 0 || quote.timestamp >= held_until {
+                return Err(Error::OraclePriceInvalid);
+            }
+            let from = quote.timestamp.max(window_start);
+            let until = held_until.min(quote.timestamp.saturating_add(max_age_secs));
+            // Zero when the price lapsed before the window opened.
+            let weight = until.saturating_sub(from);
+            weighted_sum = quote
+                .price
+                .checked_mul(i128::from(weight))
+                .and_then(|w| weighted_sum.checked_add(w))
+                .ok_or(Error::OracleConversionOutOfRange)?;
+            covered += weight;
+            held_until = quote.timestamp;
+            if held_until <= window_start {
+                break;
+            }
+        }
+        let timestamp = newest.ok_or(Error::OraclePriceUnavailable)?;
+        if covered < twap.window_secs.div_ceil(2) {
+            return Err(Error::OracleHistoryTooThin);
+        }
+        Ok(OracleRate {
+            price: weighted_sum / i128::from(covered),
+            timestamp,
+        })
+    }
+
+    /// The checks every quote used as a current price must pass.
+    fn check_quote(quote: &PriceData, now: u64, max_age_secs: u64) -> Result<(), Error> {
+        if quote.price <= 0 {
+            return Err(Error::OraclePriceInvalid);
+        }
+        if quote.timestamp > now {
+            return Err(Error::OracleTimestampInFuture);
+        }
+        if now - quote.timestamp > max_age_secs {
+            return Err(Error::OracleStale);
+        }
+        Ok(())
     }
 
     /// Shared SEP-40 read with a staleness bound, used both by the FX
@@ -3538,11 +4549,11 @@ impl EscrowContract {
     fn read_sep40_rate(
         env: &Env,
         oracle_contract: &Address,
-        price_asset: &Symbol,
+        price_asset: &ReflectorAsset,
         max_age_secs: u64,
     ) -> Result<OracleRate, Error> {
         let client = ReflectorPulseClient::new(env, oracle_contract);
-        let quote = match client.try_lastprice(&ReflectorAsset::Other(price_asset.clone())) {
+        let quote = match client.try_lastprice(price_asset) {
             Ok(Ok(quote)) => quote,
             // Outer `Err`: the call itself failed (no contract there, the
             // callee panicked or returned an error). Inner `Err`: it
@@ -3550,18 +4561,7 @@ impl EscrowContract {
             Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
         }
         .ok_or(Error::OraclePriceUnavailable)?;
-        if quote.price <= 0 {
-            return Err(Error::OraclePriceInvalid);
-        }
-
-        let now = env.ledger().timestamp();
-        if quote.timestamp > now {
-            return Err(Error::OracleTimestampInFuture);
-        }
-        let age = now - quote.timestamp;
-        if age > max_age_secs {
-            return Err(Error::OracleStale);
-        }
+        Self::check_quote(&quote, env.ledger().timestamp(), max_age_secs)?;
 
         Ok(OracleRate {
             price: quote.price,
@@ -3615,6 +4615,13 @@ impl EscrowContract {
         }
         c.cooperative.require_auth();
 
+        // #391: with a registry configured, every member is claimed against
+        // it before the allocation is stored. A member already counted by
+        // another live commitment aborts the whole call — PRD §16.3's
+        // cross-contract uniqueness check — so the allocation is never
+        // recorded in a state the registry disagrees with.
+        Self::register_allocation_members(&env, &members)?;
+
         let member_count = members.len();
         env.storage()
             .persistent()
@@ -3626,6 +4633,354 @@ impl EscrowContract {
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Commit to the member wallet list so members can claim their own shares
+    /// (Transparency Ladder Rung 2; `docs/transparency-ladder.md` §5).
+    ///
+    /// `root` is the Merkle root over the sorted member leaves, each
+    /// `sha256(0x00 || member_hash || be32(share_bps) || wallet_xdr)` — see
+    /// [`allocation_leaf`]. With a root set, `settle` holds back
+    /// `total_share_bps` of the cooperative payment as a claimable pool and
+    /// each member pulls their share with [`Self::claim_share`]. Without one,
+    /// settlement is unchanged: one lump sum to the cooperative, Rung 1.
+    ///
+    /// Requires `set_allocation` to have run — the root commits to the same
+    /// members, and `total_share_bps` is copied from the recorded allocation
+    /// so `settle` never has to re-read the member list.
+    ///
+    /// `Draft` only, cooperative-gated (it commits the cooperative's own
+    /// membership data, like `set_allocation`), and immutable once set.
+    pub fn set_allocation_root(env: Env, root: BytesN<32>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetAllocationRoot)?;
+        if env.storage().instance().has(&DataKey::AllocationRoot) {
+            return Err(Error::AllocationRootAlreadySet);
+        }
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        c.cooperative.require_auth();
+
+        let mut total_share_bps: u32 = 0;
+        for m in members.iter() {
+            total_share_bps = total_share_bps.saturating_add(m.share_bps);
+        }
+        let commitment = AllocationCommitment {
+            root,
+            member_count: members.len(),
+            total_share_bps,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::AllocationRoot, &commitment);
+        AllocationRootSet {
+            root: commitment.root,
+            member_count: commitment.member_count,
+            total_share_bps,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The committed member wallet list, if `set_allocation_root` has run.
+    ///
+    /// A client building a claim reads this and checks it against the member
+    /// list the API serves, so a wrong or compromised list is detected before
+    /// anything is signed (`docs/transparency-ladder.md` §12).
+    ///
+    /// No auth required — read-only view.
+    pub fn get_allocation_root(env: Env) -> Result<Option<AllocationCommitment>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::AllocationRoot))
+    }
+
+    /// The claimable member pool, if settlement has funded one.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_member_pool(env: Env) -> Result<Option<MemberPool>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::MemberPool))
+    }
+
+    /// Whether this member has already claimed.
+    ///
+    /// No auth required — read-only view.
+    pub fn has_claimed(env: Env, member_hash: BytesN<32>) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::MemberClaimed(member_hash))
+    }
+
+    /// What this member's share of the funded pool comes to, without claiming
+    /// it (`docs/transparency-ladder.md` §7).
+    ///
+    /// Returns 0 when no pool is funded. Note this is the share of the pool as
+    /// funded at settlement, so it does not change as others claim.
+    ///
+    /// No auth required — read-only view.
+    pub fn quote_share(env: Env, share_bps: u32) -> Result<i128, Error> {
+        let _ = Self::load(&env)?;
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return Ok(0);
+        };
+        let Some(funded) = env
+            .storage()
+            .instance()
+            .get::<_, i128>(&DataKey::MemberPoolFunded)
+        else {
+            return Ok(0);
+        };
+        Ok(Self::share_of(
+            funded,
+            share_bps,
+            commitment.total_share_bps,
+        ))
+    }
+
+    /// Claim one member's share of the settled pool (Rung 2).
+    ///
+    /// `proof` is the bottom-up sibling path for this member's leaf. The
+    /// contract rebuilds the leaf from the arguments, recomputes the root and
+    /// refuses anything that does not match the committed one — so the claim
+    /// is checkable by anyone against the cooperative's published list, and a
+    /// member cannot claim more than the share the buyer agreed to.
+    ///
+    /// Auth: `wallet`, the address in the leaf. A correct proof signed by
+    /// anyone else is refused: the wallet is part of what the root commits to.
+    ///
+    /// Returns the amount transferred.
+    pub fn claim_share(
+        env: Env,
+        member_hash: BytesN<32>,
+        share_bps: u32,
+        wallet: Address,
+        proof: Vec<BytesN<32>>,
+    ) -> Result<i128, Error> {
+        let c = Self::load(&env)?;
+        if c.status != Status::Settled {
+            return Err(Error::InvalidState);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        // Authorized before any storage is touched, so a wrong signer is
+        // refused without the contract doing the proof work.
+        wallet.require_auth();
+
+        let leaf = allocation_leaf(&env, &member_hash, share_bps, &wallet);
+        if allocation_root_from_proof(&env, &leaf, &proof) != commitment.root {
+            return Err(Error::InvalidProof);
+        }
+        let claimed_key = DataKey::MemberClaimed(member_hash.clone());
+        if env.storage().persistent().has(&claimed_key) {
+            return Err(Error::MemberAlreadyClaimed);
+        }
+        let mut pool: MemberPool = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPool)
+            .ok_or(Error::ClaimWindowClosed)?;
+        if env.ledger().timestamp() > pool.claim_deadline {
+            return Err(Error::ClaimWindowClosed);
+        }
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(pool.remaining);
+        let amount = Self::share_of(funded, share_bps, commitment.total_share_bps);
+        // Floored arithmetic guarantees the pool covers every share (§7), so
+        // this is belt and braces rather than a reachable branch.
+        let amount = if amount > pool.remaining {
+            pool.remaining
+        } else {
+            amount
+        };
+
+        // Effects before interaction, as everywhere else in this contract.
+        env.storage().persistent().set(&claimed_key, &true);
+        let max_ttl = env.storage().max_ttl();
+        env.storage()
+            .persistent()
+            .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+        pool.remaining -= amount;
+        pool.claimed_count = pool.claimed_count.saturating_add(1);
+        let remaining = pool.remaining;
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &wallet,
+                &amount,
+            );
+        }
+        ShareClaimed {
+            member_hash,
+            wallet,
+            amount,
+            pool_remaining: remaining,
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    /// Pay whatever members never claimed to the cooperative, once the claim
+    /// window has closed (`docs/transparency-ladder.md` §8).
+    ///
+    /// Permissionless: the recipient is fixed and anyone may finish the
+    /// commitment's accounting. The cooperative then owes those members off
+    /// chain — Rung 1, correctly, for the members the ladder could not reach.
+    ///
+    /// Returns the amount swept.
+    pub fn sweep_member_pool(env: Env) -> Result<i128, Error> {
+        let c = Self::load(&env)?;
+        if c.status != Status::Settled {
+            return Err(Error::InvalidState);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        let pool: MemberPool = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPool)
+            .ok_or(Error::ClaimWindowClosed)?;
+        if env.ledger().timestamp() <= pool.claim_deadline {
+            return Err(Error::ClaimWindowOpen);
+        }
+        let amount = pool.remaining;
+        env.storage().instance().remove(&DataKey::MemberPool);
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &c.cooperative,
+                &amount,
+            );
+        }
+        MemberPoolSwept {
+            amount,
+            unclaimed_members: commitment.member_count.saturating_sub(pool.claimed_count),
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    /// Agree the member-uniqueness registry this commitment reports to
+    /// (#391, PRD §16.3).
+    ///
+    /// With a registry configured, `set_allocation` registers every member
+    /// against it and is refused if any of them is already counted by another
+    /// live commitment — the cross-contract uniqueness check PRD §16.3 asks
+    /// for. Without one, nothing changes: the allocation is recorded exactly
+    /// as before, which is the Rung 1 behaviour every existing commitment has.
+    ///
+    /// `Draft` only, buyer + cooperative consent, and immutable once set:
+    /// repointing it mid-commitment would strand every member already
+    /// registered under the old registry.
+    pub fn set_member_registry(env: Env, registry: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetMemberRegistry)?;
+        if env.storage().instance().has(&DataKey::MemberRegistry) {
+            return Err(Error::MemberRegistryAlreadySet);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        env.storage()
+            .instance()
+            .set(&DataKey::MemberRegistry, &registry);
+        Ok(())
+    }
+
+    /// The configured member-uniqueness registry, if any (#391).
+    ///
+    /// No auth required — read-only view.
+    pub fn get_member_registry(env: Env) -> Result<Option<Address>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::MemberRegistry))
+    }
+
+    /// Consent, on this commitment's behalf, to one member being counted by
+    /// both this commitment and `other` at once (#391).
+    ///
+    /// This is half of the two-party override for legitimate multi-crop
+    /// membership — a farmer in a maize cooperative and a separate cassava
+    /// cooperative is not double-counting anything. The member is only
+    /// admitted to the second commitment once `other` has granted the matching
+    /// half, so neither cooperative can unilaterally admit a member the other
+    /// is already counting.
+    ///
+    /// Cooperative-gated: the membership data is the cooperative's own, the
+    /// same party `set_allocation` is gated on.
+    pub fn consent_multi_commitment(
+        env: Env,
+        member_hash: BytesN<32>,
+        other: Address,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        let registry: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberRegistry)
+            .ok_or(Error::MemberRegistryNotSet)?;
+        c.cooperative.require_auth();
+        MemberRegistryClient::new(&env, &registry).grant_override(
+            &env.current_contract_address(),
+            &member_hash,
+            &other,
+        );
+        Ok(())
+    }
+
+    /// Release a page of this commitment's members from the registry once the
+    /// commitment has reached a terminal status (#391).
+    ///
+    /// Permissionless: a finished commitment has no interest left to protect,
+    /// and the entries are pure storage rent once it can never count a member
+    /// again. Paged because an allocation may hold up to
+    /// `MAX_ALLOCATION_MEMBERS` members and each release is a ledger write —
+    /// releasing all of them inside `settle` would put settlement one
+    /// allocation-size change away from exceeding the per-transaction write
+    /// limit, for bookkeeping that does not affect settlement at all.
+    ///
+    /// Returns how many entries this page actually removed. Re-running a page
+    /// is harmless and returns 0, so a crank needs no cursor of its own.
+    ///
+    /// Note that a missed release is not a stuck member: the registry treats a
+    /// slot held by a terminal commitment as free and lets the next
+    /// commitment take it over. This reclaims storage; it does not guard
+    /// correctness.
+    pub fn release_members(env: Env, offset: u32, limit: u32) -> Result<u32, Error> {
+        let c = Self::load(&env)?;
+        if !Self::status_is_terminal(&c.status) {
+            return Err(Error::MemberReleaseNotTerminal);
+        }
+        let registry: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberRegistry)
+            .ok_or(Error::MemberRegistryNotSet)?;
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        let page = Self::member_hash_page(&env, &members, offset, limit);
+        if page.is_empty() {
+            return Ok(0);
+        }
+        Ok(MemberRegistryClient::new(&env, &registry)
+            .release_many(&env.current_contract_address(), &page))
     }
 
     /// The recorded allocation ledger, if `set_allocation` has run.
@@ -3709,9 +5064,12 @@ impl EscrowContract {
             .instance()
             .get::<_, PriceIndexConfig>(&DataKey::PriceIndexConfig)
         {
-            if let Ok(rate) =
-                Self::read_sep40_rate(&env, &pc.oracle_contract, &pc.price_asset, pc.max_age_secs)
-            {
+            if let Ok(rate) = Self::read_sep40_rate(
+                &env,
+                &pc.oracle_contract,
+                &ReflectorAsset::Other(pc.price_asset.clone()),
+                pc.max_age_secs,
+            ) {
                 env.storage()
                     .instance()
                     .set(&DataKey::PriceIndexBase, &rate.price);
@@ -3904,7 +5262,7 @@ impl EscrowContract {
     /// - `AlreadyExpired` — tranche 1 has already been reclaimed by the buyer.
     /// - `ClaimWindowPassed` — `now > advance1_deadline`; the window has closed.
     pub fn claim_advance_1(env: Env) -> Result<(), Error> {
-        Self::claim_tranche(&env, Tranche::One)
+        Self::claim_tranche_by_index(&env, 1)
     }
 
     /// Claims every currently open, unclaimed tranche in one call (#457).
@@ -3979,7 +5337,7 @@ impl EscrowContract {
     /// - `ClaimWindowNotPassed` — `now <= advance1_deadline`; the cooperative's
     ///   claim window is still open.
     pub fn reclaim_advance_1(env: Env) -> Result<(), Error> {
-        Self::reclaim_tranche(&env, Tranche::One)
+        Self::reclaim_tranche_by_index(&env, 1)
     }
 
     /// Advance1Released -> CheckpointPassed. Requires the warehouse
@@ -4043,7 +5401,7 @@ impl EscrowContract {
     /// - `AlreadyExpired` — tranche 2 has already been reclaimed by the buyer.
     /// - `ClaimWindowPassed` — `now > advance2_deadline`; the window has closed.
     pub fn claim_advance_2(env: Env) -> Result<(), Error> {
-        Self::claim_tranche(&env, Tranche::Two)
+        Self::claim_tranche_by_index(&env, 2)
     }
 
     /// Buyer reclaims tranche 2, if the window has passed unclaimed.
@@ -4063,7 +5421,106 @@ impl EscrowContract {
     /// - `ClaimWindowNotPassed` — `now <= advance2_deadline`; the cooperative's
     ///   claim window is still open.
     pub fn reclaim_advance_2(env: Env) -> Result<(), Error> {
-        Self::reclaim_tranche(&env, Tranche::Two)
+        Self::reclaim_tranche_by_index(&env, 2)
+    }
+
+    /// Adds a consented mid-season advance tranche and funds it in the same
+    /// call (#440). The buyer and the cooperative must both authorize the
+    /// addition; the buyer's tokens move into escrow immediately and the new
+    /// tranche's claim window opens for `claim_window_secs` starting now.
+    ///
+    /// **Auth**: `require_once_each` of buyer + cooperative — both parties
+    /// must consent to the extra advance and the buyer pays for it.
+    /// **Precondition**: commitment is active with funds at stake and not yet
+    /// delivered (`Locked` through `ReadyForDelivery`), and fewer than
+    /// [`MAX_TRANCHES`] tranches exist.
+    /// **State changes**: appends a tranche at index `3, 4, ...`, records
+    /// its deadline as `now + claim_window_secs`, transfers
+    /// `bps * total_amount / 10_000` from the buyer to the contract, and
+    /// leaves `status` unchanged. Returns the new 1-based tranche index.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — status is not `Locked` through `ReadyForDelivery`.
+    /// - [`Error::TrancheCapReached`] — the commitment already has [`MAX_TRANCHES`] tranches.
+    /// - [`Error::InvalidBps`] — `bps` is zero or the total advance bps would exceed 10_000.
+    /// - [`Error::InvalidWindow`] — `claim_window_secs` is zero.
+    pub fn add_tranche(env: Env, bps: u32, claim_window_secs: u64) -> Result<u32, Error> {
+        let mut c = Self::load(&env)?;
+        let mut extra = Self::load_extra_tranches(&env);
+        Self::require_status(&c, Method::AddTranche)?;
+        if Self::total_tranche_count(&extra) >= MAX_TRANCHES {
+            return Err(Error::TrancheCapReached);
+        }
+        if bps == 0 || u64::from(Self::total_advance_bps(&c, &extra)) + u64::from(bps) > 10_000 {
+            return Err(Error::InvalidBps);
+        }
+        if claim_window_secs == 0 {
+            return Err(Error::InvalidWindow);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        let deadline = env.ledger().timestamp() + claim_window_secs;
+        let amount = Self::bps_amount(c.total_amount, bps);
+        let tranche_no = Self::total_tranche_count(&extra) + 1;
+
+        // Effects before interaction — see `lock`'s comment for why.
+        extra.push_back(ExtraTranche {
+            bps,
+            deadline,
+            claimed: false,
+            expired: false,
+        });
+        Self::save_extra_tranches(&env, &extra);
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &c.buyer,
+                env.current_contract_address(),
+                &amount,
+            );
+        }
+        TrancheAdded {
+            tranche: tranche_no,
+            bps,
+            amount,
+            deadline,
+        }
+        .publish(&env);
+        Ok(tranche_no)
+    }
+
+    /// Cooperative claims any advance tranche by its 1-based index: 1 and 2
+    /// are the fixed tranches, 3+ are consented tranches added by
+    /// `add_tranche`. Requires cooperative auth. The deadline boundary is
+    /// inclusive for every tranche.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidTranche`] — no tranche exists at `tranche`.
+    /// - [`Error::NotYetOpened`] — a fixed tranche has not been released yet.
+    /// - [`Error::AlreadyClaimed`] — this tranche was already claimed.
+    /// - [`Error::AlreadyExpired`] — this tranche was already reclaimed.
+    /// - [`Error::ClaimWindowPassed`] — `now > deadline`.
+    pub fn claim_advance(env: Env, tranche: u32) -> Result<(), Error> {
+        Self::claim_tranche_by_index(&env, tranche)
+    }
+
+    /// Buyer reclaims any advance tranche by its 1-based index after its
+    /// claim window has passed unclaimed. Requires buyer auth. The boundary
+    /// is exclusive: reclaim starts strictly after the deadline.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidTranche`] — no tranche exists at `tranche`.
+    /// - [`Error::NotYetOpened`] — a fixed tranche has not been released yet.
+    /// - [`Error::AlreadyClaimed`] — this tranche was already claimed.
+    /// - [`Error::AlreadyExpired`] — this tranche was already reclaimed.
+    /// - [`Error::ClaimWindowNotPassed`] — `now <= deadline`.
+    pub fn reclaim_advance(env: Env, tranche: u32) -> Result<(), Error> {
+        Self::reclaim_tranche_by_index(&env, tranche)
     }
 
     /// Advance2Released -> ReadyForDelivery. The cooperative signaling
@@ -4089,11 +5546,12 @@ impl EscrowContract {
     /// funded — the state is observable in `get_commitment`.
     pub fn ready_for_delivery(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
+        let extra = Self::load_extra_tranches(&env);
         Self::can_ready_for_delivery(&c)?;
         c.cooperative.require_auth();
         c.remainder_deadline = env.ledger().timestamp() + c.remainder_window_secs;
         // #275: nothing left to escrow, so nothing to default on.
-        if Self::remainder_amount(&c) == 0 {
+        if Self::remainder_amount_with(&c, &extra) == 0 {
             c.remainder_funded = true;
         }
         Self::set_status(&env, &mut c, Status::ReadyForDelivery);
@@ -4123,10 +5581,11 @@ impl EscrowContract {
     /// required, and none can be held against the buyer.
     pub fn fund_remainder(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
+        let extra = Self::load_extra_tranches(&env);
         Self::can_fund_remainder(&c, env.ledger().timestamp())?;
         c.buyer.require_auth();
 
-        let remainder = Self::remainder_amount(&c);
+        let remainder = Self::remainder_amount_with(&c, &extra);
 
         // Effects before interaction — see `lock`'s comment for why.
         c.remainder_funded = true;
@@ -4367,14 +5826,15 @@ impl EscrowContract {
         // #451: if a floor price is active on a non-oracle deal and tranches
         // are already resolved, check whether escrowed funds cover the floor
         // obligation; if not, open a remainder-style top-up window.
-        let floor_topup_event =
-            if !has_oracle && c.floor_price_per_unit > 0 && Self::tranches_resolved(&c).is_ok() {
-                let bal =
-                    token::Client::new(&env, &c.token).balance(&env.current_contract_address());
-                Self::maybe_open_floor_topup(&env, &mut c, bal)?
-            } else {
-                None
-            };
+        let floor_topup_event = if !has_oracle
+            && c.floor_price_per_unit > 0
+            && Self::tranches_resolved(&env, &c).is_ok()
+        {
+            let bal = token::Client::new(&env, &c.token).balance(&env.current_contract_address());
+            Self::maybe_open_floor_topup(&env, &mut c, bal)?
+        } else {
+            None
+        };
         Self::set_status(&env, &mut c, Status::Delivered);
         Self::save(&env, &c);
         DeliveryConfirmed {
@@ -4584,27 +6044,24 @@ impl EscrowContract {
         if slippage_bps > 10_000 {
             return Err(Error::InvalidSlippageBps);
         }
-        let has_oracle = env.storage().instance().has(&DataKey::OracleConfig);
-
-        let base_adjusted_total = if has_oracle {
-            c.fx_adjusted_total
-        } else {
-            Self::bps_amount(c.total_amount, c.settlement_bps).max(Self::floor_amount(&c))
-        };
-        // Index-linked adjustment within the agreed band (#455). Falls back
-        // to the fixed total when no index is configured, no base was
-        // captured at lock, or the current quote is stale/missing.
-        let adjusted_total = Self::adjust_for_price_index(&env, base_adjusted_total);
-        let claimed_by_coop = Self::claimed_by_coop(&c);
-        let owed_from_remainder = (adjusted_total - claimed_by_coop).max(0);
+        // #417: the depeg circuit breaker, if configured. `Some` only when a
+        // peg hold has run out with the token still off its peg.
+        let depeg = Self::settlement_depeg(&env)?;
+        let owed_from_remainder = Self::settlement_owed(&env, &c);
 
         // Effects before interaction — CEI.
         Self::set_status(&env, &mut c, Status::Settled);
         Self::save(&env, &c);
 
         let remainder_balance = Self::escrow_principal(&env, &c);
-        let coop_payment = owed_from_remainder.min(remainder_balance);
+        let coop_payment =
+            Self::settlement_payment(&env, depeg, owed_from_remainder, remainder_balance);
         let buyer_refund = remainder_balance - coop_payment;
+        // #388 Rung 2: with an allocation root committed, the members' part of
+        // the cooperative's payment stays in the contract for them to claim.
+        // Without one this returns `coop_payment` untouched — Rung 1, which is
+        // every commitment that has not opted in.
+        let coop_payment = Self::withhold_member_pool(&env, &c, coop_payment);
 
         // Attempt the swap payout when requested and the coop is owed
         // something. On slippage breach or router failure, fall back to
@@ -4947,11 +6404,13 @@ impl EscrowContract {
         // `try_decimals`, not `decimals` (#245): `lastprice` just succeeded
         // above, but the oracle can still fail on this second call, and
         // that should also be a contract error rather than a host abort.
-        let oracle_decimals =
-            match ReflectorPulseClient::new(&env, &oracle_config.oracle_contract).try_decimals() {
-                Ok(Ok(decimals)) => decimals,
-                Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
-            };
+        // With two sources the rate is already normalised, and asking the
+        // primary here would let its outage block a secondary-only rate (#419).
+        let oracle_decimals = if oracle_config.secondary_oracle.is_some() {
+            DUAL_SOURCE_DECIMALS
+        } else {
+            Self::read_oracle_decimals(&env, &oracle_config.oracle_contract)?
+        };
         let token_decimals = token::Client::new(&env, &c.token).decimals();
 
         let ngn_owed = Self::bps_amount(oracle_config.denominated_amount, c.settlement_bps);
@@ -4965,8 +6424,11 @@ impl EscrowContract {
         // `10^token_decimals` and dividing at the end) keeps an 18-decimal
         // token's conversion from overflowing i128 on realistic amounts; the
         // cost is flooring once at 7-decimal precision before scaling.
+        // #421: convert at the collared rate, never at a rate outside the
+        // band both parties agreed at lock.
+        let clamped_rate = oracle_config.clamp_rate(rate.price);
         let fx_in_denominated_decimals =
-            Self::checked_fx_conversion(ngn_owed, rate.price, oracle_decimals)?;
+            Self::checked_fx_conversion(ngn_owed, clamped_rate, oracle_decimals)?;
         let fx_converted = if token_decimals >= 7 {
             fx_in_denominated_decimals
                 .checked_mul(
@@ -4986,11 +6448,13 @@ impl EscrowContract {
         let floor_total = Self::floor_amount(&c);
         let fx_adjusted_total = fx_converted.max(floor_total);
 
-        let claimed_by_coop = Self::claimed_by_coop(&c);
+        let extra = Self::load_extra_tranches(&env);
+        let claimed_by_coop = Self::claimed_by_coop(&c, &extra);
         // Reclaimed tranches were returned to the buyer and are no longer in
         // escrow, so the coop has no claim on them; subtract them so we do not
         // charge the buyer a shortfall for funds they already recovered.
-        let reclaimed_by_buyer = Self::reclaimed_by_buyer(&c);
+        let reclaimed_by_buyer = Self::reclaimed_by_buyer(&c, &extra);
+        let owed_from_remainder = (fx_adjusted_total - claimed_by_coop - reclaimed_by_buyer).max(0);
         let fx_owed = (fx_converted - claimed_by_coop - reclaimed_by_buyer).max(0);
         let floor_owed = if c.floor_price_per_unit > 0 {
             (floor_total - claimed_by_coop).max(0)
@@ -5016,7 +6480,8 @@ impl EscrowContract {
         }
         Self::save(&env, &c);
         FxResolved {
-            rate: rate.price,
+            rate: clamped_rate,
+            raw_rate: rate.price,
             rate_timestamp: rate.timestamp,
             fx_adjusted_total,
             shortfall,
@@ -5040,7 +6505,8 @@ impl EscrowContract {
     /// `Commitment::fx_quote_stale`, which `get_commitment` surfaces to
     /// the API/indexers/UI.
     ///
-    /// Sets the flag when the quote is stale; clears it when a fresh
+    /// Sets the flag when the quote is stale (or two sources diverge, or a
+    /// TWAP window is too thinly covered); clears it when a fresh
     /// quote is read — so the flag self-corrects the moment Reflector
     /// publishes a fresh one, with no reverse transition to learn. A
     /// missing quote (`OraclePriceUnavailable`) propagates as an error
@@ -5109,6 +6575,11 @@ impl EscrowContract {
                         .instance()
                         .set(&DataKey::FallbackGraceStarted, &now);
                 }
+            }
+            // Divergence and thin history mean "wait for the oracle", not "misconfigured": the
+            // feeds can converge (#419) and history fills in (#420).
+            Err(Error::OraclePricesDiverged | Error::OracleHistoryTooThin) => {
+                c.fx_quote_stale = true
             }
             Err(e) => return Err(e),
         }
@@ -5280,7 +6751,7 @@ impl EscrowContract {
         }
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
 
-        let claimed_advances = Self::claimed_by_coop(&c);
+        let claimed_advances = Self::claimed_by_coop(&c, &Self::load_extra_tranches(&env));
         env.storage().instance().set(&DataKey::UnwindTerms, &unwind);
         Self::set_status(&env, &mut c, Status::Cancelled);
         Self::save(&env, &c);
@@ -5339,11 +6810,17 @@ impl EscrowContract {
     /// `buyer` no longer gates any remaining action (`settle` doesn't
     /// check it), so reassigning it after that point would be a no-op
     /// dressed up as a real transfer.
+    /// An address that is an arbiter of this commitment is refused with
+    /// [`Error::InvalidArbiterConfig`]: it would judge its own dispute.
+    ///
     /// Emits [`BuyerReassigned`] after the write so observers learn both the
     /// outgoing and incoming buyer in a single indexed event (#206).
     pub fn reassign_buyer(env: Env, new_buyer: Address) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_reassign_buyer(&c)?;
+        if Self::is_arbiter(&env, &new_buyer) {
+            return Err(Error::InvalidArbiterConfig);
+        }
         Self::require_once_each(&[&c.buyer, &c.cooperative, &new_buyer]);
         Self::replace_buyer(&env, &mut c, new_buyer);
         Ok(())
@@ -5415,11 +6892,15 @@ impl EscrowContract {
     /// - [`Error::NotInitialized`] — `initialize` has not run yet.
     /// - [`Error::InvalidState`] — the position can no longer move.
     /// - [`Error::BuyerNotApproved`] — the cooperative has not approved `new_buyer`.
+    /// - [`Error::InvalidArbiterConfig`] — `new_buyer` is an arbiter of this commitment.
     pub fn transfer_buyer(env: Env, new_buyer: Address) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_transfer_buyer(&c)?;
         if !Self::is_buyer_approved(env.clone(), new_buyer.clone()) {
             return Err(Error::BuyerNotApproved);
+        }
+        if Self::is_arbiter(&env, &new_buyer) {
+            return Err(Error::InvalidArbiterConfig);
         }
         Self::require_once_each(&[&c.buyer, &new_buyer]);
         Self::replace_buyer(&env, &mut c, new_buyer);
@@ -5438,10 +6919,14 @@ impl EscrowContract {
     ///
     /// Reachable from `Draft` through `ReadyForDelivery` (the same window as
     /// `reassign_buyer`): past `Delivered`, `warehouse_operator` gates no
-    /// remaining action, so a novation there would be a no-op.
+    /// remaining action, so a novation there would be a no-op. A member of the
+    /// arbiter panel is refused with [`Error::InvalidArbiterConfig`] (#442).
     pub fn reassign_operator(env: Env, new_operator: Address) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_reassign_operator(&c)?;
+        if Self::is_panel_arbiter(&env, &new_operator) {
+            return Err(Error::InvalidArbiterConfig);
+        }
         Self::require_once_each(&[&c.buyer, &c.cooperative, &new_operator]);
 
         c.warehouse_operator = new_operator;
@@ -5605,6 +7090,12 @@ impl EscrowContract {
     /// - `SplitFunds`: transitions to `Settled`, transfers `coop_bps / 10_000`
     ///   of the current escrow balance to `cooperative` and the remainder to
     ///   `buyer` (`coop_amount + buyer_amount == balance`).
+    /// - `SettleAsAttested`: transitions to `Settled`, paying exactly what
+    ///   `settle` would pay on the operator's attestation (#441).
+    ///
+    /// The escrow balance is the deal's principal only. Arbitration fees and a
+    /// bond held under `configure_arbitration` go back to whoever paid them,
+    /// and principal parked in a yield pool is withdrawn first.
     ///
     /// `coop_bps` must be `<= 10_000` for `SplitFunds`, and `0` for all other
     /// outcomes. If `escalate_dispute` has not already run for this dispute,
@@ -5624,44 +7115,18 @@ impl EscrowContract {
     ///   active dispute's `DisputeReason`.
     /// - [`Error::InvalidBps`] — `coop_bps > 10_000` on `SplitFunds`, or
     ///   `coop_bps != 0` on any non-split outcome.
+    /// - [`Error::DeliveryNotAttested`] — `SettleAsAttested` on a dispute
+    ///   flagged before `Delivered`.
+    /// - [`Error::TrancheUnresolved`], [`Error::FxNotResolved`],
+    ///   [`Error::FxShortfallUnfunded`], [`Error::FloorTopupUnfunded`],
+    ///   [`Error::PegHoldActive`], [`Error::DepegDetected`], or a peg oracle
+    ///   error — `SettleAsAttested` while `settle` itself would be refused.
     pub fn arbiter_rule(env: Env, outcome: RulingOutcome, coop_bps: u32) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         let now = env.ledger().timestamp();
         let (arbiter_cfg, ctx) = Self::can_arbiter_rule_base(&env, &c, now)?;
-        if !ctx.reason.allows_outcome(outcome) {
-            return Err(Error::DisallowedDisputeOutcome);
-        }
-        match outcome {
-            RulingOutcome::SplitFunds => {
-                if coop_bps > 10_000 {
-                    return Err(Error::InvalidBps);
-                }
-            }
-            _ => {
-                if coop_bps != 0 {
-                    return Err(Error::InvalidBps);
-                }
-            }
-        }
+        Self::validate_ruling(&env, &c, ctx.reason, outcome, coop_bps)?;
         arbiter_cfg.arbiter.require_auth();
-
-        let token_client = token::Client::new(&env, &c.token);
-        let balance = if outcome == RulingOutcome::Resume {
-            0
-        } else {
-            token_client.balance(&env.current_contract_address())
-        };
-
-        let (target_status, coop_amount, buyer_amount) = match outcome {
-            RulingOutcome::Resume => (c.dispute_pre_status, 0, 0),
-            RulingOutcome::CancelAndRefund => (Status::Cancelled, 0, balance),
-            RulingOutcome::ForfeitToBuyer => (Status::Forfeited, 0, balance),
-            RulingOutcome::DefaultToCooperative => (Status::Defaulted, balance, 0),
-            RulingOutcome::SplitFunds => {
-                let coop_share = Self::split_bps_safe(balance, coop_bps);
-                (Status::Settled, coop_share, balance - coop_share)
-            }
-        };
 
         if !ctx.escalated {
             DisputeEscalated {
@@ -5672,39 +7137,224 @@ impl EscrowContract {
             .publish(&env);
         }
 
-        // Effects before interactions — see `lock`'s comment for why.
-        c.dispute_pre_status = Status::Draft;
-        c.dispute_deadline = 0;
-        env.storage().instance().remove(&DataKey::DisputeContext);
-        Self::set_status(&env, &mut c, target_status);
-        Self::save(&env, &c);
-        if coop_amount > 0 {
-            token_client.transfer(
-                &env.current_contract_address(),
-                &c.cooperative,
-                &coop_amount,
-            );
-            Payout {
-                reason: symbol_short!("ruling"),
-                to: c.cooperative.clone(),
-                amount: coop_amount,
-            }
-            .publish(&env);
-        }
-        if buyer_amount > 0 {
-            token_client.transfer(&env.current_contract_address(), &c.buyer, &buyer_amount);
-            Payout {
-                reason: symbol_short!("ruling"),
-                to: c.buyer.clone(),
-                amount: buyer_amount,
-            }
-            .publish(&env);
-        }
+        let (target_status, coop_amount, buyer_amount) =
+            Self::apply_ruling(&env, &mut c, outcome, coop_bps)?;
 
         DisputeRuled {
             arbiter: arbiter_cfg.arbiter,
             reason: ctx.reason,
             outcome,
+            target_status,
+            coop_amount,
+            buyer_amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Configures an optional k-of-n arbiter panel with commit-reveal voting
+    /// (#442). One-time, immutable, and only in `Draft`.
+    ///
+    /// Flagging a dispute then opens three windows in a row: negotiation,
+    /// commit, reveal. `dispute_deadline` is pushed out to at least the end of
+    /// the reveal window, so the timeout cannot overtake the vote.
+    ///
+    /// **Auth**: requires both `buyer` and `cooperative` consent.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Draft`.
+    /// - [`Error::ArbiterAlreadyConfigured`] — a panel or a single arbiter was already configured.
+    /// - [`Error::InvalidArbiterConfig`] — the panel is empty, larger than
+    ///   `MAX_PANEL_ARBITERS`, holds a duplicate or a named party, or
+    ///   `threshold` is outside `1..=arbiters.len()`.
+    /// - [`Error::InvalidWindow`] — a window is `0` or above `MAX_PANEL_WINDOW_SECS`.
+    pub fn configure_arbiter_panel(env: Env, config: PanelConfig) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_configure_arbiter_panel(&env, &c)?;
+        let n = config.arbiters.len();
+        if n == 0 || n > MAX_PANEL_ARBITERS || config.threshold == 0 || config.threshold > n {
+            return Err(Error::InvalidArbiterConfig);
+        }
+        for (i, a) in config.arbiters.iter().enumerate() {
+            if a == c.buyer
+                || a == c.cooperative
+                || a == c.warehouse_operator
+                || config.arbiters.first_index_of(&a) != Some(i as u32)
+            {
+                return Err(Error::InvalidArbiterConfig);
+            }
+        }
+        for window in [
+            config.negotiation_window_secs,
+            config.commit_window_secs,
+            config.reveal_window_secs,
+        ] {
+            if window == 0 || window > MAX_PANEL_WINDOW_SECS {
+                return Err(Error::InvalidWindow);
+            }
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        env.storage().instance().set(&DataKey::PanelConfig, &config);
+        Ok(())
+    }
+
+    /// Returns the configured arbiter panel, if any (#442).
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_panel_config(env: Env) -> Result<Option<PanelConfig>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(Self::panel_config(&env))
+    }
+
+    /// Returns the active dispute's panel windows and ballots, or `None` when
+    /// not `Disputed` or no panel is configured (#442).
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_panel_state(env: Env) -> Result<Option<PanelState>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::PanelState))
+    }
+
+    /// Commits one arbiter's hidden vote for the active dispute (#442). A
+    /// commitment is final: it cannot be replaced.
+    ///
+    /// `commitment` must be [`panel_commitment`] of the vote, or it can never
+    /// be revealed.
+    ///
+    /// **Auth**: `arbiter`, which must be on the panel.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no panel is configured.
+    /// - [`Error::NegotiationWindowNotPassed`] — `now <= commit_opens`.
+    /// - [`Error::PanelCommitClosed`] — `now > commit_deadline`.
+    /// - [`Error::PanelVoteAlreadyCast`] — this arbiter (or the whole panel) has already committed.
+    /// - [`Error::NotAPanelArbiter`] — `arbiter` is not on the panel.
+    pub fn commit_panel_vote(
+        env: Env,
+        arbiter: Address,
+        commitment: BytesN<32>,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        let (cfg, mut state) = Self::can_commit_panel_vote(&env, &c, env.ledger().timestamp())?;
+        if !cfg.arbiters.contains(&arbiter) {
+            return Err(Error::NotAPanelArbiter);
+        }
+        if state.ballots.iter().any(|b| b.arbiter == arbiter) {
+            return Err(Error::PanelVoteAlreadyCast);
+        }
+        arbiter.require_auth();
+        state.ballots.push_back(PanelBallot {
+            arbiter: arbiter.clone(),
+            commitment: commitment.clone(),
+            vote: Vec::new(&env),
+        });
+        env.storage().instance().set(&DataKey::PanelState, &state);
+        PanelVoteCommitted {
+            arbiter,
+            commitment,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Opens one arbiter's committed vote (#442). The vote must be one the
+    /// dispute's reason allows; an invalid vote cannot be revealed and so
+    /// never counts.
+    ///
+    /// **Auth**: `arbiter`, which must be on the panel.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no panel is configured.
+    /// - [`Error::PanelRevealNotOpen`] — `now <= commit_deadline`.
+    /// - [`Error::PanelRevealClosed`] — `now > reveal_deadline`.
+    /// - [`Error::NotAPanelArbiter`] — `arbiter` is not on the panel.
+    /// - [`Error::PanelVoteNotCommitted`] — `arbiter` never committed.
+    /// - [`Error::PanelVoteAlreadyCast`] — this vote (or every vote) is already revealed.
+    /// - [`Error::PanelCommitmentMismatch`] — vote and salt do not match the commitment.
+    /// - [`Error::DisallowedDisputeOutcome`], [`Error::InvalidBps`],
+    ///   [`Error::DeliveryNotAttested`] — the vote is not a valid ruling here;
+    ///   see [`Self::arbiter_rule`].
+    pub fn reveal_panel_vote(
+        env: Env,
+        arbiter: Address,
+        vote: PanelVote,
+        salt: BytesN<32>,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        let (cfg, mut state) = Self::can_reveal_panel_vote(&env, &c, env.ledger().timestamp())?;
+        if !cfg.arbiters.contains(&arbiter) {
+            return Err(Error::NotAPanelArbiter);
+        }
+        let Some(index) = state.ballots.iter().position(|b| b.arbiter == arbiter) else {
+            return Err(Error::PanelVoteNotCommitted);
+        };
+        let mut ballot = state.ballots.get_unchecked(index as u32);
+        if !ballot.vote.is_empty() {
+            return Err(Error::PanelVoteAlreadyCast);
+        }
+        let expected = panel_commitment(
+            &env,
+            &env.current_contract_address(),
+            &arbiter,
+            state.commit_deadline,
+            vote,
+            &salt,
+        );
+        if expected != ballot.commitment {
+            return Err(Error::PanelCommitmentMismatch);
+        }
+        Self::validate_vote(&c, Self::dispute_reason(&env), vote.outcome, vote.coop_bps)?;
+        arbiter.require_auth();
+        ballot.vote.push_back(vote);
+        state.ballots.set(index as u32, ballot);
+        env.storage().instance().set(&DataKey::PanelState, &state);
+        PanelVoteRevealed {
+            arbiter,
+            outcome: vote.outcome,
+            coop_bps: vote.coop_bps,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Counts the revealed votes and applies the panel's ruling (#442).
+    ///
+    /// Callable after `reveal_deadline`, or as soon as the commit window is
+    /// over and every committed vote is revealed. An outcome wins with at
+    /// least `threshold` matching votes and strictly more than any other.
+    /// Without a winner nothing changes: the timeout
+    /// ([`Self::expire_dispute_window`]) ends the dispute as if there were no
+    /// panel. With one, the timeout is refused until this call has run.
+    ///
+    /// **Auth**: permissionless — no auth required: the result is fixed by the
+    /// revealed votes, whoever submits it.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
+    /// - [`Error::ArbiterNotConfigured`] — no panel is configured.
+    /// - [`Error::PanelVotingOpen`] — a vote can still be cast or revealed.
+    /// - [`Error::PanelNoRuling`] — no outcome won, or the winning
+    ///   `SettleAsAttested` cannot be applied because `settle` would be refused.
+    pub fn tally_panel(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        let (vote, votes) = Self::can_tally_panel(&env, &c, env.ledger().timestamp())?;
+        let reason = Self::dispute_reason(&env);
+        let (target_status, coop_amount, buyer_amount) =
+            Self::apply_ruling(&env, &mut c, vote.outcome, vote.coop_bps)?;
+        PanelRuled {
+            reason,
+            outcome: vote.outcome,
+            votes,
             target_status,
             coop_amount,
             buyer_amount,
@@ -5783,7 +7433,7 @@ impl EscrowContract {
         let restored = c.dispute_pre_status;
         c.dispute_pre_status = Status::Draft;
         c.dispute_deadline = 0;
-        env.storage().instance().remove(&DataKey::DisputeContext);
+        Self::clear_dispute_records(&env);
         if arb.phase != ArbitrationPhase::None {
             Self::save_arbitration(&env, &ArbitrationState::inactive());
         }
@@ -5878,6 +7528,7 @@ impl EscrowContract {
     /// - [`Error::InvalidState`] — commitment is not in `Disputed`.
     /// - [`Error::ArbitrationActive`] — an accepted arbiter holds an active bond.
     /// - [`Error::DisputeWindowNotPassed`] — `dispute_deadline` has not strictly passed yet.
+    /// - [`Error::PanelRulingPending`] — the arbiter panel reached a ruling; call `tally_panel`.
     pub fn expire_dispute_window(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_expire_dispute_window(&env, &c, env.ledger().timestamp())?;
@@ -5887,7 +7538,7 @@ impl EscrowContract {
         c.dispute_pre_status = Status::Draft;
         c.dispute_deadline = 0;
         c.dispute_count += 1;
-        env.storage().instance().remove(&DataKey::DisputeContext);
+        Self::clear_dispute_records(&env);
         if arb.phase != ArbitrationPhase::None {
             Self::save_arbitration(&env, &ArbitrationState::inactive());
         }
@@ -6257,6 +7908,130 @@ impl EscrowContract {
         Ok(())
     }
 
+    // # Errors
+    //
+    // - [`Error::NotInitialized`] — `initialize` has not run yet.
+    // - [`Error::InvalidState`] — commitment is not in `Draft`.
+    // - [`Error::DepegAlreadyConfigured`] — already configured.
+    // - [`Error::InvalidDepegConfig`] — see that variant.
+    /// Agrees the optional depeg circuit breaker (#417, PRD §16.3): the
+    /// oracle feed for the settlement token, its peg, the deviation that
+    /// counts as a depeg, the longest settlement may wait in a peg hold,
+    /// and the loss-allocation rule applied if the hold runs out. Requires
+    /// both the buyer's and the cooperative's auth (two-party consent), in
+    /// `Draft` only, once — the rule is agreed up front, before any money
+    /// is escrowed, and has no setter or admin override afterwards.
+    pub fn configure_depeg_breaker(env: Env, config: DepegConfig) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_configure_depeg_breaker(&env, &c)?;
+        config.asset()?;
+        if config.max_age_secs == 0
+            || config.peg_price <= 0
+            || !(1..=10_000).contains(&config.depeg_threshold_bps)
+            || !(1..=MAX_PEG_HOLD_SECS).contains(&config.max_hold_secs)
+            || config.buyer_loss_share_bps > 10_000
+            || config.oracle_contract == c.token
+            || config.oracle_contract == env.current_contract_address()
+        {
+            return Err(Error::InvalidDepegConfig);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        env.storage().instance().set(&DataKey::DepegConfig, &config);
+        DepegBreakerConfigured {
+            oracle_contract: config.oracle_contract,
+            peg_price: config.peg_price,
+            depeg_threshold_bps: config.depeg_threshold_bps,
+            max_hold_secs: config.max_hold_secs,
+            buyer_loss_share_bps: config.buyer_loss_share_bps,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The depeg circuit breaker, if `configure_depeg_breaker` set one. No
+    /// auth required — read-only view.
+    pub fn get_depeg_config(env: Env) -> Result<Option<DepegConfig>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::DepegConfig))
+    }
+
+    /// The commitment's peg hold, if `check_peg` ever opened one. No auth
+    /// required — read-only view.
+    pub fn get_peg_hold(env: Env) -> Result<Option<PegHold>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::PegHold))
+    }
+
+    // # Errors
+    //
+    // - [`Error::NotInitialized`] — `initialize` has not run yet.
+    // - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    // - [`Error::DepegNotConfigured`] — no depeg circuit breaker agreed.
+    /// Reads the settlement token's price and opens or closes the peg hold
+    /// (#417). Permissionless — no auth required: it records an oracle fact
+    /// and moves nothing, the same reasoning as `refresh_fx_quote_status`.
+    ///
+    /// - No hold yet, token off its peg — or the oracle cannot be read at
+    ///   all — opens the hold until `now + max_hold_secs` (`PegHoldEntered`).
+    ///   An unreadable oracle opens one too, so a dead feed delays
+    ///   settlement by at most the hold rather than forever.
+    /// - Hold open, fresh quote back inside the band: closes it
+    ///   (`PegHoldRecovered`) — the oracle-driven exit.
+    /// - Hold open, still off its peg: records the latest price for the
+    ///   loss-allocation rule. The expiry never moves.
+    /// - Anything else changes nothing. A commitment gets one hold only, so
+    ///   the total delay a depeg can add to settlement is `max_hold_secs`.
+    ///
+    /// The hold is a record beside the status, not a `Status` variant, for
+    /// the reason `refresh_fx_quote_status` gives: it gates one step of
+    /// settlement, and the commitment is still `Delivered` throughout.
+    pub fn check_peg(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_check_peg(&env, &c)?;
+        let cfg: DepegConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::DepegConfig)
+            .ok_or(Error::DepegNotConfigured)?;
+        let quote =
+            Self::read_sep40_rate(&env, &cfg.oracle_contract, &cfg.asset()?, cfg.max_age_secs)
+                .ok()
+                .map(|q| q.price);
+        let hold: Option<PegHold> = env.storage().instance().get(&DataKey::PegHold);
+        match (hold, quote) {
+            (None, Some(price)) if cfg.on_peg(price) => {}
+            (None, observed) => {
+                let now = env.ledger().timestamp();
+                let hold = PegHold {
+                    started_at: now,
+                    expires_at: now.saturating_add(cfg.max_hold_secs),
+                    observed_price: observed.unwrap_or(0),
+                    active: true,
+                };
+                env.storage().instance().set(&DataKey::PegHold, &hold);
+                PegHoldEntered {
+                    price: hold.observed_price,
+                    expires_at: hold.expires_at,
+                }
+                .publish(&env);
+            }
+            (Some(mut hold), Some(price)) if hold.active => {
+                if cfg.on_peg(price) {
+                    hold.active = false;
+                    hold.observed_price = 0;
+                    env.storage().instance().set(&DataKey::PegHold, &hold);
+                    PegHoldRecovered { price }.publish(&env);
+                } else if hold.observed_price != price {
+                    hold.observed_price = price;
+                    env.storage().instance().set(&DataKey::PegHold, &hold);
+                }
+            }
+            (Some(_), _) => {}
+        }
+        Ok(())
+    }
+
     // **Off by default.** A commitment that never calls this keeps exact
     // Rung 1 behaviour: nothing is ever supplied anywhere and every payout
     // path moves the same amounts as before. Agreed before `lock` because the
@@ -6498,6 +8273,7 @@ impl EscrowContract {
             return Vec::new(&env);
         };
         let now = env.ledger().timestamp();
+        let extra = Self::load_extra_tranches(&env);
         let mut actions = Vec::new(&env);
 
         Self::push_action(
@@ -6534,6 +8310,14 @@ impl EscrowContract {
             &mut actions,
             Self::can_configure_yield(&env, &c),
             "configure_yield",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_configure_depeg_breaker(&env, &c),
+            "configure_depeg_breaker",
             AuthParty::BuyerAndCooperative,
             ActionDeadline::None,
         );
@@ -6740,6 +8524,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_check_peg(&env, &c),
+            "check_peg",
+            AuthParty::Anyone,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_fund_fx_shortfall(&c, now),
             "fund_fx_shortfall",
             AuthParty::Buyer,
@@ -6770,6 +8562,14 @@ impl EscrowContract {
             "extend_delivery_deadline",
             AuthParty::BuyerAndCooperative,
             ActionDeadline::Inclusive(c.delivery_deadline),
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_add_tranche(&c, &extra),
+            "add_tranche",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
         );
         Self::push_action(
             &env,
@@ -6898,6 +8698,42 @@ impl EscrowContract {
                 ActionDeadline::Exclusive(ctx.escalation_deadline),
             );
         }
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_configure_arbiter_panel(&env, &c),
+            "configure_arbiter_panel",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
+        if let Ok((_, state)) = Self::can_commit_panel_vote(&env, &c, now) {
+            Self::push_action(
+                &env,
+                &mut actions,
+                Ok(()),
+                "commit_panel_vote",
+                AuthParty::PanelArbiter,
+                ActionDeadline::Inclusive(state.commit_deadline),
+            );
+        }
+        if let Ok((_, state)) = Self::can_reveal_panel_vote(&env, &c, now) {
+            Self::push_action(
+                &env,
+                &mut actions,
+                Ok(()),
+                "reveal_panel_vote",
+                AuthParty::PanelArbiter,
+                ActionDeadline::Inclusive(state.reveal_deadline),
+            );
+        }
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_tally_panel(&env, &c, now).map(|_| ()),
+            "tally_panel",
+            AuthParty::Anyone,
+            ActionDeadline::None,
+        );
         if let Some(payer_auth) = Self::available_arbiter_fee_auth(&env, &c) {
             Self::push_action(
                 &env,
@@ -6970,8 +8806,14 @@ impl EscrowContract {
     /// from "oracle resolved with zeros" without a second call.
     pub fn get_commitment_view(env: Env) -> Result<CommitmentView, Error> {
         let c = Self::load(&env)?;
+        let extra = Self::load_extra_tranches(&env);
         let oracle_configured = env.storage().instance().has(&DataKey::OracleConfig);
-        Ok(CommitmentView::from_commitment(&c, oracle_configured))
+        Ok(CommitmentView::from_commitment(
+            &env,
+            &c,
+            oracle_configured,
+            &extra,
+        ))
     }
 
     /// No auth required — read-only view, callable by anyone.
@@ -7007,7 +8849,8 @@ impl EscrowContract {
         };
         // A split divides what is in escrow now, in any proportion.
         let (min, max) = if c.status == Status::Disputed {
-            let all = Self::funded_total(&c) - Self::reclaimed_by_buyer(&c);
+            let all = Self::funded_total(&c)
+                - Self::reclaimed_by_buyer(&c, &Self::load_extra_tranches(&env));
             (settled, max.map(|max| max.max(all)))
         } else {
             (min, max)
@@ -7053,6 +8896,149 @@ impl EscrowContract {
         let max_ttl = env.storage().max_ttl();
         env.storage().instance().extend_ttl(max_ttl / 2, max_ttl);
         Self::bump_allocation_ttl(env);
+    }
+
+    /// One member's share of a funded pool: `funded * share_bps /
+    /// total_share_bps`, floored (`docs/transparency-ladder.md` §7).
+    ///
+    /// Dividing by `total_share_bps` rather than 10 000 is deliberate: a
+    /// cooperative that allocated only part of the payout must not also
+    /// dilute its members' shares of the part it did allocate. Flooring
+    /// guarantees the shares never sum above the pool, so the last claimant
+    /// can never find it short.
+    fn share_of(funded: i128, share_bps: u32, total_share_bps: u32) -> i128 {
+        if total_share_bps == 0 || share_bps == 0 || funded <= 0 {
+            return 0;
+        }
+        let capped = if share_bps > total_share_bps {
+            total_share_bps
+        } else {
+            share_bps
+        };
+        funded * capped as i128 / total_share_bps as i128
+    }
+
+    /// Hold back the members' part of a settlement, when a Rung 2 allocation
+    /// root is committed (#388). Returns what is left for the cooperative.
+    ///
+    /// A commitment with no root gets its payment back unchanged, which is
+    /// what keeps Rung 1 byte-for-byte the current behaviour.
+    fn withhold_member_pool(env: &Env, c: &Commitment, coop_payment: i128) -> i128 {
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return coop_payment;
+        };
+        if coop_payment <= 0 || commitment.total_share_bps == 0 {
+            return coop_payment;
+        }
+        let pool = coop_payment * commitment.total_share_bps as i128 / 10_000;
+        if pool <= 0 {
+            return coop_payment;
+        }
+        let claim_deadline = env.ledger().timestamp().saturating_add(c.claim_window_secs);
+        env.storage()
+            .instance()
+            .set(&DataKey::MemberPoolFunded, &pool);
+        env.storage().instance().set(
+            &DataKey::MemberPool,
+            &MemberPool {
+                remaining: pool,
+                claim_deadline,
+                claimed_count: 0,
+            },
+        );
+        MemberPoolFundedEvent {
+            amount: pool,
+            total_share_bps: commitment.total_share_bps,
+            claim_deadline,
+        }
+        .publish(env);
+        coop_payment - pool
+    }
+
+    /// Whether a status is terminal: no further state-changing call is
+    /// accepted from it (#391).
+    fn status_is_terminal(status: &Status) -> bool {
+        matches!(
+            status,
+            Status::Settled
+                | Status::Cancelled
+                | Status::Defaulted
+                | Status::Forfeited
+                | Status::SettledBySplit
+        )
+    }
+
+    /// Claim every member of `members` against the configured registry
+    /// (#391). A no-op when no registry is configured.
+    ///
+    /// Sent in pages of [`MEMBERS_PER_REGISTRY_CALL`] because each member is
+    /// one ledger write in the registry. The registry rejects the whole page
+    /// on the first conflict and the host rolls this invocation back with it,
+    /// so a rejected member leaves nothing registered and no allocation
+    /// stored.
+    fn register_allocation_members(
+        env: &Env,
+        members: &Vec<AllocationMember>,
+    ) -> Result<(), Error> {
+        let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::MemberRegistry)
+        else {
+            return Ok(());
+        };
+        let client = MemberRegistryClient::new(env, &registry);
+        let this = env.current_contract_address();
+        let total = members.len();
+        let mut offset = 0u32;
+        while offset < total {
+            let page = Self::member_hash_page(env, members, offset, MEMBERS_PER_REGISTRY_CALL);
+            if page.is_empty() {
+                break;
+            }
+            // A conflict comes back as a contract error from the registry;
+            // surface it as this contract's own, so a caller reads one error
+            // enum rather than two.
+            if client
+                .try_register_many(&this, &page)
+                .map_or(true, |inner| inner.is_err())
+            {
+                return Err(Error::MemberAlreadyCommitted);
+            }
+            offset = offset.saturating_add(MEMBERS_PER_REGISTRY_CALL);
+        }
+        Ok(())
+    }
+
+    /// One page of `members`' hashes, clamped to
+    /// [`MEMBERS_PER_REGISTRY_CALL`].
+    fn member_hash_page(
+        env: &Env,
+        members: &Vec<AllocationMember>,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<BytesN<32>> {
+        let mut page = Vec::new(env);
+        let total = members.len();
+        if offset >= total || limit == 0 {
+            return page;
+        }
+        let capped = if limit > MEMBERS_PER_REGISTRY_CALL {
+            MEMBERS_PER_REGISTRY_CALL
+        } else {
+            limit
+        };
+        let end = total.min(offset.saturating_add(capped));
+        let mut i = offset;
+        while i < end {
+            page.push_back(members.get_unchecked(i).member_hash);
+            i += 1;
+        }
+        page
     }
 
     fn bump_allocation_ttl(env: &Env) {
@@ -7254,12 +9240,17 @@ impl EscrowContract {
         Ok(())
     }
 
-    fn tranches_resolved(c: &Commitment) -> Result<(), Error> {
+    fn tranches_resolved(env: &Env, c: &Commitment) -> Result<(), Error> {
         if !c.advance1_claimed && !c.advance1_expired {
             return Err(Error::TrancheUnresolved);
         }
         if !c.advance2_claimed && !c.advance2_expired {
             return Err(Error::TrancheUnresolved);
+        }
+        for t in Self::load_extra_tranches(env).iter() {
+            if !t.claimed && !t.expired {
+                return Err(Error::TrancheUnresolved);
+            }
         }
         Ok(())
     }
@@ -7292,9 +9283,32 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// What the cooperative is still owed on the recorded attestation, before
+    /// capping at the escrowed principal. The one settlement formula, shared
+    /// by `settle` and `RulingOutcome::SettleAsAttested` (#441).
+    fn settlement_owed(env: &Env, c: &Commitment) -> i128 {
+        let base_adjusted_total = if env.storage().instance().has(&DataKey::OracleConfig) {
+            c.fx_adjusted_total
+        } else {
+            Self::bps_amount(c.total_amount, c.settlement_bps).max(Self::floor_amount(c))
+        };
+        // Index-linked adjustment within the agreed band (#455). Falls back
+        // to the fixed total when no index is configured, no base was
+        // captured at lock, or the current quote is stale/missing.
+        let adjusted_total = Self::adjust_for_price_index(env, base_adjusted_total);
+        let extra = Self::load_extra_tranches(env);
+        (adjusted_total - Self::claimed_by_coop(c, &extra)).max(0)
+    }
+
     fn can_settle(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::Settle)?;
-        Self::tranches_resolved(c)?;
+        Self::settlement_ready(env, c)
+    }
+
+    /// What `settle` needs beyond its status. Also gates a
+    /// `RulingOutcome::SettleAsAttested` (#441).
+    fn settlement_ready(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::tranches_resolved(env, c)?;
         if env.storage().instance().has(&DataKey::OracleConfig) {
             if !c.fx_resolved {
                 return Err(Error::FxNotResolved);
@@ -7306,7 +9320,122 @@ impl EscrowContract {
         if c.floor_topup_amount > 0 && !c.floor_topup_funded {
             return Err(Error::FloorTopupUnfunded);
         }
+        // #417: an open peg hold blocks settlement until it closes or runs out.
+        if let Some(hold) = env
+            .storage()
+            .instance()
+            .get::<_, PegHold>(&DataKey::PegHold)
+        {
+            if hold.active && env.ledger().timestamp() <= hold.expires_at {
+                return Err(Error::PegHoldActive);
+            }
+        }
         Ok(())
+    }
+
+    fn can_configure_depeg_breaker(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::ConfigureDepegBreaker)?;
+        if env.storage().instance().has(&DataKey::DepegConfig) {
+            return Err(Error::DepegAlreadyConfigured);
+        }
+        Ok(())
+    }
+
+    fn can_check_peg(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::CheckPeg)?;
+        if !env.storage().instance().has(&DataKey::DepegConfig) {
+            return Err(Error::DepegNotConfigured);
+        }
+        Ok(())
+    }
+
+    /// What `settle` must do about the settlement token's peg (#417).
+    ///
+    /// - No breaker configured, or a fresh quote inside the band: `Ok(None)`,
+    ///   settle at face value.
+    /// - No hold opened yet and the token is off its peg: `DepegDetected`
+    ///   (`check_peg` opens the hold; a failed `settle` cannot). An
+    ///   unreadable oracle returns its own error, and `check_peg` opens a
+    ///   hold for that too, so a dead oracle delays settlement by at most
+    ///   `max_hold_secs`.
+    /// - A hold already used (`can_settle` has refused one still open): the
+    ///   fresh off-peg price, or failing a fresh quote the last off-peg price
+    ///   the hold recorded, goes to the loss-allocation rule. No second hold
+    ///   is ever opened, so the delay stays bounded.
+    fn settlement_depeg(env: &Env) -> Result<Option<(DepegConfig, i128)>, Error> {
+        let Some(cfg) = env
+            .storage()
+            .instance()
+            .get::<_, DepegConfig>(&DataKey::DepegConfig)
+        else {
+            return Ok(None);
+        };
+        let hold: Option<PegHold> = env.storage().instance().get(&DataKey::PegHold);
+        let fresh =
+            Self::read_sep40_rate(env, &cfg.oracle_contract, &cfg.asset()?, cfg.max_age_secs);
+        match hold {
+            None => match fresh {
+                Ok(q) if cfg.on_peg(q.price) => Ok(None),
+                Ok(_) => Err(Error::DepegDetected),
+                Err(e) => Err(e),
+            },
+            Some(h) => match fresh {
+                Ok(q) if cfg.on_peg(q.price) => Ok(None),
+                Ok(q) => Ok(Some((cfg, q.price))),
+                Err(_) if h.observed_price > 0 => {
+                    let price = h.observed_price;
+                    Ok(Some((cfg, price)))
+                }
+                Err(_) => Ok(None),
+            },
+        }
+    }
+
+    /// The cooperative's leg of a settlement: what it is `owed`, capped at the
+    /// escrowed `principal`, with the depeg loss-allocation rule applied when
+    /// `settlement_depeg` returned one. Shared by `settle` and
+    /// `RulingOutcome::SettleAsAttested` (#417, #441).
+    fn settlement_payment(
+        env: &Env,
+        depeg: Option<(DepegConfig, i128)>,
+        owed: i128,
+        principal: i128,
+    ) -> i128 {
+        let unadjusted = owed.min(principal);
+        let Some((cfg, price)) = depeg else {
+            return unadjusted;
+        };
+        let adjusted = Self::depeg_adjusted_payment(&cfg, price, unadjusted, principal);
+        DepegLossAllocated {
+            price,
+            unadjusted,
+            adjusted,
+        }
+        .publish(env);
+        adjusted
+    }
+
+    /// The depeg loss-allocation rule (#417). `payment` is what the
+    /// cooperative would receive in tokens; at `price` those tokens are
+    /// worth `payment * price / peg_price` of their on-peg value, so paying
+    /// `payment * peg_price / price` would make the cooperative whole. The
+    /// buyer bears `buyer_loss_share_bps` of that gap, out of its own refund:
+    /// the result is clamped to `0..=balance`, so the rule only moves money
+    /// between the two legs and never asks for more than is escrowed.
+    fn depeg_adjusted_payment(
+        cfg: &DepegConfig,
+        price: i128,
+        payment: i128,
+        balance: i128,
+    ) -> i128 {
+        let whole = payment
+            .checked_mul(cfg.peg_price)
+            .map_or(i128::MAX, |n| n / price.max(1));
+        let gap = whole.saturating_sub(payment);
+        let shifted = gap
+            .checked_mul(i128::from(cfg.buyer_loss_share_bps))
+            .map_or(if gap > 0 { i128::MAX } else { i128::MIN }, |g| g / 10_000);
+        payment.saturating_add(shifted).clamp(0, balance)
     }
 
     fn can_replace_oracle_config(env: &Env, c: &Commitment) -> Result<(), Error> {
@@ -7322,7 +9451,7 @@ impl EscrowContract {
 
     fn can_resolve_fx_shortfall(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ResolveFxShortfall)?;
-        Self::tranches_resolved(c)?;
+        Self::tranches_resolved(env, c)?;
         if c.fx_resolved {
             return Err(Error::FxAlreadyResolved);
         }
@@ -7466,6 +9595,9 @@ impl EscrowContract {
         if now <= c.dispute_deadline {
             return Err(Error::DisputeWindowNotPassed);
         }
+        if Self::can_tally_panel(env, c, now).is_ok() {
+            return Err(Error::PanelRulingPending);
+        }
         Ok(())
     }
 
@@ -7484,15 +9616,265 @@ impl EscrowContract {
 
     fn can_configure_arbiter(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ConfigureArbiter)?;
-        if env.storage().instance().has(&DataKey::EscalationConfig) {
+        let store = env.storage().instance();
+        if store.has(&DataKey::EscalationConfig) || store.has(&DataKey::PanelConfig) {
             return Err(Error::ArbiterAlreadyConfigured);
         }
         Ok(())
     }
 
+    // -- arbiter panel (#442) --
+
+    fn can_configure_arbiter_panel(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::ConfigureArbiterPanel)?;
+        let store = env.storage().instance();
+        if store.has(&DataKey::PanelConfig)
+            || store.has(&DataKey::EscalationConfig)
+            || store.has(&DataKey::ArbiterConfig)
+        {
+            return Err(Error::ArbiterAlreadyConfigured);
+        }
+        Ok(())
+    }
+
+    fn panel_config(env: &Env) -> Option<PanelConfig> {
+        env.storage().instance().get(&DataKey::PanelConfig)
+    }
+
+    /// The panel and its state for the open dispute. Callers have already
+    /// checked the status.
+    fn load_panel(env: &Env) -> Result<(PanelConfig, PanelState), Error> {
+        let cfg = Self::panel_config(env).ok_or(Error::ArbiterNotConfigured)?;
+        let state = env
+            .storage()
+            .instance()
+            .get(&DataKey::PanelState)
+            .ok_or(Error::ArbiterNotConfigured)?;
+        Ok((cfg, state))
+    }
+
+    fn can_commit_panel_vote(
+        env: &Env,
+        c: &Commitment,
+        now: u64,
+    ) -> Result<(PanelConfig, PanelState), Error> {
+        Self::require_status(c, Method::CommitPanelVote)?;
+        let (cfg, state) = Self::load_panel(env)?;
+        if now <= state.commit_opens {
+            return Err(Error::NegotiationWindowNotPassed);
+        }
+        if now > state.commit_deadline {
+            return Err(Error::PanelCommitClosed);
+        }
+        if state.ballots.len() == cfg.arbiters.len() {
+            return Err(Error::PanelVoteAlreadyCast);
+        }
+        Ok((cfg, state))
+    }
+
+    fn can_reveal_panel_vote(
+        env: &Env,
+        c: &Commitment,
+        now: u64,
+    ) -> Result<(PanelConfig, PanelState), Error> {
+        Self::require_status(c, Method::RevealPanelVote)?;
+        let (cfg, state) = Self::load_panel(env)?;
+        if now <= state.commit_deadline {
+            return Err(Error::PanelRevealNotOpen);
+        }
+        if now > state.reveal_deadline {
+            return Err(Error::PanelRevealClosed);
+        }
+        if state.ballots.is_empty() {
+            return Err(Error::PanelVoteNotCommitted);
+        }
+        if state.ballots.iter().all(|b| !b.vote.is_empty()) {
+            return Err(Error::PanelVoteAlreadyCast);
+        }
+        Ok((cfg, state))
+    }
+
+    /// The panel's applicable ruling and its vote count, once voting is over.
+    /// `expire_dispute_window` uses the same predicate, so exactly one of the
+    /// two calls can end a dispute after `dispute_deadline`.
+    fn can_tally_panel(env: &Env, c: &Commitment, now: u64) -> Result<(PanelVote, u32), Error> {
+        Self::require_status(c, Method::TallyPanel)?;
+        let (cfg, state) = Self::load_panel(env)?;
+        let all_revealed = state.ballots.iter().all(|b| !b.vote.is_empty());
+        if now <= state.commit_deadline || (now <= state.reveal_deadline && !all_revealed) {
+            return Err(Error::PanelVotingOpen);
+        }
+        let mut best: Option<(PanelVote, u32)> = None;
+        let mut tied = false;
+        for candidate in state.ballots.iter().filter_map(|b| b.vote.first()) {
+            let count = state
+                .ballots
+                .iter()
+                .filter(|b| b.vote.first() == Some(candidate))
+                .count() as u32;
+            match best {
+                Some((leader, top)) if leader != candidate && count == top => tied = true,
+                Some((_, top)) if count <= top => {}
+                _ => {
+                    best = Some((candidate, count));
+                    tied = false;
+                }
+            }
+        }
+        match best {
+            Some((vote, count))
+                if !tied
+                    && count >= cfg.threshold
+                    && (vote.outcome != RulingOutcome::SettleAsAttested
+                        || (Self::settlement_ready(env, c).is_ok()
+                            && Self::settlement_depeg(env).is_ok())) =>
+            {
+                Ok((vote, count))
+            }
+            _ => Err(Error::PanelNoRuling),
+        }
+    }
+
+    /// `true` if `who` holds ruling power over this commitment, alone or on a
+    /// panel. An incoming buyer must not, or it would judge its own dispute.
+    fn is_arbiter(env: &Env, who: &Address) -> bool {
+        let store = env.storage().instance();
+        store
+            .get::<_, EscalationConfig>(&DataKey::EscalationConfig)
+            .is_some_and(|cfg| cfg.arbiter == *who)
+            || store
+                .get::<_, ArbiterConfig>(&DataKey::ArbiterConfig)
+                .is_some_and(|cfg| cfg.arbiter == *who)
+            || Self::is_panel_arbiter(env, who)
+    }
+
+    fn is_panel_arbiter(env: &Env, who: &Address) -> bool {
+        Self::panel_config(env).is_some_and(|cfg| cfg.arbiters.contains(who))
+    }
+
+    // -- rulings, shared by `arbiter_rule` (#444) and `tally_panel` (#442) --
+
+    fn dispute_reason(env: &Env) -> DisputeReason {
+        env.storage()
+            .instance()
+            .get::<_, DisputeContext>(&DataKey::DisputeContext)
+            .map_or(DisputeReason::Other, |ctx| ctx.reason)
+    }
+
+    /// Everything about a ruling that cannot change while the dispute is open.
+    fn validate_vote(
+        c: &Commitment,
+        reason: DisputeReason,
+        outcome: RulingOutcome,
+        coop_bps: u32,
+    ) -> Result<(), Error> {
+        if !reason.allows_outcome(outcome) {
+            return Err(Error::DisallowedDisputeOutcome);
+        }
+        if coop_bps > 10_000 || (coop_bps != 0 && outcome != RulingOutcome::SplitFunds) {
+            return Err(Error::InvalidBps);
+        }
+        if outcome == RulingOutcome::SettleAsAttested && c.dispute_pre_status != Status::Delivered {
+            return Err(Error::DeliveryNotAttested);
+        }
+        Ok(())
+    }
+
+    fn validate_ruling(
+        env: &Env,
+        c: &Commitment,
+        reason: DisputeReason,
+        outcome: RulingOutcome,
+        coop_bps: u32,
+    ) -> Result<(), Error> {
+        Self::validate_vote(c, reason, outcome, coop_bps)?;
+        if outcome == RulingOutcome::SettleAsAttested {
+            Self::settlement_ready(env, c)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the dispute with a validated ruling and returns the status entered
+    /// and the cooperative's and buyer's principal. Only those two are ever
+    /// named as recipients; arbitration fees and bond return to their payers.
+    fn apply_ruling(
+        env: &Env,
+        c: &mut Commitment,
+        outcome: RulingOutcome,
+        coop_bps: u32,
+    ) -> Result<(Status, i128, i128), Error> {
+        let arb = Self::load_arbitration(env);
+        let (target, coop, buyer) = if outcome == RulingOutcome::Resume {
+            (c.dispute_pre_status, 0, 0)
+        } else {
+            let principal = (Self::escrow_principal(env, c) - arb.total_held()).max(0);
+            let (target, coop) = match outcome {
+                RulingOutcome::CancelAndRefund => (Status::Cancelled, 0),
+                RulingOutcome::ForfeitToBuyer => (Status::Forfeited, 0),
+                RulingOutcome::DefaultToCooperative => (Status::Defaulted, principal),
+                RulingOutcome::SettleAsAttested => {
+                    let depeg = Self::settlement_depeg(env)?;
+                    let owed = Self::settlement_owed(env, c);
+                    (
+                        Status::Settled,
+                        Self::settlement_payment(env, depeg, owed, principal),
+                    )
+                }
+                RulingOutcome::SplitFunds | RulingOutcome::Resume => {
+                    (Status::Settled, Self::split_bps_safe(principal, coop_bps))
+                }
+            };
+            (target, coop, principal - coop)
+        };
+
+        // Effects before interactions — see `lock`'s comment for why.
+        c.dispute_pre_status = Status::Draft;
+        c.dispute_deadline = 0;
+        Self::clear_dispute_records(env);
+        if arb.phase != ArbitrationPhase::None {
+            Self::save_arbitration(env, &ArbitrationState::inactive());
+        }
+        Self::set_status(env, c, target);
+        if outcome == RulingOutcome::SplitFunds {
+            let store = env.storage().instance();
+            store.set(&DataKey::SplitPaid, &coop);
+        }
+        Self::save(env, c);
+
+        if arb.phase != ArbitrationPhase::None {
+            Self::refund_arbitration_on_early_exit(env, c, &arb);
+        }
+        if outcome != RulingOutcome::Resume {
+            let reason = symbol_short!("ruling");
+            Self::disburse(
+                env,
+                c,
+                soroban_sdk::vec![
+                    env,
+                    Self::leg(
+                        PayoutParty::Cooperative,
+                        &c.cooperative,
+                        coop,
+                        reason.clone()
+                    ),
+                    Self::leg(PayoutParty::Buyer, &c.buyer, buyer, reason),
+                ],
+            );
+        }
+        Ok((target, coop, buyer))
+    }
+
+    /// Drops the records that exist only while a dispute is open.
+    fn clear_dispute_records(env: &Env) {
+        let store = env.storage().instance();
+        store.remove(&DataKey::DisputeContext);
+        store.remove(&DataKey::PanelState);
+    }
+
     fn can_configure_arbitration(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::ConfigureArbitration)?;
-        if env.storage().instance().has(&DataKey::ArbiterConfig) {
+        let store = env.storage().instance();
+        if store.has(&DataKey::ArbiterConfig) || store.has(&DataKey::PanelConfig) {
             return Err(Error::ArbiterAlreadyConfigured);
         }
         Ok(())
@@ -7576,6 +9958,21 @@ impl EscrowContract {
             .instance()
             .get::<_, EscalationConfig>(&DataKey::EscalationConfig)
             .map_or(0, |cfg| now + cfg.negotiation_window_secs);
+        if let Some(cfg) = Self::panel_config(env) {
+            let commit_opens = now + cfg.negotiation_window_secs;
+            let commit_deadline = commit_opens + cfg.commit_window_secs;
+            let reveal_deadline = commit_deadline + cfg.reveal_window_secs;
+            c.dispute_deadline = c.dispute_deadline.max(reveal_deadline);
+            env.storage().instance().set(
+                &DataKey::PanelState,
+                &PanelState {
+                    commit_opens,
+                    commit_deadline,
+                    reveal_deadline,
+                    ballots: Vec::new(env),
+                },
+            );
+        }
         let ctx = DisputeContext {
             reason,
             escalation_deadline,
@@ -7768,12 +10165,7 @@ impl EscrowContract {
             return Err(Error::InvalidWindow);
         }
         if let Some(oc) = oracle_config {
-            if oc.max_age_secs == 0 {
-                return Err(Error::InvalidOracleConfig);
-            }
-            if oc.denominated_amount <= 0 || oc.denominated_amount > MAX_DENOMINATED_AMOUNT {
-                return Err(Error::InvalidOracleConfig);
-            }
+            oc.validate()?;
         }
         if let Some(pc) = price_index_config {
             if pc.max_age_secs == 0 || pc.participation_bps > 10_000 || pc.band_bps > 10_000 {
@@ -7952,7 +10344,7 @@ impl EscrowContract {
         // Effects before interactions — see `lock`'s comment for why.
         c.dispute_pre_status = Status::Draft;
         c.dispute_deadline = 0;
-        env.storage().instance().remove(&DataKey::DisputeContext);
+        Self::clear_dispute_records(env);
         if arb.phase != ArbitrationPhase::None {
             Self::save_arbitration(env, &ArbitrationState::inactive());
         }
@@ -8539,9 +10931,12 @@ impl EscrowContract {
         if base <= 0 || total <= 0 {
             return total;
         }
-        let Ok(current) =
-            Self::read_sep40_rate(env, &pc.oracle_contract, &pc.price_asset, pc.max_age_secs)
-        else {
+        let Ok(current) = Self::read_sep40_rate(
+            env,
+            &pc.oracle_contract,
+            &ReflectorAsset::Other(pc.price_asset.clone()),
+            pc.max_age_secs,
+        ) else {
             return total;
         };
         if current.price <= 0 {
@@ -8590,12 +10985,12 @@ impl EscrowContract {
     ) -> Result<Option<(i128, u64)>, Error> {
         if c.floor_price_per_unit <= 0
             || c.floor_topup_amount > 0
-            || Self::tranches_resolved(c).is_err()
+            || Self::tranches_resolved(env, c).is_err()
         {
             return Ok(None);
         }
         let floor_total = Self::floor_amount(c);
-        let claimed_by_coop = Self::claimed_by_coop(c);
+        let claimed_by_coop = Self::claimed_by_coop(c, &Self::load_extra_tranches(env));
         let floor_owed = (floor_total - claimed_by_coop).max(0);
         let topup = (floor_owed - available_balance).max(0);
         if topup > 0 {
@@ -8796,9 +11191,51 @@ impl EscrowContract {
         c.total_amount - Self::deposit_amount(c)
     }
 
+    fn load_extra_tranches(env: &Env) -> Vec<ExtraTranche> {
+        env.storage()
+            .instance()
+            .get(&DataKey::ExtraTranches)
+            .unwrap_or_else(|| Vec::new(env))
+    }
+
+    fn save_extra_tranches(env: &Env, extra: &Vec<ExtraTranche>) {
+        env.storage().instance().set(&DataKey::ExtraTranches, extra);
+    }
+
+    fn total_tranche_count(extra: &Vec<ExtraTranche>) -> u32 {
+        2u32.saturating_add(extra.len())
+    }
+
+    fn total_advance_bps(c: &Commitment, extra: &Vec<ExtraTranche>) -> u32 {
+        let mut sum = u64::from(c.advance1_bps) + u64::from(c.advance2_bps);
+        for t in extra.iter() {
+            sum = sum.saturating_add(u64::from(t.bps));
+        }
+        if sum > u64::from(u32::MAX) {
+            u32::MAX
+        } else {
+            sum as u32
+        }
+    }
+
+    fn extra_funded_amount(c: &Commitment, extra: &Vec<ExtraTranche>) -> i128 {
+        let mut sum = 0i128;
+        for t in extra.iter() {
+            sum += Self::bps_amount(c.total_amount, t.bps);
+        }
+        sum
+    }
+
+    /// What `fund_remainder` still owes after both the initial deposit and
+    /// any consented mid-season tranches (each funded in full by its own
+    /// `add_tranche` call) have been accounted for.
+    fn remainder_amount_with(c: &Commitment, extra: &Vec<ExtraTranche>) -> i128 {
+        c.total_amount - Self::deposit_amount(c) - Self::extra_funded_amount(c, extra)
+    }
+
     /// Sum of advance tranches already claimed by the cooperative (#285).
-    fn claimed_by_coop(c: &Commitment) -> i128 {
-        (if c.advance1_claimed {
+    fn claimed_by_coop(c: &Commitment, extra: &Vec<ExtraTranche>) -> i128 {
+        let mut sum = (if c.advance1_claimed {
             Self::bps_amount(c.total_amount, c.advance1_bps)
         } else {
             0
@@ -8806,12 +11243,18 @@ impl EscrowContract {
             Self::bps_amount(c.total_amount, c.advance2_bps)
         } else {
             0
-        })
+        });
+        for t in extra.iter() {
+            if t.claimed {
+                sum += Self::bps_amount(c.total_amount, t.bps);
+            }
+        }
+        sum
     }
 
     /// Sum of advance tranches already reclaimed by the buyer after expiry (#285).
-    fn reclaimed_by_buyer(c: &Commitment) -> i128 {
-        (if c.advance1_expired {
+    fn reclaimed_by_buyer(c: &Commitment, extra: &Vec<ExtraTranche>) -> i128 {
+        let mut sum = (if c.advance1_expired {
             Self::bps_amount(c.total_amount, c.advance1_bps)
         } else {
             0
@@ -8819,7 +11262,21 @@ impl EscrowContract {
             Self::bps_amount(c.total_amount, c.advance2_bps)
         } else {
             0
-        })
+        });
+        for t in extra.iter() {
+            if t.expired {
+                sum += Self::bps_amount(c.total_amount, t.bps);
+            }
+        }
+        sum
+    }
+
+    fn can_add_tranche(c: &Commitment, extra: &Vec<ExtraTranche>) -> Result<(), Error> {
+        Self::require_status(c, Method::AddTranche)?;
+        if Self::total_tranche_count(extra) >= MAX_TRANCHES {
+            return Err(Error::TrancheCapReached);
+        }
+        Ok(())
     }
 
     // -- receivable arithmetic (#433) --
@@ -8838,8 +11295,15 @@ impl EscrowContract {
 
     /// What the cooperative has been paid so far.
     fn paid_to_coop(env: &Env, c: &Commitment, status: Status) -> i128 {
-        let claimed = Self::claimed_by_coop(c);
-        let reclaimed = Self::reclaimed_by_buyer(c);
+        let extra = Self::load_extra_tranches(env);
+        let claimed = Self::claimed_by_coop(c, &extra);
+        let reclaimed = Self::reclaimed_by_buyer(c, &extra);
+        // The share is chosen when the split is made, so it is recorded then
+        // rather than derived here. A `SplitFunds` ruling ends in `Settled`.
+        let split: Option<i128> = env.storage().instance().get(&DataKey::SplitPaid);
+        if let Some(split) = split {
+            return claimed + split;
+        }
         match status {
             Status::Settled => {
                 let (adjusted_total, top_up) = if c.fx_resolved {
@@ -8857,12 +11321,6 @@ impl EscrowContract {
             // the remainder was never funded, everything otherwise.
             Status::Defaulted if c.remainder_funded => c.total_amount - reclaimed,
             Status::Defaulted => Self::deposit_amount(c) - reclaimed,
-            // The share is chosen when the split is made, so it is recorded
-            // then rather than derived here.
-            Status::SettledBySplit => {
-                let split: Option<i128> = env.storage().instance().get(&DataKey::SplitPaid);
-                claimed + split.unwrap_or(0)
-            }
             _ => claimed,
         }
     }
@@ -8916,8 +11374,8 @@ impl EscrowContract {
         c: &Commitment,
         fx_pending: bool,
     ) -> (i128, Option<i128>) {
-        let claimed = Self::claimed_by_coop(c);
-        let pot = c.total_amount - Self::reclaimed_by_buyer(c);
+        let claimed = Self::claimed_by_coop(c, &Self::load_extra_tranches(env));
+        let pot = c.total_amount - Self::reclaimed_by_buyer(c, &Self::load_extra_tranches(env));
 
         if c.fx_resolved {
             let funded = Self::coop_total_at_settlement(
@@ -8970,8 +11428,8 @@ impl EscrowContract {
         }
 
         let (claimable, lapsed) = Self::open_advances(env, c);
-        let claimed = Self::claimed_by_coop(c) + claimable;
-        let reclaimed = Self::reclaimed_by_buyer(c);
+        let claimed = Self::claimed_by_coop(c, &Self::load_extra_tranches(env)) + claimable;
+        let reclaimed = Self::reclaimed_by_buyer(c, &Self::load_extra_tranches(env));
         let mut best = claimed;
 
         // The buyer defaults on the remainder. The sweep includes a lapsed
@@ -9010,7 +11468,7 @@ impl EscrowContract {
             (c.status == Status::Disputed, RiskReason::Disputed),
             (status == Status::Draft, RiskReason::NotFunded),
             (
-                live && Self::tranches_resolved(c).is_err(),
+                live && Self::tranches_resolved(env, c).is_err(),
                 RiskReason::AdvanceUnresolved,
             ),
             (
@@ -9151,6 +11609,138 @@ impl EscrowContract {
         Ok(())
     }
 
+    fn tranche_snapshot(
+        c: &Commitment,
+        extra: &Vec<ExtraTranche>,
+        num: u32,
+    ) -> Result<(u32, u64, bool, bool), Error> {
+        match num {
+            1 => Ok((
+                c.advance1_bps,
+                c.advance1_deadline,
+                c.advance1_claimed,
+                c.advance1_expired,
+            )),
+            2 => Ok((
+                c.advance2_bps,
+                c.advance2_deadline,
+                c.advance2_claimed,
+                c.advance2_expired,
+            )),
+            _ if num >= 3 => {
+                let t = extra.get(num - 3).ok_or(Error::InvalidTranche)?;
+                Ok((t.bps, t.deadline, t.claimed, t.expired))
+            }
+            _ => Err(Error::InvalidTranche),
+        }
+    }
+
+    fn set_tranche_claimed(
+        c: &mut Commitment,
+        extra: &mut Vec<ExtraTranche>,
+        num: u32,
+    ) -> Result<(), Error> {
+        match num {
+            1 => c.advance1_claimed = true,
+            2 => c.advance2_claimed = true,
+            _ if num >= 3 => {
+                let idx = num - 3;
+                let mut t = extra.get(idx).ok_or(Error::InvalidTranche)?;
+                t.claimed = true;
+                extra.set(idx, t);
+            }
+            _ => return Err(Error::InvalidTranche),
+        }
+        Ok(())
+    }
+
+    fn set_tranche_expired(
+        c: &mut Commitment,
+        extra: &mut Vec<ExtraTranche>,
+        num: u32,
+    ) -> Result<(), Error> {
+        match num {
+            1 => c.advance1_expired = true,
+            2 => c.advance2_expired = true,
+            _ if num >= 3 => {
+                let idx = num - 3;
+                let mut t = extra.get(idx).ok_or(Error::InvalidTranche)?;
+                t.expired = true;
+                extra.set(idx, t);
+            }
+            _ => return Err(Error::InvalidTranche),
+        }
+        Ok(())
+    }
+
+    fn claim_tranche_by_index(env: &Env, num: u32) -> Result<(), Error> {
+        let mut c = Self::load(env)?;
+        Self::ensure_claim_status(&c)?;
+        c.cooperative.require_auth();
+        let mut extra = Self::load_extra_tranches(env);
+        let method = match num {
+            1 => Method::ClaimAdvance1,
+            2 => Method::ClaimAdvance2,
+            _ if num >= 3 && (num - 3) < extra.len() => Method::ClaimExtraTranche,
+            _ => return Err(Error::InvalidTranche),
+        };
+        Self::require_status(&c, method)?;
+        let (bps, deadline, claimed, expired) = Self::tranche_snapshot(&c, &extra, num)?;
+        if deadline == 0 {
+            return Err(Error::NotYetOpened);
+        }
+        if claimed {
+            return Err(Error::AlreadyClaimed);
+        }
+        if expired {
+            return Err(Error::AlreadyExpired);
+        }
+        if env.ledger().timestamp() > deadline {
+            return Err(Error::ClaimWindowPassed);
+        }
+
+        let amount = Self::bps_amount(c.total_amount, bps);
+        // Effects before interaction — see `lock`'s comment for why.
+        Self::set_tranche_claimed(&mut c, &mut extra, num)?;
+        let floor_topup_event = if c.status == Status::Delivered
+            && c.floor_price_per_unit > 0
+            && !env.storage().instance().has(&DataKey::OracleConfig)
+            && Self::tranches_resolved(env, &c).is_ok()
+        {
+            let cur_bal = Self::escrow_principal(env, &c);
+            let post_bal = (cur_bal - amount).max(0);
+            Self::maybe_open_floor_topup(env, &mut c, post_bal)?
+        } else {
+            None
+        };
+        Self::save(env, &c);
+        Self::save_extra_tranches(env, &extra);
+        Self::pay_tranche(
+            env,
+            &c,
+            Self::leg(
+                PayoutParty::Cooperative,
+                &c.cooperative,
+                amount,
+                symbol_short!("adv_claim"),
+            ),
+        );
+        TrancheClaimed {
+            tranche: num,
+            to: c.cooperative.clone(),
+            amount,
+        }
+        .publish(env);
+        if let Some((topup_amount, deadline)) = floor_topup_event {
+            FloorTopupRequired {
+                amount: topup_amount,
+                deadline,
+            }
+            .publish(env);
+        }
+        Ok(())
+    }
+
     /// After terminal statuses the balance has already been swept; a claim
     /// would reach token.transfer and trap on insufficient balance. Reject
     /// with a clean contract error rather than a token-level trap. Disputed
@@ -9162,13 +11752,6 @@ impl EscrowContract {
             }
             _ => Ok(()),
         }
-    }
-
-    fn claim_tranche(env: &Env, t: Tranche) -> Result<(), Error> {
-        let mut c = Self::load(env)?;
-        Self::ensure_claim_status(&c)?;
-        c.cooperative.require_auth();
-        Self::claim_tranche_inner(env, &mut c, t)
     }
 
     /// Shared claim logic, with status and auth already checked by the
@@ -9187,7 +11770,7 @@ impl EscrowContract {
         let floor_topup_event = if c.status == Status::Delivered
             && c.floor_price_per_unit > 0
             && !env.storage().instance().has(&DataKey::OracleConfig)
-            && Self::tranches_resolved(c).is_ok()
+            && Self::tranches_resolved(env, c).is_ok()
         {
             let cur_bal = Self::escrow_principal(env, c);
             let post_bal = (cur_bal - amount).max(0);
@@ -9222,7 +11805,7 @@ impl EscrowContract {
         Ok(())
     }
 
-    fn reclaim_tranche(env: &Env, t: Tranche) -> Result<(), Error> {
+    fn reclaim_tranche_by_index(env: &Env, num: u32) -> Result<(), Error> {
         let mut c = Self::load(env)?;
         // After terminal statuses the balance has already been swept;
         // a claim/reclaim would reach token.transfer and trap on insufficient
@@ -9235,19 +11818,35 @@ impl EscrowContract {
             _ => {}
         }
         c.buyer.require_auth();
-        Self::can_reclaim_tranche(&mut c, t, env.ledger().timestamp())?;
-
-        let tranche_num = match t {
-            Tranche::One => 1u32,
-            Tranche::Two => 2u32,
+        let mut extra = Self::load_extra_tranches(env);
+        let method = match num {
+            1 => Method::ReclaimAdvance1,
+            2 => Method::ReclaimAdvance2,
+            _ if num >= 3 && (num - 3) < extra.len() => Method::ReclaimExtraTranche,
+            _ => return Err(Error::InvalidTranche),
         };
-        let amount = Self::bps_amount(c.total_amount, *Self::tranche_bps(&c, t));
+        Self::require_status(&c, method)?;
+        let (bps, deadline, claimed, expired) = Self::tranche_snapshot(&c, &extra, num)?;
+        if deadline == 0 {
+            return Err(Error::NotYetOpened);
+        }
+        if claimed {
+            return Err(Error::AlreadyClaimed);
+        }
+        if expired {
+            return Err(Error::AlreadyExpired);
+        }
+        if env.ledger().timestamp() <= deadline {
+            return Err(Error::ClaimWindowNotPassed);
+        }
+
+        let amount = Self::bps_amount(c.total_amount, bps);
         // Effects before interaction — see `lock`'s comment for why.
-        *Self::tranche_mut(&mut c, t).expired = true;
+        Self::set_tranche_expired(&mut c, &mut extra, num)?;
         let floor_topup_event = if c.status == Status::Delivered
             && c.floor_price_per_unit > 0
             && !env.storage().instance().has(&DataKey::OracleConfig)
-            && Self::tranches_resolved(&c).is_ok()
+            && Self::tranches_resolved(env, &c).is_ok()
         {
             let cur_bal =
                 token::Client::new(env, &c.token).balance(&env.current_contract_address());
@@ -9257,6 +11856,7 @@ impl EscrowContract {
             None
         };
         Self::save(env, &c);
+        Self::save_extra_tranches(env, &extra);
         Self::pay_tranche(
             env,
             &c,
@@ -9268,7 +11868,7 @@ impl EscrowContract {
             ),
         );
         TrancheReclaimed {
-            tranche: tranche_num,
+            tranche: num,
             to: c.buyer.clone(),
             amount,
         }
