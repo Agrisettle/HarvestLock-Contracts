@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/blend-adapter", "contracts/escrow", "contracts/factory", "contracts/position", "contracts/cover"]
+members = ["contracts/blend-adapter", "contracts/escrow", "contracts/factory", "contracts/member-registry", "contracts/position", "contracts/cover"]
 
 [workspace.package]
 edition = "2021"

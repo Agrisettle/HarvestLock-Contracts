@@ -233,6 +233,37 @@ pub enum FactoryError {
     PartyMismatch = 2,
 }
 
+/// Persistent storage keys for the deployment index (#390).
+///
+/// The factory used to deploy, initialize and forget, which left the API as
+/// the only index of what a party had committed to and gave nobody an
+/// independent way to check it. These keys make the deployment record itself
+/// on-chain and readable by anyone.
+#[contracttype]
+#[derive(Clone)]
+pub enum FactoryKey {
+    /// `u32` — how many commitments this buyer has deployed through the
+    /// factory. The length of their index.
+    BuyerCount(Address),
+    /// `Address` — one commitment of a buyer, by 0-based deployment order.
+    BuyerAt(Address, u32),
+    /// `u32` — how many commitments name this cooperative.
+    CooperativeCount(Address),
+    /// `Address` — one commitment of a cooperative, by deployment order.
+    CooperativeAt(Address, u32),
+    /// `u32` — how many commitments name this warehouse operator.
+    OperatorCount(Address),
+    /// `Address` — one commitment of an operator, by deployment order.
+    OperatorAt(Address, u32),
+}
+
+/// Largest page `commitments_by_*` will return in one call (#390).
+///
+/// A page is one storage read per entry, so the cap is what keeps a view
+/// inside the host's read budget. A caller walks a longer index with
+/// `offset`; `*_commitment_count` gives the bound to walk to.
+pub const MAX_INDEX_PAGE: u32 = 50;
+
 /// Emitted by `FactoryContract::rollover` / `rollover_into` when a new
 /// season's escrow commitment is linked to its settled predecessor (#450).
 #[contractevent]
@@ -330,7 +361,86 @@ impl FactoryContract {
             &price_index_config,
         );
 
+        // #390: index the deployment by each party before returning, so the
+        // commitment is discoverable on chain and not only through the API.
+        // `initialize` runs first: a commitment that failed to initialize was
+        // rolled back with the deployment and must not appear in an index.
+        Self::index_commitment(
+            &env,
+            &contract_address,
+            &buyer,
+            &cooperative,
+            &warehouse_operator,
+        );
+
         contract_address
+    }
+
+    /// How many commitments this buyer has deployed through the factory.
+    pub fn buyer_commitment_count(env: Env, buyer: Address) -> u32 {
+        Self::count(&env, &FactoryKey::BuyerCount(buyer))
+    }
+
+    /// How many commitments name this cooperative.
+    pub fn cooperative_commitment_count(env: Env, cooperative: Address) -> u32 {
+        Self::count(&env, &FactoryKey::CooperativeCount(cooperative))
+    }
+
+    /// How many commitments name this warehouse operator.
+    pub fn operator_commitment_count(env: Env, operator: Address) -> u32 {
+        Self::count(&env, &FactoryKey::OperatorCount(operator))
+    }
+
+    /// One page of a buyer's commitments, oldest deployment first (#390).
+    ///
+    /// `offset` is a 0-based index into the buyer's deployments and `limit` is
+    /// clamped to [`MAX_INDEX_PAGE`]. Paging is stable because entries are
+    /// append-only and never reordered: a commitment keeps the position it was
+    /// deployed at for the life of the factory, so a page taken now and the
+    /// same page taken after further deployments hold the same addresses.
+    /// An offset at or past the end returns an empty vector.
+    pub fn commitments_by_buyer(env: Env, buyer: Address, offset: u32, limit: u32) -> Vec<Address> {
+        Self::page(
+            &env,
+            Self::count(&env, &FactoryKey::BuyerCount(buyer.clone())),
+            offset,
+            limit,
+            |i| FactoryKey::BuyerAt(buyer.clone(), i),
+        )
+    }
+
+    /// One page of a cooperative's commitments, oldest first. Same paging
+    /// rules as [`Self::commitments_by_buyer`].
+    pub fn commitments_by_cooperative(
+        env: Env,
+        cooperative: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<Address> {
+        Self::page(
+            &env,
+            Self::count(&env, &FactoryKey::CooperativeCount(cooperative.clone())),
+            offset,
+            limit,
+            |i| FactoryKey::CooperativeAt(cooperative.clone(), i),
+        )
+    }
+
+    /// One page of a warehouse operator's commitments, oldest first. Same
+    /// paging rules as [`Self::commitments_by_buyer`].
+    pub fn commitments_by_operator(
+        env: Env,
+        operator: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<Address> {
+        Self::page(
+            &env,
+            Self::count(&env, &FactoryKey::OperatorCount(operator.clone())),
+            offset,
+            limit,
+            |i| FactoryKey::OperatorAt(operator.clone(), i),
+        )
     }
 
     /// Multi-season rollover (#450): deploy a new escrow commitment linked to a
@@ -453,6 +563,12 @@ impl FactoryContract {
             &oracle_config,
         );
 
+        // #390: a rollover deploys a commitment like any other, so it is
+        // indexed like any other. Leaving the season chain out would make the
+        // index wrong for its own question — "what has this cooperative
+        // committed to" is not answered by a list that stops at season one.
+        Self::index_commitment(env, &new_escrow, &buyer, &cooperative, &warehouse_operator);
+
         EscrowRolledOver {
             previous_escrow,
             new_escrow: new_escrow.clone(),
@@ -462,6 +578,112 @@ impl FactoryContract {
         .publish(env);
 
         Ok(new_escrow)
+    }
+
+    /// Append `commitment` to each party's index (#390).
+    ///
+    /// A party that fills more than one role on the same commitment — a buyer
+    /// who is also the warehouse operator, say — gets one entry per role,
+    /// because the three indexes answer three different questions and a role
+    /// index that silently omitted a commitment would be wrong for its own
+    /// question.
+    fn index_commitment(
+        env: &Env,
+        commitment: &Address,
+        buyer: &Address,
+        cooperative: &Address,
+        warehouse_operator: &Address,
+    ) {
+        Self::append(
+            env,
+            commitment,
+            FactoryKey::BuyerCount(buyer.clone()),
+            |i| FactoryKey::BuyerAt(buyer.clone(), i),
+        );
+        Self::append(
+            env,
+            commitment,
+            FactoryKey::CooperativeCount(cooperative.clone()),
+            |i| FactoryKey::CooperativeAt(cooperative.clone(), i),
+        );
+        Self::append(
+            env,
+            commitment,
+            FactoryKey::OperatorCount(warehouse_operator.clone()),
+            |i| FactoryKey::OperatorAt(warehouse_operator.clone(), i),
+        );
+    }
+
+    /// Append one address to an index and extend both entries' TTL.
+    fn append(
+        env: &Env,
+        commitment: &Address,
+        count_key: FactoryKey,
+        at_key: impl Fn(u32) -> FactoryKey,
+    ) {
+        let next = Self::count(env, &count_key);
+        let entry_key = at_key(next);
+        env.storage().persistent().set(&entry_key, commitment);
+        env.storage()
+            .persistent()
+            .set(&count_key, &next.saturating_add(1));
+        Self::bump(env, &entry_key);
+        Self::bump(env, &count_key);
+    }
+
+    /// Read one index's length; absent means the party has no commitments.
+    ///
+    /// Reading extends the TTL of an entry that exists, so an index that is
+    /// actively read stays live without the keeper having to touch it.
+    fn count(env: &Env, key: &FactoryKey) -> u32 {
+        match env.storage().persistent().get::<_, u32>(key) {
+            Some(n) => {
+                Self::bump(env, key);
+                n
+            }
+            None => 0,
+        }
+    }
+
+    /// Read one page of an index.
+    fn page(
+        env: &Env,
+        total: u32,
+        offset: u32,
+        limit: u32,
+        at_key: impl Fn(u32) -> FactoryKey,
+    ) -> Vec<Address> {
+        let mut out = Vec::new(env);
+        if offset >= total || limit == 0 {
+            return out;
+        }
+        let capped = if limit > MAX_INDEX_PAGE {
+            MAX_INDEX_PAGE
+        } else {
+            limit
+        };
+        let end = total.min(offset.saturating_add(capped));
+        let mut i = offset;
+        while i < end {
+            let key = at_key(i);
+            if let Some(addr) = env.storage().persistent().get::<_, Address>(&key) {
+                Self::bump(env, &key);
+                out.push_back(addr);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Extend one index entry to the network maximum, refreshed once it is
+    /// halfway down — the same policy the escrow applies to its allocation
+    /// entry. See `docs/storage-ttl.md` for how the keeper covers an index
+    /// that nobody reads.
+    fn bump(env: &Env, key: &FactoryKey) {
+        let max_ttl = env.storage().max_ttl();
+        env.storage()
+            .persistent()
+            .extend_ttl(key, max_ttl / 2, max_ttl);
     }
 
     fn require_once_each(addresses: &[&Address]) {
@@ -1144,5 +1366,264 @@ mod test {
             cursor = via_getter;
         }
         assert_eq!(chain, std::vec![s3_id, s2_id, s1_id]);
+    }
+
+    // ---------- #390: deployment index tests ----------
+
+    /// Index `n` deployments for one set of parties, the way
+    /// `deploy_and_initialize` does, without needing a registered WASM.
+    fn index_n(
+        env: &Env,
+        factory_id: &Address,
+        parties: (&Address, &Address, &Address),
+        n: u32,
+    ) -> std::vec::Vec<Address> {
+        let mut deployed = std::vec::Vec::new();
+        for _ in 0..n {
+            let commitment = Address::generate(env);
+            // One invocation per deployment, as on chain: a real deployment is
+            // its own transaction, and batching a thousand of them into one
+            // invocation would exceed limits no real call ever meets.
+            env.as_contract(factory_id, || {
+                FactoryContract::index_commitment(
+                    env,
+                    &commitment,
+                    parties.0,
+                    parties.1,
+                    parties.2,
+                );
+            });
+            deployed.push(commitment);
+        }
+        deployed
+    }
+
+    /// The index has to stay correct and pageable at a realistic scale, which
+    /// is what the issue asks for: a thousand deployments by one buyer.
+    #[test]
+    fn deployment_index_is_correct_after_a_thousand_deployments() {
+        let env = clean_env();
+        env.mock_all_auths();
+        env.cost_estimate().budget().reset_unlimited();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let deployed = index_n(&env, &factory_id, (&buyer, &cooperative, &operator), 1_000);
+
+        assert_eq!(factory.buyer_commitment_count(&buyer), 1_000);
+        assert_eq!(factory.cooperative_commitment_count(&cooperative), 1_000);
+        assert_eq!(factory.operator_commitment_count(&operator), 1_000);
+
+        // Every deployment is readable at the position it was deployed at,
+        // walked a page at a time from both ends of the index.
+        let mut walked = std::vec::Vec::new();
+        let mut offset = 0u32;
+        while offset < 1_000 {
+            let page = factory.commitments_by_buyer(&buyer, &offset, &MAX_INDEX_PAGE);
+            assert_eq!(
+                page.len(),
+                MAX_INDEX_PAGE,
+                "page at offset {offset} is short"
+            );
+            for addr in page.iter() {
+                walked.push(addr);
+            }
+            offset += MAX_INDEX_PAGE;
+        }
+        assert_eq!(
+            walked, deployed,
+            "the index must read back in deployment order"
+        );
+
+        // Paging past the end is empty rather than an error.
+        assert_eq!(factory.commitments_by_buyer(&buyer, &1_000, &10).len(), 0);
+        assert_eq!(factory.commitments_by_buyer(&buyer, &5_000, &10).len(), 0);
+        // A limit of 0 returns nothing; an oversized one is clamped.
+        assert_eq!(factory.commitments_by_buyer(&buyer, &0, &0).len(), 0);
+        assert_eq!(
+            factory.commitments_by_buyer(&buyer, &0, &u32::MAX).len(),
+            MAX_INDEX_PAGE,
+            "limit must be clamped to the page cap"
+        );
+        // The last page is short, not padded.
+        assert_eq!(
+            factory
+                .commitments_by_buyer(&buyer, &980, &MAX_INDEX_PAGE)
+                .len(),
+            20
+        );
+    }
+
+    /// Paging is stable: entries are append-only, so a page taken now holds
+    /// the same addresses after further deployments.
+    #[test]
+    fn deployment_index_pages_are_stable_as_more_are_deployed() {
+        let env = clean_env();
+        env.mock_all_auths();
+        env.cost_estimate().budget().reset_unlimited();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let operator = Address::generate(&env);
+        index_n(&env, &factory_id, (&buyer, &cooperative, &operator), 10);
+
+        let first_page = factory.commitments_by_buyer(&buyer, &0, &5);
+        let second_page = factory.commitments_by_buyer(&buyer, &5, &5);
+
+        index_n(&env, &factory_id, (&buyer, &cooperative, &operator), 10);
+
+        assert_eq!(factory.buyer_commitment_count(&buyer), 20);
+        assert_eq!(
+            factory.commitments_by_buyer(&buyer, &0, &5),
+            first_page,
+            "an earlier page must not shift when later commitments are added"
+        );
+        assert_eq!(factory.commitments_by_buyer(&buyer, &5, &5), second_page);
+    }
+
+    /// An unknown party has an empty index, not an error: most addresses have
+    /// never deployed anything.
+    #[test]
+    fn an_unknown_party_has_an_empty_index() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let stranger = Address::generate(&env);
+
+        assert_eq!(factory.buyer_commitment_count(&stranger), 0);
+        assert_eq!(factory.cooperative_commitment_count(&stranger), 0);
+        assert_eq!(factory.operator_commitment_count(&stranger), 0);
+        assert_eq!(factory.commitments_by_buyer(&stranger, &0, &10).len(), 0);
+        assert_eq!(
+            factory.commitments_by_cooperative(&stranger, &0, &10).len(),
+            0
+        );
+        assert_eq!(factory.commitments_by_operator(&stranger, &0, &10).len(), 0);
+    }
+
+    /// The three indexes answer three different questions, so one party in two
+    /// roles is listed under each role it fills.
+    #[test]
+    fn one_party_in_two_roles_is_indexed_under_both() {
+        let env = clean_env();
+        env.mock_all_auths();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+
+        let both = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let commitments = index_n(&env, &factory_id, (&both, &cooperative, &both), 3);
+
+        assert_eq!(factory.buyer_commitment_count(&both), 3);
+        assert_eq!(factory.operator_commitment_count(&both), 3);
+        assert_eq!(
+            factory.commitments_by_buyer(&both, &0, &10),
+            factory.commitments_by_operator(&both, &0, &10)
+        );
+        assert_eq!(
+            factory
+                .commitments_by_cooperative(&cooperative, &0, &10)
+                .len(),
+            3
+        );
+        assert_eq!(
+            factory
+                .commitments_by_buyer(&both, &0, &10)
+                .get_unchecked(0),
+            commitments[0]
+        );
+    }
+
+    /// A rollover deploys a commitment like any other, so the season chain is
+    /// in the index too — otherwise "what has this cooperative committed to"
+    /// would be answered by a list that stops at season one.
+    #[test]
+    fn a_rollover_is_indexed_like_any_other_deployment() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let warehouse = Address::generate(&env);
+        let token_address = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+        token::StellarAssetClient::new(&env, &token_address).mint(&buyer, &10_000_000i128);
+
+        let (s1_id, s1) = setup_escrow(&env, &buyer, &cooperative, &warehouse, &token_address);
+        drive_escrow_to_status(&env, &s1, &buyer, harvestlock_escrow::Status::Settled);
+
+        // Season 1 was deployed directly, not through the factory, so it is
+        // not indexed; the rollover the factory performs is.
+        assert_eq!(factory.buyer_commitment_count(&buyer), 0);
+
+        let s2_id = env.register(EscrowContract, ());
+        factory.rollover_into(
+            &s2_id,
+            &s1_id,
+            &buyer,
+            &cooperative,
+            &warehouse,
+            &token_address,
+            &terms(&env),
+            &None,
+        );
+
+        assert_eq!(factory.buyer_commitment_count(&buyer), 1);
+        assert_eq!(factory.cooperative_commitment_count(&cooperative), 1);
+        assert_eq!(factory.operator_commitment_count(&warehouse), 1);
+        assert_eq!(
+            factory
+                .commitments_by_buyer(&buyer, &0, &10)
+                .get_unchecked(0),
+            s2_id
+        );
+        let _ = factory_id;
+    }
+
+    /// The index's cost is the deploy-cost increase the issue asks to measure.
+    /// Printed so a reviewer sees the number, and bounded so a later change
+    /// that makes indexing dramatically more expensive fails here.
+    #[test]
+    fn deployment_index_cost_is_measured() {
+        let env = clean_env();
+        env.mock_all_auths();
+        let factory_id = env.register(FactoryContract, ());
+
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let commitment = Address::generate(&env);
+
+        env.cost_estimate().budget().reset_default();
+        env.as_contract(&factory_id, || {
+            FactoryContract::index_commitment(&env, &commitment, &buyer, &cooperative, &operator);
+        });
+        let cpu = env.cost_estimate().budget().cpu_instruction_cost();
+        let mem = env.cost_estimate().budget().memory_bytes_cost();
+        let resources = env.cost_estimate().resources();
+        std::println!(
+            "#390 deployment index: {cpu} CPU instructions, {mem} memory bytes, \
+             {} write entries, {} write bytes",
+            resources.write_entries,
+            resources.write_bytes
+        );
+
+        // Six persistent writes (three count keys, three entry keys) plus
+        // their TTL extensions. Documented in docs/storage-ttl.md.
+        assert_eq!(
+            resources.write_entries, 6,
+            "indexing writes one count and one entry per role"
+        );
+        assert!(
+            cpu < 2_000_000,
+            "indexing a deployment cost {cpu} CPU instructions, far more than the ~1M expected"
+        );
     }
 }

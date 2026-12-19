@@ -1022,6 +1022,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "harvestlock-member-registry"
+version = "0.1.0"
+dependencies = [
+ "harvestlock-escrow",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "harvestlock-position"
 version = "0.1.0"
 dependencies = [
