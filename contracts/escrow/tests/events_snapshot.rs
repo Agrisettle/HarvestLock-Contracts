@@ -31,15 +31,17 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
-    BuyerApprovalSet, BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated,
-    CommitmentMeta, CoverSet, DeliveryConfirmed, DepegBreakerConfigured, DepegLossAllocated,
-    DisputeEnded, DisputeEscalated, DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled,
-    DisputeSplitSettled, DraftExpired, EscrowContract, EscrowRolledOver, EvidenceAdded,
-    FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
-    LossBearer, OracleConfigReplaced, PanelRuled, PanelVoteCommitted, PanelVoteRevealed, Payout,
-    PegHoldEntered, PegHoldRecovered, ReceivableAssigned, ReceivableRevoked, RemainderFunded,
-    RulingOutcome, Status, StatusChanged, TrancheAdded, TrancheClaimed, TrancheReclaimed,
+    AllocationRecorded, AllocationRemainder, AllocationRootSet, ArbiterAccepted,
+    ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded, BuyerApprovalSet, BuyerReassigned,
+    CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta, CoverSet,
+    DeliveryConfirmed, DepegBreakerConfigured, DepegLossAllocated, DisputeEnded, DisputeEscalated,
+    DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired,
+    EscrowContract, EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired,
+    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, MemberPoolFundedEvent,
+    MemberPoolSwept, MemberWalletBound, OracleConfigReplaced, PanelRuled, PanelVoteCommitted,
+    PanelVoteRevealed, Payout, PegHoldEntered, PegHoldRecovered, ReceivableAssigned,
+    ReceivableRevoked, RemainderFunded, RulingOutcome, ShareClaimed, SharePushed,
+    ShareToCooperative, Status, StatusChanged, TrancheAdded, TrancheClaimed, TrancheReclaimed,
     UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
     YieldRecipient,
 };
@@ -311,6 +313,75 @@ fn every_event_matches_the_committed_snapshot() {
             AllocationRecorded {
                 member_count: 2,
                 total_share_bps: 10_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            AllocationRootSet {
+                root: BytesN::from_array(&env, &[0x5Au8; 32]),
+                member_count: 3,
+                total_share_bps: 9_999,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberPoolFundedEvent {
+                amount: 665_003,
+                total_share_bps: 9_999,
+                claim_deadline: 604_800,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ShareClaimed {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                wallet: new_party.clone(),
+                amount: 221_667,
+                pool_remaining: 443_336,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            SharePushed {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                wallet: new_party.clone(),
+                amount: 221_667,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ShareToCooperative {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                amount: 221_667,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberWalletBound {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                wallet: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            AllocationRemainder {
+                amount: 2,
+                recipient: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberPoolSwept {
+                amount: 2,
+                unclaimed_members: 0,
             },
         ),
         line(

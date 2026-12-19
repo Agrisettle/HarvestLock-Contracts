@@ -77,6 +77,15 @@ pub struct CommitmentParties {
     pub token: Address,
 }
 
+/// Same variants and order as `harvestlock_escrow::PayoutRung` (#378).
+#[contracttype]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PayoutRung {
+    Transparent,
+    MemberClaims,
+    DirectByDefault,
+}
+
 /// Same fields, order and types as `harvestlock_escrow::CommitmentTerms`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +101,9 @@ pub struct CommitmentTerms {
     pub floor_price_per_unit: i128,
     pub caller_bounty_bps: u32,
     pub draft_expiry_secs: u64,
+    pub payout_rung: PayoutRung,
+    pub coop_margin_bps: u32,
+    pub wallet_rebind_cooldown_secs: u64,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::TrancheView`.
@@ -718,6 +730,9 @@ mod test {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         }
     }
 
@@ -754,6 +769,13 @@ mod test {
             floor_price_per_unit: t.floor_price_per_unit,
             caller_bounty_bps: t.caller_bounty_bps,
             draft_expiry_secs: t.draft_expiry_secs,
+            payout_rung: match t.payout_rung {
+                PayoutRung::Transparent => harvestlock_escrow::PayoutRung::Transparent,
+                PayoutRung::MemberClaims => harvestlock_escrow::PayoutRung::MemberClaims,
+                PayoutRung::DirectByDefault => harvestlock_escrow::PayoutRung::DirectByDefault,
+            },
+            coop_margin_bps: t.coop_margin_bps,
+            wallet_rebind_cooldown_secs: t.wallet_rebind_cooldown_secs,
         }
     }
 

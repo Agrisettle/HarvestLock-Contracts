@@ -855,6 +855,30 @@ pub enum Error {
     ClaimWindowClosed = 116,
     /// `sweep_member_pool` called while the claim window is still open (#388).
     ClaimWindowOpen = 117,
+    /// `coop_margin_bps` is over 10_000, or non-zero in a rung other than
+    /// `DirectByDefault` (#378).
+    InvalidCoopMargin = 118,
+    /// The call needs a different `payout_rung` than the one agreed at
+    /// `initialize` (#378, #379): an allocation root on a Rung 1 commitment,
+    /// or a push or wallet binding outside Rung 3.
+    PayoutRungMismatch = 119,
+    /// `lock` in Rung 2 or 3 without an allocation root (#378). Those rungs
+    /// pay members from the root, and it cannot be committed after `lock`.
+    AllocationRootRequired = 120,
+    /// The member's wallet was bound less than
+    /// `wallet_rebind_cooldown_secs` ago (#379).
+    WalletRebindTooSoon = 121,
+    /// The wallet to bind is this contract or the cooperative itself (#379).
+    InvalidMemberWallet = 122,
+    /// `push_shares` was given more than `MAX_PUSH_SHARES` entries (#378).
+    PushBatchTooLarge = 123,
+    /// `claim_share` before settlement found nothing new to pay this member:
+    /// every advance funded so far has already been claimed (#384). Their
+    /// settlement share becomes claimable when `settle` funds it.
+    NothingToClaim = 124,
+    /// `get_member_entitlement` was asked about a member hash that is not
+    /// in the recorded allocation (#385).
+    MemberNotInAllocation = 125,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -945,17 +969,36 @@ pub enum DataKey {
     /// Optional `AllocationCommitment` (Rung 2, #388). Absence means this
     /// commitment settles Rung 1: one lump sum to the cooperative.
     AllocationRoot,
-    /// The claimable `MemberPool`, present from `settle` until the pool is
-    /// emptied or swept (Rung 2, #388).
+    /// The claimable `MemberPool`, present from the first payment into it —
+    /// an advance claim (#384) or `settle` — until it is swept (Rung 2, #388).
     MemberPool,
     /// `bool` marker that one member has claimed. One persistent entry per
     /// claimant, written by the claimant: a bitmap in the instance entry
     /// would be a hot value every claim rewrites and every call loads.
     MemberClaimed(BytesN<32>),
-    /// `i128` — what the pool held when `settle` funded it. Each share is a
-    /// fraction of this, not of what is left, so a claim amount does not
-    /// depend on how many others have already claimed.
+    /// `i128` — everything ever paid into the member pool: the members'
+    /// part of each advance tranche the cooperative claimed (#384) plus the
+    /// members' part of the settlement. Each share is a fraction of this,
+    /// not of what is left, so a claim amount does not depend on how many
+    /// others have already claimed.
     MemberPoolFunded,
+    /// `PayoutTerms` agreed at `initialize` (#378, #379). Absent means the
+    /// Rung 1 defaults (`Transparent`, no margin, no cooldown), so a
+    /// commitment that agreed nothing new stores nothing new.
+    PayoutTerms,
+    /// `MemberWallet` a member bound for Rung 3 pushes (#379). One
+    /// persistent entry per bound member.
+    MemberWallet(BytesN<32>),
+    /// `i128` — what one member has been paid by claims made before the
+    /// commitment ended (#384), so a later claim pays only the difference.
+    /// One persistent entry per member who claimed an advance share early;
+    /// a member who only ever claims once, after `settle`, never gets one.
+    MemberPaid(BytesN<32>),
+    /// `bool`, present once any member has claimed before the commitment
+    /// ended (#384). Until then no `MemberPaid` entry can exist, so a final
+    /// claim or a push skips reading one: a commitment whose members only
+    /// claim after `settle` pays exactly what it did before.
+    MemberEarlyClaims,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -1237,6 +1280,58 @@ pub fn allocation_root_from_proof(
     }
     node
 }
+
+/// One member's share of a funded member pool (`docs/transparency-ladder.md`
+/// §7): `funded * share_bps / total_share_bps`, floored.
+///
+/// Pure helper — no auth required. The contract pays exactly this from
+/// `claim_share` and `push_shares`; a client can call it to show a member
+/// what they will receive. It reads no other member, so no member's payout
+/// depends on the order the list is in or on who claims first (#377).
+pub fn member_share(funded: i128, share_bps: u32, total_share_bps: u32) -> i128 {
+    if total_share_bps == 0 || share_bps == 0 || funded <= 0 {
+        return 0;
+    }
+    let capped = if share_bps > total_share_bps {
+        total_share_bps
+    } else {
+        share_bps
+    };
+    // `floor(funded * capped / total)`, computed without the product: a pool
+    // near `MAX_TOTAL_AMOUNT` times 10_000 bps would overflow i128 (#386).
+    // Since `capped <= total`, neither term below can overflow.
+    let total = total_share_bps as i128;
+    let capped = capped as i128;
+    (funded / total) * capped + (funded % total) * capped / total
+}
+
+/// The rounding remainder of a funded member pool (#377): what is left after
+/// every member in `members` is paid their [`member_share`].
+///
+/// Pure helper — no auth required. Always `0 <= remainder < members.len()`
+/// smallest units, because each member loses less than one unit to the floor.
+/// `sweep_member_pool` pays it to the cooperative and discloses it in
+/// [`AllocationRemainder`].
+pub fn allocation_remainder(
+    funded: i128,
+    members: &Vec<AllocationMember>,
+    total_share_bps: u32,
+) -> i128 {
+    let mut paid: i128 = 0;
+    for m in members.iter() {
+        paid += member_share(funded, m.share_bps, total_share_bps);
+    }
+    if paid >= funded {
+        0
+    } else {
+        funded - paid
+    }
+}
+
+/// Most entries one `push_shares` call accepts (#378). Each entry is a proof
+/// walk, one persistent write and one token transfer, so the cap keeps a page
+/// well inside the per-transaction entry and CPU limits (`docs/gas-costs.md`).
+pub const MAX_PUSH_SHARES: u32 = 20;
 
 /// How already-claimed advances are treated when a commitment is mutually
 /// cancelled via [`EscrowContract::cancel_with_unwind`] (PRD §7, #452).
@@ -1992,6 +2087,172 @@ pub struct MemberPoolSwept {
     pub unclaimed_members: u32,
 }
 
+/// Emitted when an advance tranche is claimed on a commitment with an
+/// allocation root (#384): the members' part of the tranche stays in the
+/// contract for them to claim, and the cooperative receives the rest.
+///
+/// Emitted just before the tranche's `TrancheClaimed`, whose `amount` is still
+/// the whole tranche. The cooperative received `TrancheClaimed.amount -
+/// amount`. An API issuing vouchers on observed claims sizes the
+/// cooperative's vouchers from that difference, not from the whole tranche.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberAdvanceFunded {
+    /// The tranche's 1-based index, as in `TrancheClaimed`.
+    #[topic]
+    pub tranche: u32,
+    /// What this tranche added to the member pool.
+    pub amount: i128,
+    /// Everything paid into the pool so far, advances and settlement.
+    pub pool_funded: i128,
+}
+
+/// One member's entitlement, computed live from the commitment's state by
+/// `get_member_entitlement` (#385).
+///
+/// Every figure is this member's share of what the cooperative's side is
+/// paid, by the same arithmetic the contract pays members with
+/// (`docs/transparency-ladder.md` §7): `member_share` of the members' part
+/// of each payment. At Rung 1 nothing is paid on chain, so the figures are
+/// what the cooperative owes the member off chain and `claimed` stays 0.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberEntitlement {
+    /// The member's share, as recorded by `set_allocation`.
+    pub share_bps: u32,
+    /// How the commitment pays members (#378).
+    pub payout_rung: PayoutRung,
+    /// The member's share of the advance tranches the cooperative has
+    /// claimed so far.
+    pub advance_received: i128,
+    /// The least the member is still projected to be owed on top of
+    /// `advance_received`: their share of the settlement, plus any advance
+    /// not yet claimed. Exact once delivery is attested and every tranche is
+    /// resolved, and after the commitment ends.
+    pub projected_settlement_min: i128,
+    /// The most, or `None` while an unresolved FX rate decides it (the
+    /// same cases where `get_receivable_view` has no `max`).
+    pub projected_settlement_max: Option<i128>,
+    /// What the contract has already paid this member: their claims and
+    /// pushes (Rungs 2 and 3). Always 0 at Rung 1.
+    pub claimed: i128,
+}
+
+/// PRD §4.9's transparency ladder (#378, `docs/transparency-ladder.md` §1):
+/// how `settle` pays the members' part. Fixed at `initialize`, so a buyer
+/// funds a deal knowing how its settlement will be distributed.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayoutRung {
+    /// Rung 1, the default: `settle` pays the cooperative one lump sum and
+    /// the cooperative distributes off chain. No allocation root.
+    Transparent,
+    /// Rung 2: `settle` holds back the allocated share of the payment and
+    /// each member pulls theirs with `claim_share`.
+    MemberClaims,
+    /// Rung 3: as Rung 2, except the cooperative keeps only its agreed
+    /// `coop_margin_bps`, the rest is held for the members by share, and
+    /// anyone may push members' shares to their wallets with `push_shares`.
+    /// Pull stays available underneath.
+    DirectByDefault,
+}
+
+/// The payout terms agreed at `initialize` (#378, #379), stored apart from
+/// `Commitment` so the stored record keeps its shape.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PayoutTerms {
+    /// See [`CommitmentTerms::payout_rung`].
+    pub payout_rung: PayoutRung,
+    /// See [`CommitmentTerms::coop_margin_bps`].
+    pub coop_margin_bps: u32,
+    /// See [`CommitmentTerms::wallet_rebind_cooldown_secs`].
+    pub wallet_rebind_cooldown_secs: u64,
+}
+
+/// A member's Rung 3 push opt-in (#379): the wallet that proved it is live
+/// and agreed to receive pushes, countersigned by the cooperative.
+///
+/// It never routes money. Where a share goes is fixed by the leaf in the
+/// allocation root (`docs/transparency-ladder.md` §6); `push_shares` only
+/// pushes to a leaf whose wallet is the bound one.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberWallet {
+    /// The bound wallet: an account (`G...`) or a contract wallet (`C...`).
+    pub wallet: Address,
+    /// Ledger timestamp of the binding, which starts the re-binding cooldown.
+    pub bound_at: u64,
+}
+
+/// One leaf of the allocation root, with its proof, as `push_shares` takes it
+/// (#378). The same four values `claim_share` takes as arguments.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberShare {
+    /// The member's salted hash.
+    pub member_hash: BytesN<32>,
+    /// The member's share, as committed in the leaf.
+    pub share_bps: u32,
+    /// The wallet committed in the leaf.
+    pub wallet: Address,
+    /// The leaf's bottom-up sibling path.
+    pub proof: Vec<BytesN<32>>,
+}
+
+/// Emitted when `push_shares` pays a member's share to their wallet (#378,
+/// `docs/transparency-ladder.md` §9).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SharePushed {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// The member's wallet, from the leaf.
+    #[topic]
+    pub wallet: Address,
+    /// Amount transferred.
+    pub amount: i128,
+}
+
+/// Emitted when `push_shares` pays a member who has no wallet of their own
+/// to the cooperative (#378): the cooperative committed its own address as
+/// that member's wallet, and now owes them off chain.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShareToCooperative {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// Amount transferred to the cooperative.
+    pub amount: i128,
+}
+
+/// Emitted when a member's wallet is bound or re-bound for Rung 3 pushes
+/// (#379). Only the salted hash and the address: never PII.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberWalletBound {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// The bound wallet.
+    pub wallet: Address,
+}
+
+/// Emitted by `sweep_member_pool` (#377): the rounding remainder of the
+/// member pool — what flooring every member's share left over — and who
+/// received it. Part of the sweep's amount, disclosed on its own so an
+/// auditor can tell dust from unclaimed shares.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllocationRemainder {
+    /// The remainder, in the settlement token's smallest unit.
+    pub amount: i128,
+    /// Who received it: the cooperative.
+    pub recipient: Address,
+}
+
 /// On-chain state for a single escrow commitment instance.
 ///
 /// **Footprint Audit & Storage Necessity Finding**:
@@ -2429,7 +2690,13 @@ impl Commitment {
 /// `CommitmentTerms` (defaulting to `0`), and adds `floor_topup_amount`,
 /// `floor_topup_funded`, and `floor_topup_deadline` to `CommitmentFunding`.
 /// Every existing field keeps its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 3;
+///
+/// **Version 4 (#378, #379)**: adds `payout_rung`, `coop_margin_bps` and
+/// `wallet_rebind_cooldown_secs` to `CommitmentTerms`. A commitment created
+/// without them reads as `Transparent`, `0`, `0` — Rung 1, exactly how a
+/// version-3 commitment without an allocation root settles. Every existing
+/// field keeps its name and meaning.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 4;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -2498,6 +2765,16 @@ pub struct CommitmentTerms {
     /// Optional lifetime (in seconds) for an unlocked `Draft` commitment
     /// (#454). `0` disables draft expiry.
     pub draft_expiry_secs: u64,
+    /// Which rung of the transparency ladder settlement follows (#378,
+    /// `docs/transparency-ladder.md` §1). Fixed at `initialize`.
+    pub payout_rung: PayoutRung,
+    /// The cooperative's agreed service margin in Rung 3, in basis points of
+    /// the settlement payment (#378). `0..=10_000`; must be `0` in Rungs 1
+    /// and 2, where the cooperative keeps the unallocated share instead.
+    pub coop_margin_bps: u32,
+    /// Minimum time between two bindings of the same member's wallet (#379).
+    /// `0` allows re-binding at any time, still only with both signatures.
+    pub wallet_rebind_cooldown_secs: u64,
 }
 
 /// One advance tranche's claim state. `deadline == 0` means not opened yet.
@@ -2647,6 +2924,7 @@ impl CommitmentView {
         c: &Commitment,
         oracle_configured: bool,
         extra_tranches: &Vec<ExtraTranche>,
+        payout: &PayoutTerms,
     ) -> Self {
         Self {
             schema_version: COMMITMENT_VIEW_SCHEMA_VERSION,
@@ -2680,6 +2958,9 @@ impl CommitmentView {
                 } else {
                     c.draft_deadline - c.created_at
                 },
+                payout_rung: payout.payout_rung,
+                coop_margin_bps: payout.coop_margin_bps,
+                wallet_rebind_cooldown_secs: payout.wallet_rebind_cooldown_secs,
             },
             tranches: CommitmentTranches {
                 advance1: TrancheView {
@@ -3457,6 +3738,19 @@ const DRAFT_THROUGH_DELIVERED: &[Status] = &[
     Status::Delivered,
 ];
 
+/// `DRAFT_THROUGH_DELIVERED` plus `Settled`: where a member may bind a wallet
+/// for Rung 3 pushes (#379), which run after settlement.
+const DRAFT_THROUGH_SETTLED: &[Status] = &[
+    Status::Draft,
+    Status::Locked,
+    Status::Advance1Released,
+    Status::CheckpointPassed,
+    Status::Advance2Released,
+    Status::ReadyForDelivery,
+    Status::Delivered,
+    Status::Settled,
+];
+
 /// The dispute window: everything the three named parties can freeze — from
 /// the first status with money escrowed (`Locked`) through the operator's
 /// delivery attestation (`Delivered`). Not `Draft` (nothing to freeze), not
@@ -3532,6 +3826,9 @@ enum Method {
     /// #388: commit to the member wallet list (Rung 2). `Draft` only, for the
     /// same reason `set_allocation` is.
     SetAllocationRoot,
+    /// #379: bind a member's wallet for Rung 3 pushes. From `Draft` through
+    /// `Settled`: a member may opt in to a push until the pool is swept.
+    BindMemberWallet,
     SetCover,
     Lock,
     ExpireDraft,
@@ -3612,6 +3909,7 @@ impl Method {
             | Method::SetAllocationRoot
             | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
+            Method::BindMemberWallet => Some(DRAFT_THROUGH_SETTLED),
             // #431: a pending payout must stay collectable whatever the
             // status — including every terminal one, where nothing else runs.
             Method::RetryWithdrawal => None,
@@ -4297,9 +4595,18 @@ impl EscrowContract {
     ///
     /// `Draft` only, cooperative-gated (it commits the cooperative's own
     /// membership data, like `set_allocation`), and immutable once set.
+    ///
+    /// Only on a commitment that agreed `PayoutRung::MemberClaims` or
+    /// `DirectByDefault` at `initialize` (#378); `PayoutRungMismatch`
+    /// otherwise. Those rungs cannot `lock` without a root.
     pub fn set_allocation_root(env: Env, root: BytesN<32>) -> Result<(), Error> {
         let c = Self::load(&env)?;
         Self::require_status(&c, Method::SetAllocationRoot)?;
+        // #378: the rung is agreed at `initialize`. A Rung 1 commitment pays
+        // the cooperative one lump sum, so it has no member pool to commit to.
+        if Self::payout_terms(&env).payout_rung == PayoutRung::Transparent {
+            return Err(Error::PayoutRungMismatch);
+        }
         if env.storage().instance().has(&DataKey::AllocationRoot) {
             return Err(Error::AllocationRootAlreadySet);
         }
@@ -4360,11 +4667,136 @@ impl EscrowContract {
             .has(&DataKey::MemberClaimed(member_hash))
     }
 
+    /// One member's entitlement, computed live from the commitment's current
+    /// state (#385): their share, what they have received from advances, the
+    /// range they are still projected to be owed, and what the contract has
+    /// already paid them. See [`MemberEntitlement`].
+    ///
+    /// The figures use the contract's own payout arithmetic, so they match
+    /// what it pays after grade, quantity and FX adjustments rather than a
+    /// client's recomputation from the terms. Before delivery the projection
+    /// is a range bounded by the grade schedule; once delivery is attested
+    /// and every advance is resolved it is exact, and once the commitment has
+    /// ended `min == max`. The range comes from the same bounds as
+    /// `get_receivable_view`, widened by one unit per advance still
+    /// claimable for the separate floor each payment rounds with.
+    ///
+    /// No auth required — read-only view. Never fails on account of the
+    /// commitment's status.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::AllocationNotSet`] — no allocation has been recorded.
+    /// - [`Error::MemberNotInAllocation`] — `member_hash` is not in it.
+    pub fn get_member_entitlement(
+        env: Env,
+        member_hash: BytesN<32>,
+    ) -> Result<MemberEntitlement, Error> {
+        let c = Self::load(&env)?;
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        let mut listed_bps: u32 = 0;
+        let mut share_bps: Option<u32> = None;
+        for m in members.iter() {
+            listed_bps = listed_bps.saturating_add(m.share_bps);
+            if m.member_hash == member_hash {
+                share_bps = Some(m.share_bps);
+            }
+        }
+        let share_bps = share_bps.ok_or(Error::MemberNotInAllocation)?;
+        let root: Option<AllocationCommitment> =
+            env.storage().instance().get(&DataKey::AllocationRoot);
+        // What the contract divides by: the root's copy once one is committed.
+        let total_bps = root.as_ref().map_or(listed_bps, |r| r.total_share_bps);
+        let terms = Self::payout_terms(&env);
+        let share = |funded: i128| Self::share_of(funded, share_bps, total_bps);
+        let part = |payment: i128| Self::members_part(&terms, total_bps, payment);
+
+        // The members' part of every advance claimed so far: what the pool
+        // took from each (Rungs 2/3), or what the cooperative owes them for
+        // it (Rung 1). Per tranche, because each is floored separately.
+        let extra = Self::load_extra_tranches(&env);
+        let mut advances_funded: i128 = 0;
+        let mut claimed_count: u32 = 0;
+        for num in 1..=Self::total_tranche_count(&extra) {
+            if let Ok((bps, _, true, _)) = Self::tranche_snapshot(&c, &extra, num) {
+                advances_funded =
+                    advances_funded.saturating_add(part(Self::bps_amount(c.total_amount, bps)));
+                claimed_count += 1;
+            }
+        }
+        let advance_received = share(advances_funded);
+
+        let pooled = root.is_some();
+        let pool_funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(0);
+        let (min, max) = if pooled && Self::status_is_terminal(&c.status) {
+            // Ended: the pool holds every payment the members will ever get.
+            let rest = (share(pool_funded) - advance_received).max(0);
+            (rest, Some(rest))
+        } else {
+            // The cooperative's side is still to be paid `receivable` beyond
+            // what it has had; the advances are part of what it has had.
+            let receivable = Self::get_receivable_view(env.clone())?;
+            let claimed_advances = Self::claimed_by_coop(&c, &extra);
+            let lifetime_rest = |still: i128| {
+                let rest = (receivable.settled.saturating_add(still) - claimed_advances).max(0);
+                (share(advances_funded.saturating_add(part(rest))) - advance_received).max(0)
+            };
+            // Every advance still claimable can be paid as its own payment.
+            let (open, _) = Self::open_advances(&env, &c);
+            let slack = if open > 0 {
+                i128::from(Self::total_tranche_count(&extra).saturating_sub(claimed_count))
+            } else {
+                0
+            };
+            (
+                (lifetime_rest(receivable.min) - slack).max(0),
+                receivable
+                    .max
+                    .map(|m| lifetime_rest(m).saturating_add(slack)),
+            )
+        };
+
+        let claimed = if !pooled {
+            0
+        } else if env
+            .storage()
+            .persistent()
+            .has(&DataKey::MemberClaimed(member_hash.clone()))
+        {
+            share(pool_funded)
+        } else {
+            env.storage()
+                .persistent()
+                .get(&DataKey::MemberPaid(member_hash))
+                .unwrap_or(0)
+        };
+
+        Ok(MemberEntitlement {
+            share_bps,
+            payout_rung: terms.payout_rung,
+            advance_received,
+            projected_settlement_min: min,
+            projected_settlement_max: max,
+            claimed,
+        })
+    }
+
     /// What this member's share of the funded pool comes to, without claiming
     /// it (`docs/transparency-ladder.md` §7).
     ///
-    /// Returns 0 when no pool is funded. Note this is the share of the pool as
-    /// funded at settlement, so it does not change as others claim.
+    /// Returns 0 when no pool is funded. Note this is the share of everything
+    /// funded so far (advances and settlement, #384), so it does not change
+    /// as others claim; it does not subtract what this member has already
+    /// been paid. `get_member_entitlement` does.
     ///
     /// No auth required — read-only view.
     pub fn quote_share(env: Env, share_bps: u32) -> Result<i128, Error> {
@@ -4390,7 +4822,7 @@ impl EscrowContract {
         ))
     }
 
-    /// Claim one member's share of the settled pool (Rung 2).
+    /// Claim one member's share of the member pool (Rung 2).
     ///
     /// `proof` is the bottom-up sibling path for this member's leaf. The
     /// contract rebuilds the leaf from the arguments, recomputes the root and
@@ -4398,10 +4830,29 @@ impl EscrowContract {
     /// is checkable by anyone against the cooperative's published list, and a
     /// member cannot claim more than the share the buyer agreed to.
     ///
+    /// The pool is funded by every advance the cooperative claims as well as
+    /// by `settle` (#384). Before the commitment ends a member may claim
+    /// their share of the advances funded so far, and claim again later for
+    /// what has been added since; each claim pays the member's share of
+    /// everything funded, less what they have already been paid. Once the
+    /// commitment has ended (normally `Settled`), the next claim is the
+    /// member's last: it pays the rest and marks them claimed.
+    ///
     /// Auth: `wallet`, the address in the leaf. A correct proof signed by
     /// anyone else is refused: the wallet is part of what the root commits to.
     ///
     /// Returns the amount transferred.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidState`] — nothing has been paid into the pool yet.
+    /// - [`Error::AllocationRootNotSet`] — the commitment has no root.
+    /// - [`Error::InvalidProof`] — the leaf and proof do not give the root.
+    /// - [`Error::MemberAlreadyClaimed`] — the member's last claim is done.
+    /// - [`Error::NothingToClaim`] — before the end, nothing new since this
+    ///   member's last claim.
+    /// - [`Error::ClaimWindowClosed`] — the commitment has ended and its
+    ///   window has closed, or the pool was swept.
     pub fn claim_share(
         env: Env,
         member_hash: BytesN<32>,
@@ -4410,7 +4861,8 @@ impl EscrowContract {
         proof: Vec<BytesN<32>>,
     ) -> Result<i128, Error> {
         let c = Self::load(&env)?;
-        if c.status != Status::Settled {
+        // Before settlement only an advance can have funded the pool (#384).
+        if c.status != Status::Settled && !env.storage().instance().has(&DataKey::MemberPool) {
             return Err(Error::InvalidState);
         }
         let commitment: AllocationCommitment = env
@@ -4435,7 +4887,10 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::MemberPool)
             .ok_or(Error::ClaimWindowClosed)?;
-        if env.ledger().timestamp() > pool.claim_deadline {
+        // The window only closes once the commitment has ended: before
+        // that the pool cannot be swept, so a claim must not be refused.
+        let ended = Self::status_is_terminal(&c.status);
+        if ended && env.ledger().timestamp() > pool.claim_deadline {
             return Err(Error::ClaimWindowClosed);
         }
         let funded: i128 = env
@@ -4443,23 +4898,42 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::MemberPoolFunded)
             .unwrap_or(pool.remaining);
-        let amount = Self::share_of(funded, share_bps, commitment.total_share_bps);
-        // Floored arithmetic guarantees the pool covers every share (§7), so
-        // this is belt and braces rather than a reachable branch.
-        let amount = if amount > pool.remaining {
-            pool.remaining
+        let paid_key = DataKey::MemberPaid(member_hash.clone());
+        let early_claims = env.storage().instance().has(&DataKey::MemberEarlyClaims);
+        let paid: i128 = if early_claims {
+            env.storage().persistent().get(&paid_key).unwrap_or(0)
         } else {
-            amount
+            0
         };
+        // Floored arithmetic guarantees the pool covers every share (§7), so
+        // the cap at `remaining` is belt and braces, not a reachable branch.
+        let amount = (Self::share_of(funded, share_bps, commitment.total_share_bps) - paid)
+            .max(0)
+            .min(pool.remaining);
+        if !ended && amount == 0 {
+            return Err(Error::NothingToClaim);
+        }
 
         // Effects before interaction, as everywhere else in this contract.
-        env.storage().persistent().set(&claimed_key, &true);
         let max_ttl = env.storage().max_ttl();
-        env.storage()
-            .persistent()
-            .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+        if ended {
+            env.storage().persistent().set(&claimed_key, &true);
+            env.storage()
+                .persistent()
+                .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+            pool.claimed_count = pool.claimed_count.saturating_add(1);
+        } else {
+            env.storage().persistent().set(&paid_key, &(paid + amount));
+            env.storage()
+                .persistent()
+                .extend_ttl(&paid_key, max_ttl / 2, max_ttl);
+            if !early_claims {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::MemberEarlyClaims, &true);
+            }
+        }
         pool.remaining -= amount;
-        pool.claimed_count = pool.claimed_count.saturating_add(1);
         let remaining = pool.remaining;
         env.storage().instance().set(&DataKey::MemberPool, &pool);
 
@@ -4487,10 +4961,18 @@ impl EscrowContract {
     /// commitment's accounting. The cooperative then owes those members off
     /// chain — Rung 1, correctly, for the members the ladder could not reach.
     ///
+    /// Also emits `AllocationRemainder` (#377) with the part of the sweep that
+    /// is rounding remainder rather than unclaimed shares.
+    ///
+    /// Allowed once the commitment has ended in any way, not only `Settled`:
+    /// a commitment cancelled or defaulted after an advance was claimed
+    /// still holds that advance's members' part (#384), and the window for
+    /// it runs from the end.
+    ///
     /// Returns the amount swept.
     pub fn sweep_member_pool(env: Env) -> Result<i128, Error> {
         let c = Self::load(&env)?;
-        if c.status != Status::Settled {
+        if !Self::status_is_terminal(&c.status) {
             return Err(Error::InvalidState);
         }
         let commitment: AllocationCommitment = env
@@ -4515,12 +4997,226 @@ impl EscrowContract {
                 &amount,
             );
         }
+        // #377: the floored shares of every recorded member leave a remainder
+        // of less than one unit each. It is part of `amount`; disclosing it
+        // separately lets an auditor tell rounding from unclaimed shares.
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(0);
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .unwrap_or(Vec::new(&env));
+        let remainder =
+            allocation_remainder(funded, &members, commitment.total_share_bps).min(amount);
+        AllocationRemainder {
+            amount: remainder,
+            recipient: c.cooperative.clone(),
+        }
+        .publish(&env);
         MemberPoolSwept {
             amount,
             unclaimed_members: commitment.member_count.saturating_sub(pool.claimed_count),
         }
         .publish(&env);
         Ok(amount)
+    }
+
+    /// Permissionless — Rung 3's push crank (#378, `docs/transparency-ladder.md`
+    /// §3): pays a page of members their shares without them having to claim.
+    ///
+    /// Each entry is a leaf of the allocation root with its proof — the same
+    /// values `claim_share` takes — so the caller chooses who is paid next
+    /// but never where to or how much: the destination and the share are the
+    /// ones the root commits to. An entry is paid when its proof checks, the
+    /// member has not been paid yet, and either
+    /// - its wallet is the one the member bound with `bind_member_wallet`
+    ///   (`SharePushed`), or
+    /// - its wallet is the cooperative's own address — the cooperative
+    ///   committed itself as the wallet of a member who has none, so the share
+    ///   falls back to it (`ShareToCooperative`).
+    ///
+    /// Any other entry is skipped, not failed, and stays claimable with
+    /// `claim_share`: a push that cannot reach one member must not block the
+    /// page, and a transfer that fails (a missing trustline) is skipped the
+    /// same way. `Settled`, Rung 3 and an open claim window only; at most
+    /// `MAX_PUSH_SHARES` entries.
+    ///
+    /// Returns how many entries were paid.
+    pub fn push_shares(env: Env, entries: Vec<MemberShare>) -> Result<u32, Error> {
+        let c = Self::load(&env)?;
+        if c.status != Status::Settled {
+            return Err(Error::InvalidState);
+        }
+        if Self::payout_terms(&env).payout_rung != PayoutRung::DirectByDefault {
+            return Err(Error::PayoutRungMismatch);
+        }
+        if entries.len() > MAX_PUSH_SHARES {
+            return Err(Error::PushBatchTooLarge);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        let mut pool: MemberPool = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPool)
+            .ok_or(Error::ClaimWindowClosed)?;
+        if env.ledger().timestamp() > pool.claim_deadline {
+            return Err(Error::ClaimWindowClosed);
+        }
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(pool.remaining);
+        let token = token::Client::new(&env, &c.token);
+        let this = env.current_contract_address();
+        let max_ttl = env.storage().max_ttl();
+        let early_claims = env.storage().instance().has(&DataKey::MemberEarlyClaims);
+        let mut pushed = 0u32;
+        for e in entries.iter() {
+            let to_cooperative = e.wallet == c.cooperative;
+            if !to_cooperative {
+                let bound: Option<MemberWallet> = env
+                    .storage()
+                    .persistent()
+                    .get(&DataKey::MemberWallet(e.member_hash.clone()));
+                if bound.map(|b| b.wallet) != Some(e.wallet.clone()) {
+                    continue;
+                }
+            }
+            let leaf = allocation_leaf(&env, &e.member_hash, e.share_bps, &e.wallet);
+            if allocation_root_from_proof(&env, &leaf, &e.proof) != commitment.root {
+                continue;
+            }
+            let claimed_key = DataKey::MemberClaimed(e.member_hash.clone());
+            if env.storage().persistent().has(&claimed_key) {
+                continue;
+            }
+            // An advance share the member already claimed is not paid twice.
+            let paid: i128 = if early_claims {
+                env.storage()
+                    .persistent()
+                    .get(&DataKey::MemberPaid(e.member_hash.clone()))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let amount = (Self::share_of(funded, e.share_bps, commitment.total_share_bps) - paid)
+                .max(0)
+                .min(pool.remaining);
+            // Soroban never re-enters a contract already on the call stack,
+            // so paying before recording cannot be raced; it is what lets a
+            // failed transfer be skipped without undoing anything.
+            if amount > 0 && !matches!(token.try_transfer(&this, &e.wallet, &amount), Ok(Ok(()))) {
+                continue;
+            }
+            env.storage().persistent().set(&claimed_key, &true);
+            env.storage()
+                .persistent()
+                .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+            pool.remaining -= amount;
+            pool.claimed_count = pool.claimed_count.saturating_add(1);
+            pushed += 1;
+            if to_cooperative {
+                ShareToCooperative {
+                    member_hash: e.member_hash,
+                    amount,
+                }
+                .publish(&env);
+            } else {
+                SharePushed {
+                    member_hash: e.member_hash,
+                    wallet: e.wallet,
+                    amount,
+                }
+                .publish(&env);
+            }
+        }
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+        Ok(pushed)
+    }
+
+    /// Opts a member's wallet in to Rung 3 pushes (#379). Requires both
+    /// `wallet`'s auth — whoever controls it proves it is live and agrees to
+    /// receive — and the cooperative's, which vouches that `member_hash` is
+    /// its member. Neither alone can bind, and a stranger who learns a
+    /// member hash can do nothing with it.
+    ///
+    /// Binding routes no money: `push_shares` pays a leaf only when the
+    /// leaf's own wallet is the bound one, and the leaf is fixed by the root
+    /// the buyer agreed to (`docs/transparency-ladder.md` §6). Re-binding
+    /// takes the same two signatures and `wallet_rebind_cooldown_secs` since
+    /// the last binding. `wallet` may be an account or a contract wallet, but
+    /// not this contract or the cooperative. Only the salted hash, the
+    /// wallet and the binding time are stored. Rung 3 only, from `Draft`
+    /// through `Settled`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidState`] — outside `Draft` through `Settled`.
+    /// - [`Error::PayoutRungMismatch`] — the commitment is not Rung 3.
+    /// - [`Error::InvalidMemberWallet`] — `wallet` is this contract or the cooperative.
+    /// - [`Error::WalletRebindTooSoon`] — bound less than the cooldown ago.
+    pub fn bind_member_wallet(
+        env: Env,
+        member_hash: BytesN<32>,
+        wallet: Address,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::BindMemberWallet)?;
+        let terms = Self::payout_terms(&env);
+        if terms.payout_rung != PayoutRung::DirectByDefault {
+            return Err(Error::PayoutRungMismatch);
+        }
+        if wallet == env.current_contract_address() || wallet == c.cooperative {
+            return Err(Error::InvalidMemberWallet);
+        }
+        let now = env.ledger().timestamp();
+        let key = DataKey::MemberWallet(member_hash.clone());
+        if let Some(bound) = env.storage().persistent().get::<_, MemberWallet>(&key) {
+            if now
+                < bound
+                    .bound_at
+                    .saturating_add(terms.wallet_rebind_cooldown_secs)
+            {
+                return Err(Error::WalletRebindTooSoon);
+            }
+        }
+        Self::require_once_each(&[&wallet, &c.cooperative]);
+
+        env.storage().persistent().set(
+            &key,
+            &MemberWallet {
+                wallet: wallet.clone(),
+                bound_at: now,
+            },
+        );
+        let max_ttl = env.storage().max_ttl();
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, max_ttl / 2, max_ttl);
+        MemberWalletBound {
+            member_hash,
+            wallet,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The wallet a member bound for Rung 3 pushes (#379), if any.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_member_wallet(env: Env, member_hash: BytesN<32>) -> Option<MemberWallet> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::MemberWallet(member_hash))
     }
 
     /// Agree the member-uniqueness registry this commitment reports to
@@ -4699,7 +5395,7 @@ impl EscrowContract {
     /// - [`Error::CoverNotActivated`] — the attached cover refused to come into force.
     pub fn lock(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
-        Self::can_lock(&c, env.ledger().timestamp())?;
+        Self::can_lock(&env, &c, env.ledger().timestamp())?;
         c.buyer.require_auth();
 
         // Snapshot the price-index base at lock time (#455). A stale or
@@ -5636,7 +6332,7 @@ impl EscrowContract {
         // the cooperative's payment stays in the contract for them to claim.
         // Without one this returns `coop_payment` untouched — Rung 1, which is
         // every commitment that has not opted in.
-        let coop_payment = Self::withhold_member_pool(&env, &c, coop_payment);
+        let coop_payment = Self::fund_member_pool(&env, &c, coop_payment, None);
 
         Self::disburse(
             &env,
@@ -7649,7 +8345,7 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
-            Self::can_lock(&c, now),
+            Self::can_lock(&env, &c, now),
             "lock",
             AuthParty::Buyer,
             // #277 / #454: `lock` is only legal while both the delivery window
@@ -8130,6 +8826,7 @@ impl EscrowContract {
             &c,
             oracle_configured,
             &extra,
+            &Self::payout_terms(&env),
         ))
     }
 
@@ -8224,56 +8921,147 @@ impl EscrowContract {
     /// guarantees the shares never sum above the pool, so the last claimant
     /// can never find it short.
     fn share_of(funded: i128, share_bps: u32, total_share_bps: u32) -> i128 {
-        if total_share_bps == 0 || share_bps == 0 || funded <= 0 {
-            return 0;
-        }
-        let capped = if share_bps > total_share_bps {
-            total_share_bps
-        } else {
-            share_bps
-        };
-        funded * capped as i128 / total_share_bps as i128
+        member_share(funded, share_bps, total_share_bps)
     }
 
-    /// Hold back the members' part of a settlement, when a Rung 2 allocation
-    /// root is committed (#388). Returns what is left for the cooperative.
+    /// The payout terms agreed at `initialize`, or the Rung 1 defaults when
+    /// none were stored (#378).
+    fn payout_terms(env: &Env) -> PayoutTerms {
+        env.storage()
+            .instance()
+            .get(&DataKey::PayoutTerms)
+            .unwrap_or(PayoutTerms {
+                payout_rung: PayoutRung::Transparent,
+                coop_margin_bps: 0,
+                wallet_rebind_cooldown_secs: 0,
+            })
+    }
+
+    /// `floor(amount * bps / 10_000)`, computed without the product so an
+    /// amount near `MAX_TOTAL_AMOUNT` cannot overflow (#386). Equal to
+    /// `bps_amount` wherever that does not overflow.
+    fn bps_amount_safe(amount: i128, bps: u32) -> i128 {
+        let bps = i128::from(bps);
+        (amount / 10_000) * bps + (amount % 10_000) * bps / 10_000
+    }
+
+    /// The members' part of one payment to the cooperative's side
+    /// (`docs/transparency-ladder.md` §7): the allocated `total_share_bps`
+    /// of it, or at Rung 3 everything but the cooperative's margin (#378).
+    /// The same rule for an advance tranche (#384) as for the settlement.
+    ///
+    /// At Rung 1 this is the part the cooperative owes its members off
+    /// chain; nothing is withheld, but `get_member_entitlement` reports it.
+    fn members_part(terms: &PayoutTerms, total_share_bps: u32, payment: i128) -> i128 {
+        if payment <= 0 || total_share_bps == 0 {
+            return 0;
+        }
+        if terms.payout_rung == PayoutRung::DirectByDefault {
+            payment - Self::bps_amount_safe(payment, terms.coop_margin_bps)
+        } else {
+            Self::bps_amount_safe(payment, total_share_bps)
+        }
+    }
+
+    /// Hold back the members' part of a payment to the cooperative's side,
+    /// when an allocation root is committed (#388, #384). Returns what is
+    /// left for the cooperative.
+    ///
+    /// `tranche` is the advance tranche being claimed, or `None` for the
+    /// settlement. Both pay into the same pool: `MemberPoolFunded` is the
+    /// running total, and a member's entitlement is their share of it. So an
+    /// advance is split exactly like the settlement, and conservation holds
+    /// across the whole season rather than per payment (§7).
     ///
     /// A commitment with no root gets its payment back unchanged, which is
     /// what keeps Rung 1 byte-for-byte the current behaviour.
-    fn withhold_member_pool(env: &Env, c: &Commitment, coop_payment: i128) -> i128 {
+    fn fund_member_pool(env: &Env, c: &Commitment, payment: i128, tranche: Option<u32>) -> i128 {
         let Some(commitment) = env
             .storage()
             .instance()
             .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
         else {
-            return coop_payment;
+            return payment;
         };
-        if coop_payment <= 0 || commitment.total_share_bps == 0 {
-            return coop_payment;
+        let part = Self::members_part(
+            &Self::payout_terms(env),
+            commitment.total_share_bps,
+            payment,
+        );
+        if part <= 0 {
+            return payment;
         }
-        let pool = coop_payment * commitment.total_share_bps as i128 / 10_000;
-        if pool <= 0 {
-            return coop_payment;
-        }
-        let claim_deadline = env.ledger().timestamp().saturating_add(c.claim_window_secs);
-        env.storage()
+        // A share's claim window runs from the latest payment into the pool,
+        // and is extended again when the commitment ends (`set_status`).
+        let window_end = env.ledger().timestamp().saturating_add(c.claim_window_secs);
+        let funded = env
+            .storage()
             .instance()
-            .set(&DataKey::MemberPoolFunded, &pool);
-        env.storage().instance().set(
-            &DataKey::MemberPool,
-            &MemberPool {
-                remaining: pool,
-                claim_deadline,
+            .get::<_, i128>(&DataKey::MemberPoolFunded)
+            .unwrap_or(0)
+            .saturating_add(part);
+        let pool = match env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        {
+            Some(p) => MemberPool {
+                remaining: p.remaining + part,
+                claim_deadline: p.claim_deadline.max(window_end),
+                claimed_count: p.claimed_count,
+            },
+            None => MemberPool {
+                remaining: part,
+                claim_deadline: window_end,
                 claimed_count: 0,
             },
-        );
-        MemberPoolFundedEvent {
-            amount: pool,
-            total_share_bps: commitment.total_share_bps,
-            claim_deadline,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::MemberPoolFunded, &funded);
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+        match tranche {
+            Some(tranche) => MemberAdvanceFunded {
+                tranche,
+                amount: part,
+                pool_funded: funded,
+            }
+            .publish(env),
+            None => MemberPoolFundedEvent {
+                amount: part,
+                total_share_bps: commitment.total_share_bps,
+                claim_deadline: pool.claim_deadline,
+            }
+            .publish(env),
         }
-        .publish(env);
-        coop_payment - pool
+        payment - part
+    }
+
+    /// Tokens the contract holds for members (#384). They left the deal
+    /// when the advance or settlement that funded them was paid, so no
+    /// principal formula may count them.
+    fn member_pool_held(env: &Env) -> i128 {
+        env.storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+            .map_or(0, |p| p.remaining)
+    }
+
+    /// A commitment can end with members' shares still unclaimed, from an
+    /// advance claimed long before (#384). Give them a full claim window
+    /// from the end, not from the advance.
+    fn extend_member_claim_window(env: &Env, c: &Commitment) {
+        if let Some(mut pool) = env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        {
+            let window_end = env.ledger().timestamp().saturating_add(c.claim_window_secs);
+            if window_end > pool.claim_deadline {
+                pool.claim_deadline = window_end;
+                env.storage().instance().set(&DataKey::MemberPool, &pool);
+            }
+        }
     }
 
     /// Whether a status is terminal: no further state-changing call is
@@ -8457,8 +9245,15 @@ impl EscrowContract {
         Ok(())
     }
 
-    fn can_lock(c: &Commitment, now: u64) -> Result<(), Error> {
+    fn can_lock(env: &Env, c: &Commitment, now: u64) -> Result<(), Error> {
         Self::require_status(c, Method::Lock)?;
+        // #378: Rungs 2 and 3 pay members from the allocation root, which
+        // can only be committed in `Draft`.
+        if Self::payout_terms(env).payout_rung != PayoutRung::Transparent
+            && !env.storage().instance().has(&DataKey::AllocationRoot)
+        {
+            return Err(Error::AllocationRootRequired);
+        }
         // #454: if a draft expiry was configured, locking strictly past
         // `draft_deadline` is refused so `lock` and `expire_draft` are never
         // both legal at the same timestamp.
@@ -9475,6 +10270,14 @@ impl EscrowContract {
                 return Err(Error::InvalidPriceIndexConfig);
             }
         }
+        // #378: the margin is the cooperative's whole cut in Rung 3 and means
+        // nothing in the others, so a non-zero one there is refused rather
+        // than silently ignored.
+        if terms.coop_margin_bps > 10_000
+            || (terms.coop_margin_bps != 0 && terms.payout_rung != PayoutRung::DirectByDefault)
+        {
+            return Err(Error::InvalidCoopMargin);
+        }
         Ok(())
     }
 
@@ -9503,7 +10306,23 @@ impl EscrowContract {
             floor_price_per_unit,
             caller_bounty_bps,
             draft_expiry_secs,
+            payout_rung,
+            coop_margin_bps,
+            wallet_rebind_cooldown_secs,
         } = terms;
+        // Stored only when they differ from the Rung 1 defaults
+        // `payout_terms` falls back to, so a default commitment's storage is
+        // exactly what it was before these terms existed.
+        if payout_rung != PayoutRung::Transparent || wallet_rebind_cooldown_secs != 0 {
+            env.storage().instance().set(
+                &DataKey::PayoutTerms,
+                &PayoutTerms {
+                    payout_rung,
+                    coop_margin_bps,
+                    wallet_rebind_cooldown_secs,
+                },
+            );
+        }
         let created_at = env.ledger().timestamp();
         let draft_deadline = if draft_expiry_secs == 0 {
             0
@@ -9738,6 +10557,7 @@ impl EscrowContract {
         token::Client::new(env, &c.token).balance(&env.current_contract_address())
             - Self::load_arbitration(env).total_held()
             - ys.yield_held
+            - Self::member_pool_held(env)
     }
 
     /// The deal principal every payout formula is computed against — what
@@ -9745,8 +10565,13 @@ impl EscrowContract {
     /// no yield strategy it *is* the token balance, unchanged. With one, it
     /// adds back principal parked in the pool and leaves out undistributed
     /// yield and payouts already owed (queued pending withdrawals).
+    ///
+    /// Tokens held for members (#384) are never principal: an advance's
+    /// members' part stays in the contract after the advance is claimed, and
+    /// a cancellation or default sweep must not pay it out.
     fn escrow_principal(env: &Env, c: &Commitment) -> i128 {
-        let balance = token::Client::new(env, &c.token).balance(&env.current_contract_address());
+        let balance = token::Client::new(env, &c.token).balance(&env.current_contract_address())
+            - Self::member_pool_held(env);
         if Self::yield_config(env).is_none() {
             return balance;
         }
@@ -10205,6 +11030,9 @@ impl EscrowContract {
         let from = c.status;
         c.status = next;
         StatusChanged { from, to: next }.publish(env);
+        if Self::status_is_terminal(&next) {
+            Self::extend_member_claim_window(env, c);
+        }
     }
 
     fn bps_amount(total: i128, bps: u32) -> i128 {
@@ -11018,13 +11846,16 @@ impl EscrowContract {
         };
         Self::save(env, &c);
         Self::save_extra_tranches(env, &extra);
+        // #384: with an allocation root, the members' part of the tranche
+        // stays in the contract for them to claim, split like the settlement.
+        let coop_amount = Self::fund_member_pool(env, &c, amount, Some(num));
         Self::pay_tranche(
             env,
             &c,
             Self::leg(
                 PayoutParty::Cooperative,
                 &c.cooperative,
-                amount,
+                coop_amount,
                 symbol_short!("adv_claim"),
             ),
         );
@@ -11082,13 +11913,15 @@ impl EscrowContract {
             None
         };
         Self::save(env, &c);
+        // #384: as in `claim_tranche_by_index`.
+        let coop_amount = Self::fund_member_pool(env, c, amount, Some(tranche_num));
         Self::pay_tranche(
             env,
             &c,
             Self::leg(
                 PayoutParty::Cooperative,
                 &c.cooperative,
-                amount,
+                coop_amount,
                 symbol_short!("adv_claim"),
             ),
         );

@@ -94,6 +94,14 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `depeg_loss_allocated` | `AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA==` |
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
 | `allocation_recorded` | `AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA==` |
+| `allocation_root_set` | `AAAADwAAABNhbGxvY2F0aW9uX3Jvb3Rfc2V0AA==` |
+| `member_pool_funded_event` | `AAAADwAAABhtZW1iZXJfcG9vbF9mdW5kZWRfZXZlbnQ=` |
+| `share_claimed` | `AAAADwAAAA1zaGFyZV9jbGFpbWVkAAAA` |
+| `share_pushed` | `AAAADwAAAAxzaGFyZV9wdXNoZWQ=` |
+| `share_to_cooperative` | `AAAADwAAABRzaGFyZV90b19jb29wZXJhdGl2ZQ==` |
+| `member_wallet_bound` | `AAAADwAAABNtZW1iZXJfd2FsbGV0X2JvdW5kAA==` |
+| `allocation_remainder` | `AAAADwAAABRhbGxvY2F0aW9uX3JlbWFpbmRlcg==` |
+| `member_pool_swept` | `AAAADwAAABFtZW1iZXJfcG9vbF9zd2VwdAAAAA==` |
 | `oracle_config_replaced` | `AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA=` |
 | `dispute_escalated` | `AAAADwAAABFkaXNwdXRlX2VzY2FsYXRlZAAAAA==` |
 | `dispute_ruled` | `AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA` |
@@ -157,6 +165,14 @@ indexed topic you want to narrow.
 | `fx_quote_stale_changed` | `refresh_fx_quote_status` | only when the stale flag actually flips |
 | `delivery_confirmed` | `confirm_delivery` | after the operator's attestation |
 | `allocation_recorded` | `set_allocation` | after the ledger is stored |
+| `allocation_root_set` | `set_allocation_root` | after the member wallet root is committed (#388) |
+| `member_pool_funded_event` | `settle` (Rungs 2/3) | when the members' part of the payment is held back as a claimable pool (#388, #378) |
+| `share_claimed` | `claim_share` | after a member pulls their share (#388) |
+| `share_pushed` | `push_shares` | after a member's share is pushed to their bound wallet (#378) |
+| `share_to_cooperative` | `push_shares` | when a member with no wallet of their own is paid through the cooperative (#378) |
+| `member_wallet_bound` | `bind_member_wallet` | after a member's wallet is bound or re-bound for Rung 3 pushes (#379) |
+| `allocation_remainder` | `sweep_member_pool` | once, with the sweep: the rounding remainder and who received it (#377) |
+| `member_pool_swept` | `sweep_member_pool` | after the claim window, when what is left in the pool goes to the cooperative (#388) |
 | `oracle_config_replaced` | `replace_oracle_config` | after the consented swap |
 | `yield_configured` | `configure_yield` | once in `Draft` (#429) |
 | `yield_distributed` | every terminal path of a yield-configured commitment; `retry_withdrawal` | after yield is paid per `YieldRecipient`, zeros included (#430) |
@@ -408,6 +424,69 @@ shortfall refund).
 - Emitted by `set_allocation`. Aggregate shape only — individual member hashes
   are not in the event.
 - RPC filter (all): `topics: [["AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA=="]]`
+
+### `allocation_root_set`
+
+- Topics: `[symbol("allocation_root_set")]`
+- Data: `{ member_count: u32, root: BytesN<32>, total_share_bps: u32 }`
+- The root commits to every member's salted hash, share and wallet (`transparency-ladder.md` §5). `member_count` and `total_share_bps` are copied from the recorded allocation.
+- RPC filter (all): `topics: [["AAAADwAAABNhbGxvY2F0aW9uX3Jvb3Rfc2V0AA=="]]`
+
+### `member_pool_funded_event`
+
+- Topics: `[symbol("member_pool_funded_event")]`
+- Data: `{ amount: i128, claim_deadline: u64, total_share_bps: u32 }`
+- The Rust type is `MemberPoolFundedEvent`, hence the topic. In Rung 2 `amount` is the allocated share of the payment; in Rung 3 it is the payment less the cooperative's margin (`transparency-ladder.md` §14). The rest of the payment goes to the cooperative in the same call as a `coop_pay` `payout`.
+- RPC filter (all): `topics: [["AAAADwAAABhtZW1iZXJfcG9vbF9mdW5kZWRfZXZlbnQ="]]`
+
+### `member_advance_funded`
+
+- Topics: `[symbol("member_advance_funded"), tranche: u32 @topic]`
+- Data: `{ amount: i128, pool_funded: i128 }`
+- Emitted when an advance tranche is claimed on a commitment with an allocation root (#384, `transparency-ladder.md` §7a): `amount` is the members' part of the tranche, kept in the contract for them to claim, and `pool_funded` the pool's running total. It comes just before the tranche's `tranche_claimed`, whose `amount` is still the whole tranche; the cooperative received the difference. An API issuing vouchers on observed claims sizes the cooperative's vouchers from that difference.
+- RPC filter (all): `topics: [["AAAADwAAABVtZW1iZXJfYWR2YW5jZV9mdW5kZWQAAAA="]]`
+
+### `share_claimed`
+
+- Topics: `[symbol("share_claimed"), member_hash: BytesN<32> @topic, wallet: Address @topic]`
+- Data: `{ amount: i128, pool_remaining: i128 }`
+- `amount = floor(funded × share_bps / total_share_bps)` less what the member was already paid by earlier claims of advance shares (#384). `pool_remaining` lets an indexer reconcile without replaying every claim.
+- RPC filter (all): `topics: [["AAAADwAAAA1zaGFyZV9jbGFpbWVkAAAA"]]`
+
+### `share_pushed`
+
+- Topics: `[symbol("share_pushed"), member_hash: BytesN<32> @topic, wallet: Address @topic]`
+- Data: `{ amount: i128 }`
+- Same amount a claim would pay. Only a leaf whose wallet is the member's bound wallet is pushed (`bind_member_wallet`, #379).
+- RPC filter (all): `topics: [["AAAADwAAAAxzaGFyZV9wdXNoZWQ="]]`
+
+### `share_to_cooperative`
+
+- Topics: `[symbol("share_to_cooperative"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128 }`
+- The Rung 3 fallback: the cooperative committed its own address as the member's wallet in the leaf, and now owes the member off chain. One event per member, so an auditor can see exactly who was paid through the cooperative.
+- RPC filter (all): `topics: [["AAAADwAAABRzaGFyZV90b19jb29wZXJhdGl2ZQ=="]]`
+
+### `member_wallet_bound`
+
+- Topics: `[symbol("member_wallet_bound"), member_hash: BytesN<32> @topic]`
+- Data: `{ wallet: Address }`
+- Signed by the wallet and the cooperative. Only the salted hash and the address — never PII. A binding routes no money: pushes still go only to the wallet in the member's leaf.
+- RPC filter (all): `topics: [["AAAADwAAABNtZW1iZXJfd2FsbGV0X2JvdW5kAA=="]]`
+
+### `allocation_remainder`
+
+- Topics: `[symbol("allocation_remainder")]`
+- Data: `{ amount: i128, recipient: Address }`
+- The part of the sweep that is rounding — what flooring every recorded member's share left over, under one unit per member — as opposed to unclaimed shares. Emitted with `amount: 0` too. `recipient` is the cooperative. Policy: `transparency-ladder.md` §7 and §14.
+- RPC filter (all): `topics: [["AAAADwAAABRhbGxvY2F0aW9uX3JlbWFpbmRlcg=="]]`
+
+### `member_pool_swept`
+
+- Topics: `[symbol("member_pool_swept")]`
+- Data: `{ amount: i128, unclaimed_members: u32 }`
+- `amount` includes the rounding remainder reported by `allocation_remainder` in the same call.
+- RPC filter (all): `topics: [["AAAADwAAABFtZW1iZXJfcG9vbF9zd2VwdAAAAA=="]]`
 
 ### `oracle_config_replaced`
 

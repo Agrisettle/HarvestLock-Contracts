@@ -16,6 +16,7 @@
 mod common;
 
 use common::*;
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
     panel_commitment, Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty,
     CommitmentTerms, DepegConfig, DisputeReason, Error, EscalationConfig, EscrowContract,
@@ -141,6 +142,9 @@ fn oracle_world(denominated_amount: i128) -> World {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {

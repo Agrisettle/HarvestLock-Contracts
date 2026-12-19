@@ -21,6 +21,51 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Advances paid per member, a live entitlement view, and payout property and
+limit tests (#384–#387)** — builds on Rungs 2 and 3 below. With an allocation
+root, claiming an advance tranche (`claim_advance_1`/`_2`, `claim_advance`,
+`claim_all_open_tranches`) now splits it like the settlement: the cooperative
+is paid its part and the members' part stays in the contract, announced by the
+new `member_advance_funded` event ahead of the unchanged `tranche_claimed`.
+The member pool is one running total, so a member's entitlement is their
+floored share of everything funded. `claim_share` works from the first advance
+on, paying what is new each time (`NothingToClaim` when nothing is), and the
+first claim after the commitment ends is final; `push_shares` pays only the
+rest. Tokens held for members are excluded from every principal formula, and a
+commitment that ends unsettled after an advance gives its members a full claim
+window from the end; `sweep_member_pool` works in any ended status. New view
+`get_member_entitlement(member_hash)` returns a member's share, advance
+received, projected range and what they have been paid, from the contract's
+own arithmetic, in every status (`MemberNotInAllocation` for an unknown
+member). `member_share` no longer overflows near `MAX_TOTAL_AMOUNT`. New
+errors 124–125. **Behaviour change at Rungs 2/3:** the cooperative's advance
+receipts shrink to its part, and every member's total grows by their share of
+the advances. Rung 1 is unchanged. New tests: `member_advances`,
+`member_entitlement`, the `member_payout_conservation` property test (fixed
+seed in CI, a nightly high-iteration run in `member-payouts-nightly.yml`) and
+`member_payout_limits`, which fails above 80% of any per-transaction limit.
+Details: [`docs/transparency-ladder.md`](./docs/transparency-ladder.md) §7a,
+[`docs/gas-costs.md`](./docs/gas-costs.md).
+
+**Transparency Ladder Rung 3, the rung as a term, and the rounding disclosure
+(#376–#379)** — builds on the Rung 2 pool below. `CommitmentTerms` gains
+`payout_rung` (`Transparent` | `MemberClaims` | `DirectByDefault`),
+`coop_margin_bps` (Rung 3 only, `0..=10_000`) and
+`wallet_rebind_cooldown_secs`, fixed at `initialize` and shown in
+`get_commitment_view` (schema 3 → 4). `set_allocation_root` now needs Rung 2
+or 3, and those rungs cannot `lock` without a root. In Rung 3 the cooperative
+keeps only its margin and the members split the rest by share; the new
+permissionless `push_shares` pays up to 20 leaves a call to members' bound
+wallets — or to the cooperative, with `share_to_cooperative`, for a member
+whose leaf names it — and skips anything else, which stays claimable.
+`bind_member_wallet` (wallet + cooperative signatures, re-binding cooldown)
+is the push opt-in and routes no money. `sweep_member_pool` now discloses the
+rounding remainder with `allocation_remainder`. New pure helpers
+`member_share` and `allocation_remainder`; new errors 118–123; golden
+fixtures shared by the TypeScript example and the Rust tests. Typed clients
+and Rust struct literals must add the three terms fields. Details:
+[`docs/transparency-ladder.md`](./docs/transparency-ladder.md) §14.
+
 **Transparency Ladder Rung 2: members claim their own shares (#388, #389)** —
 `set_allocation_root` lets the cooperative commit, in `Draft`, to a Merkle root
 over its member wallet list. With a root set, `settle` keeps the members' part

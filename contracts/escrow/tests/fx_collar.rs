@@ -86,6 +86,9 @@ fn collar_world(fx_floor: Option<i128>, fx_cap: Option<i128>) -> CollarWorld {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -309,6 +312,9 @@ fn initialize_validates_the_collar() {
                 floor_price_per_unit: 0,
                 caller_bounty_bps: 0,
                 draft_expiry_secs: 0,
+                payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+                coop_margin_bps: 0,
+                wallet_rebind_cooldown_secs: 0,
             },
             &test_meta(&env),
             &Some(OracleConfig {

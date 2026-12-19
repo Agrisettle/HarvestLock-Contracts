@@ -114,6 +114,9 @@ fn cannot_initialize_twice() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&s.env),
         &None,
@@ -167,6 +170,9 @@ fn initialize_allows_buyer_cooperative_and_warehouse_to_be_one_address() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -223,6 +229,9 @@ fn zero_total_amount_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -261,6 +270,9 @@ fn zero_claim_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -299,6 +311,9 @@ fn zero_remainder_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -337,6 +352,9 @@ fn zero_delivery_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -375,6 +393,9 @@ fn advance_bps_over_10000_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -415,6 +436,9 @@ fn max_total_amount_is_accepted_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -461,6 +485,9 @@ fn total_amount_over_max_is_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -1065,6 +1092,9 @@ fn setup_with_oracle_denomination(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1304,6 +1334,9 @@ fn oracle_rate_fails_when_the_oracle_has_never_quoted_this_asset() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1388,6 +1421,9 @@ fn initialize_rejects_a_zero_max_age_secs_oracle_config() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1448,6 +1484,9 @@ fn try_initialize_with_denominated_amount(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1640,6 +1679,9 @@ fn resolve_fx_with_token_decimals(token_decimals: u32, total_amount: i128) -> Se
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -3318,6 +3360,9 @@ fn initialize_rejects_zero_contracted_quantity() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -3356,6 +3401,9 @@ fn initialize_rejects_empty_grade_schedule() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -3394,6 +3442,9 @@ fn initialize_rejects_a_grade_priced_over_10000_bps() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -3437,6 +3488,9 @@ fn initialize_rejects_a_grade_schedule_over_max_entries() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -3480,6 +3534,9 @@ fn initialize_accepts_a_grade_schedule_at_max_entries() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -6169,6 +6226,9 @@ fn advance_bps_summing_to_exactly_10000_is_accepted_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -7412,6 +7472,9 @@ mod oracle_identity_rate_differential {
                 floor_price_per_unit: 0,
                 caller_bounty_bps: 0,
                 draft_expiry_secs: 0,
+                payout_rung: crate::PayoutRung::Transparent,
+                coop_margin_bps: 0,
+                wallet_rebind_cooldown_secs: 0,
             },
             &test_meta(&env),
             &oracle_config,
@@ -7636,7 +7699,7 @@ fn metadata_is_set_at_initialize_exposed_in_view_and_event() {
     assert_eq!(s.contract.get_commitment().meta, expected);
     let view = s.contract.get_commitment_view();
     assert_eq!(view.meta, expected);
-    assert_eq!(view.schema_version, 3);
+    assert_eq!(view.schema_version, 4);
 }
 
 #[test]
@@ -7697,6 +7760,9 @@ fn setup_with_price_index(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -7779,6 +7845,9 @@ fn initialize_rejects_invalid_price_index_config() {
                 floor_price_per_unit: 0,
                 caller_bounty_bps: 0,
                 draft_expiry_secs: 0,
+                payout_rung: crate::PayoutRung::Transparent,
+                coop_margin_bps: 0,
+                wallet_rebind_cooldown_secs: 0,
             },
             &test_meta(&env),
             &None,
@@ -7914,6 +7983,9 @@ fn missing_index_quote_at_settlement_falls_back_to_fixed_price() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -8144,10 +8216,20 @@ fn member_hash_of(env: &Env, n: u8) -> BytesN<32> {
     BytesN::from_array(env, &[n; 32])
 }
 
+/// A fresh Rung 2 commitment: `MemberClaims` agreed at `initialize` (#378),
+/// which `set_allocation_root` requires.
+fn rung2_world() -> World {
+    world_with_terms(
+        Terms::default()
+            .advances(1_500, 2_000)
+            .payout(PayoutRung::MemberClaims, 0, 0),
+    )
+}
+
 /// A settled Rung 2 commitment: three members holding 60 % of the payout
 /// between them, with a committed root.
 fn rung2_settled(shares: [u32; 3]) -> (World, std::vec::Vec<Leaf>, std::vec::Vec<Vec<BytesN<32>>>) {
-    let s = setup(1_500, 2_000);
+    let s = rung2_world();
     let leaves: std::vec::Vec<Leaf> = shares
         .iter()
         .enumerate()
@@ -8180,7 +8262,7 @@ fn rung2_settled(shares: [u32; 3]) -> (World, std::vec::Vec<Leaf>, std::vec::Vec
 
 #[test]
 fn the_root_is_set_once_in_draft_after_an_allocation() {
-    let s = setup(1_500, 2_000);
+    let s = rung2_world();
     let root = BytesN::from_array(&s.env, &[9u8; 32]);
 
     // The root commits to the same members the allocation records, so it
@@ -8211,18 +8293,40 @@ fn the_root_is_set_once_in_draft_after_an_allocation() {
 
     // Draft-only. A fresh world, because soroban values belong to the
     // environment that created them.
-    let s2 = setup(1_500, 2_000);
+    let s2 = rung2_world();
     let mut allocation2 = Vec::new(&s2.env);
     allocation2.push_back(AllocationMember {
         member_hash: member_hash_of(&s2.env, 1),
         share_bps: 4_000,
     });
     s2.contract.set_allocation(&allocation2);
+    // #378: a Rung 2 commitment cannot lock without its root ...
+    assert_eq!(
+        s2.contract.try_lock(),
+        Err(Ok(Error::AllocationRootRequired))
+    );
+    s2.contract
+        .set_allocation_root(&BytesN::from_array(&s2.env, &[8u8; 32]));
     s2.contract.lock();
+    // ... and after `lock` the status gate refuses any further root.
     assert_eq!(
         s2.contract
             .try_set_allocation_root(&BytesN::from_array(&s2.env, &[9u8; 32])),
         Err(Ok(Error::InvalidState))
+    );
+
+    // #378: a Rung 1 commitment has no member pool to commit to.
+    let s3 = setup(1_500, 2_000);
+    let mut allocation3 = Vec::new(&s3.env);
+    allocation3.push_back(AllocationMember {
+        member_hash: member_hash_of(&s3.env, 1),
+        share_bps: 4_000,
+    });
+    s3.contract.set_allocation(&allocation3);
+    assert_eq!(
+        s3.contract
+            .try_set_allocation_root(&BytesN::from_array(&s3.env, &[9u8; 32])),
+        Err(Ok(Error::PayoutRungMismatch))
     );
 }
 
@@ -8250,12 +8354,12 @@ fn settlement_withholds_the_members_share_of_the_payout() {
     let (s, _leaves, _proofs) = rung2_settled([3_000, 2_000, 1_000]);
     let pool = s.contract.get_member_pool().unwrap();
 
-    // The pool is a share of the *settlement payment*, not of the whole
-    // commitment: the advance tranches were disbursed long before, and
-    // re-allocating money that has already left escrow is not something
-    // `settle` could do even if it wanted to (transparency-ladder.md §7).
+    // The pool is the members' part of each payment to the cooperative's
+    // side: each advance as it was claimed (#384), then the settlement
+    // payment. Each part is floored on its own (transparency-ladder.md §7).
     let settlement = s.total_amount - deposit_amount(s.total_amount, 1_500, 2_000);
-    assert_eq!(pool.remaining, settlement * 6_000 / 10_000);
+    let advances = s.bps(1_500) * 6_000 / 10_000 + s.bps(2_000) * 6_000 / 10_000;
+    assert_eq!(pool.remaining, advances + settlement * 6_000 / 10_000);
     assert_eq!(pool.claimed_count, 0);
     // The contract still holds exactly the members' part.
     assert_eq!(s.token.balance(&s.contract.address), pool.remaining);
@@ -8265,7 +8369,7 @@ fn settlement_withholds_the_members_share_of_the_payout() {
 /// behavioural change Rung 2 makes to `settle`.
 #[test]
 fn the_cooperative_is_paid_the_settlement_minus_the_pool() {
-    let s = setup(1_500, 2_000);
+    let s = rung2_world();
     let leaf = Leaf {
         member_hash: member_hash_of(&s.env, 1),
         share_bps: 6_000,
@@ -8287,11 +8391,11 @@ fn the_cooperative_is_paid_the_settlement_minus_the_pool() {
 
     let coop_before = s.token.balance(&s.cooperative);
     s.contract.settle();
-    let pool = s.contract.get_member_pool().unwrap().remaining;
     let settlement = s.total_amount - deposit_amount(s.total_amount, 1_500, 2_000);
+    let settlement_part = settlement * 6_000 / 10_000;
     assert_eq!(
         s.token.balance(&s.cooperative) - coop_before,
-        settlement - pool,
+        settlement - settlement_part,
         "the cooperative receives the settlement less the members' part"
     );
 }
@@ -8425,7 +8529,7 @@ fn a_member_cannot_claim_twice() {
 
 #[test]
 fn claims_are_refused_before_settlement_and_after_the_window() {
-    let s = setup(1_500, 2_000);
+    let s = rung2_world();
     let leaf = Leaf {
         member_hash: member_hash_of(&s.env, 1),
         share_bps: 6_000,

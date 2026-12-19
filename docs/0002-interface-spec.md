@@ -44,7 +44,7 @@ Each method entry has the following fields:
     { "name": "price_index_config", "type": "Option<PriceIndexConfig>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig"],
+  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig", "InvalidCoopMargin"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -197,7 +197,7 @@ All six fields may be absent on input, which means single source and last price.
     { "name": "members", "type": "Vec<AllocationMember>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "AllocationAlreadySet", "InvalidAllocation", "AllocationTooLarge"],
+  "errors": ["InvalidState", "AllocationAlreadySet", "InvalidAllocation", "AllocationTooLarge", "MemberAlreadyCommitted"],
   "state_transition": { "from": "Draft", "to": "Draft" },
   "auth_requirement": "cooperative"
 }
@@ -244,8 +244,8 @@ All six fields may be absent on input, which means single source and last price.
   "name": "lock",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "LockAfterDeliveryDeadline", "CoverNotActivated"],
-  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline"],
+  "errors": ["InvalidState", "LockAfterDeliveryDeadline", "CoverNotActivated", "AllocationRootRequired"],
+  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline", "AllocationRootRequired"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -947,7 +947,7 @@ The branch-by-branch walkthrough and worked numbers are in
 }
 ```
 
-*No auth required — the versioned read model (#256): `schema_version` (currently 3, #456), `status`, `created_at`, `meta` (`CommitmentMeta`), and the `parties` / `terms` / `tranches` / `funding` / `delivery` / `fx` / `dispute` sub-structs. Storage-layout changes to `Commitment` do not change this shape; only a `schema_version` bump does. `fx.configured` distinguishes a commitment with no oracle from one resolved with zero values.*
+*No auth required — the versioned read model (#256): `schema_version` (currently 4, #378), `status`, `created_at`, `meta` (`CommitmentMeta`), and the `parties` / `terms` / `tranches` / `funding` / `delivery` / `fx` / `dispute` sub-structs. Storage-layout changes to `Commitment` do not change this shape; only a `schema_version` bump does. `fx.configured` distinguishes a commitment with no oracle from one resolved with zero values.*
 
 ---
 
@@ -1666,16 +1666,269 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds.*
 
+### 93. `set_allocation_root`
+
+```json
+{
+  "name": "set_allocation_root",
+  "args": [
+    { "name": "root", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "PayoutRungMismatch", "AllocationRootAlreadySet", "AllocationNotSet"],
+  "state_transition": { "from": "Draft", "to": "Draft" },
+  "auth_requirement": "cooperative"
+}
+```
+
+*Commits the Merkle root over the member wallet list (Rung 2/3, #388/#389; leaf encoding in `docs/transparency-ladder.md` §5). Requires `set_allocation` first; `member_count` and `total_share_bps` are copied from the recorded allocation. `Draft` only, once, cooperative auth, and only on a commitment that agreed `MemberClaims` or `DirectByDefault` at `initialize` (#378). Emits `AllocationRootSet`.*
+
+### 94. `get_allocation_root`
+
+```json
+{
+  "name": "get_allocation_root",
+  "args": [],
+  "returns": "Result<Option<AllocationCommitment>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the committed `AllocationCommitment { root, member_count, total_share_bps }`, if any.*
+
+### 95. `get_member_pool`
+
+```json
+{
+  "name": "get_member_pool",
+  "args": [],
+  "returns": "Result<Option<MemberPool>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the claimable member pool in Rungs 2/3: `remaining`, `claim_deadline`, `claimed_count`. Each advance claimed (#384) and `settle` pay into it. `None` until the first of those and after the sweep.*
+
+### 96. `has_claimed`
+
+```json
+{
+  "name": "has_claimed",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" }
+  ],
+  "returns": "bool",
+  "errors": [],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — whether this member has been paid in full, by a claim made after the commitment ended or by `push_shares`. A claim of advance shares before then (#384) does not set it.*
+
+### 97. `get_member_entitlement`
+
+```json
+{
+  "name": "get_member_entitlement",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<MemberEntitlement, Error>",
+  "errors": ["NotInitialized", "AllocationNotSet", "MemberNotInAllocation"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — one member's entitlement computed live (#385): `share_bps`, `payout_rung`, `advance_received` (their share of the advances claimed so far), `projected_settlement_min`/`max` (what they are still owed on top: a range bounded by the grade schedule before delivery, exact once delivery is attested and every tranche resolved, `max` `None` while an unresolved FX rate decides it) and `claimed` (what the contract has paid them; 0 at Rung 1, where the cooperative pays off chain). Uses the contract's own payout arithmetic. Answers in every status.*
+
+### 98. `quote_share`
+
+```json
+{
+  "name": "quote_share",
+  "args": [
+    { "name": "share_bps", "type": "u32" }
+  ],
+  "returns": "Result<i128, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — what a member with `share_bps` is paid from the funded pool: `member_share(funded, share_bps, total_share_bps)`, floored (#377). `0` when no pool is funded.*
+
+### 99. `claim_share`
+
+```json
+{
+  "name": "claim_share",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "share_bps", "type": "u32" },
+    { "name": "wallet", "type": "Address" },
+    { "name": "proof", "type": "Vec<BytesN<32>>" }
+  ],
+  "returns": "Result<i128, Error>",
+  "errors": ["NotInitialized", "InvalidState", "AllocationRootNotSet", "InvalidProof", "MemberAlreadyClaimed", "NothingToClaim", "ClaimWindowClosed"],
+  "state_transition": null,
+  "auth_requirement": "member_wallet"
+}
+```
+
+*A member pulls their share (Rung 2, and underneath Rung 3). Requires `wallet`'s auth — the wallet in the leaf. Rebuilds the leaf and walks the sorted-pair proof to the committed root. Pays the member's floored share of everything funded so far, less what they have already been paid: before the commitment ends that is their share of the advances (#384), refused with `NothingToClaim` when nothing is new; once it has ended, the rest, once, inside the claim window. Emits `ShareClaimed`.*
+
+### 100. `sweep_member_pool`
+
+```json
+{
+  "name": "sweep_member_pool",
+  "args": [],
+  "returns": "Result<i128, Error>",
+  "errors": ["NotInitialized", "InvalidState", "AllocationRootNotSet", "ClaimWindowClosed", "ClaimWindowOpen"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless, once the commitment has ended (settled, or cancelled, defaulted or forfeited after an advance funded the pool, #384) and the claim window has closed: pays everything still in the pool — unclaimed shares plus the rounding remainder — to the cooperative. Emits `AllocationRemainder` (#377) with the remainder part, then `MemberPoolSwept`.*
+
+### 101. `push_shares`
+
+```json
+{
+  "name": "push_shares",
+  "args": [
+    { "name": "entries", "type": "Vec<MemberShare>" }
+  ],
+  "returns": "Result<u32, Error>",
+  "errors": ["NotInitialized", "InvalidState", "PayoutRungMismatch", "PushBatchTooLarge", "AllocationRootNotSet", "ClaimWindowClosed"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless Rung 3 push crank (#378): pays up to `MAX_PUSH_SHARES` (20) leaves, each given with its proof. A leaf is paid when its proof checks, it is unpaid, and its wallet is either the member's bound wallet (`SharePushed`) or the cooperative's own address — the fallback for a member with no wallet (`ShareToCooperative`). Anything else, including a failed transfer, is skipped and stays claimable. Returns how many were paid.*
+
+### 102. `bind_member_wallet`
+
+```json
+{
+  "name": "bind_member_wallet",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "wallet", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "PayoutRungMismatch", "InvalidMemberWallet", "WalletRebindTooSoon"],
+  "state_transition": null,
+  "auth_requirement": "cooperative_and_member_wallet"
+}
+```
+
+*Rung 3 push opt-in (#379). Requires both `wallet`'s and the cooperative's auth. Routes no money: `push_shares` only pays a leaf whose own wallet is the bound one. Re-binding needs both signatures again and `wallet_rebind_cooldown_secs`. Not this contract or the cooperative. `Draft` through `Settled`. Emits `MemberWalletBound`.*
+
+### 103. `get_member_wallet`
+
+```json
+{
+  "name": "get_member_wallet",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" }
+  ],
+  "returns": "Option<MemberWallet>",
+  "errors": [],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — the member's bound `MemberWallet { wallet, bound_at }`, if any (#379).*
+
+### 104. `set_member_registry`
+
+```json
+{
+  "name": "set_member_registry",
+  "args": [
+    { "name": "registry", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "MemberRegistryAlreadySet"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Agrees the cross-commitment member-uniqueness registry (#391). Requires buyer and cooperative auth; `Draft` only, once. With one configured, `set_allocation` registers every member and is refused (`MemberAlreadyCommitted`) if another live commitment counts one.*
+
+### 105. `get_member_registry`
+
+```json
+{
+  "name": "get_member_registry",
+  "args": [],
+  "returns": "Result<Option<Address>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — the configured member-uniqueness registry, if any (#391).*
+
+### 106. `consent_multi_commitment`
+
+```json
+{
+  "name": "consent_multi_commitment",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "other", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "MemberRegistryNotSet"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Cooperative-gated half of the two-party override that lets one member be counted by this commitment and `other` at once (legitimate multi-crop membership, #391).*
+
+### 107. `release_members`
+
+```json
+{
+  "name": "release_members",
+  "args": [
+    { "name": "offset", "type": "u32" },
+    { "name": "limit", "type": "u32" }
+  ],
+  "returns": "Result<u32, Error>",
+  "errors": ["NotInitialized", "MemberReleaseNotTerminal", "MemberRegistryNotSet", "AllocationNotSet"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless, once the commitment is terminal: releases one page of its members from the registry (#391). Returns how many entries the page removed; re-running a page returns 0.*
+
 ---
 
 ## Summary
 
-| Total Methods | 92 public methods |
+| Total Methods | 107 public methods |
 |---|---|
-| Auth-gated | 46 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 46 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
-| Error variants | 105 distinct `Error` variants across all methods |
+| Auth-gated | 51 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 56 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 30 methods declare a `state_transition`, 32 are read-only views |
+| Error variants | 123 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
