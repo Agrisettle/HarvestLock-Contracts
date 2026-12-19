@@ -355,6 +355,21 @@ fn rung_3_figures_follow_the_margin() {
     assert_eq!(claim(&w, &leaves[2], &proofs[2]), 316_667);
 }
 
+/// An advance is claimable up to and including its deadline, so at that
+/// instant it still counts towards the rounding allowance: the best case is
+/// all 1,000,003 paid to the cooperative's side, floor(999,902 / 3) =
+/// 333,300 for the member, plus a unit for each of the two tranches.
+#[test]
+fn an_advance_at_its_deadline_is_still_to_come() {
+    let (w, leaves, _) = setup(PayoutRung::MemberClaims);
+    w.contract.lock();
+    w.contract.release_advance_1();
+    w.set_time(w.contract.get_commitment().advance1_deadline);
+    let e = view(&w, &leaves[0]);
+    assert_eq!(e.advance_received, 0);
+    assert_eq!(e.projected_settlement_max, Some(MEMBER_TOTAL + 2));
+}
+
 #[test]
 fn an_unknown_member_or_a_missing_allocation_is_an_error_not_a_panic() {
     let (w, _, _) = setup(PayoutRung::MemberClaims);
