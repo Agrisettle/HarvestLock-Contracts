@@ -19,12 +19,14 @@ mod common;
 
 use common::*;
 use harvestlock_escrow::{
-    allocation_leaf, allocation_root_from_proof, AllocationMember, AllocationRemainder, Error,
-    MemberPoolSwept, MemberShare, MemberWalletBound, PayoutRung, ShareClaimed, SharePushed,
+    allocation_leaf, allocation_root_from_proof, AllocationMember, AllocationRemainder, DataKey,
+    Error, MemberPoolSwept, MemberShare, MemberWalletBound, PayoutRung, ShareClaimed, SharePushed,
     ShareToCooperative, MAX_PUSH_SHARES,
 };
-use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _, MockAuth};
-use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Event as _, IntoVal, Vec};
+use soroban_sdk::testutils::{
+    storage::Persistent as _, Address as _, Events as _, Ledger as _, MockAuth,
+};
+use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Event as _, IntoVal, String, Vec};
 
 /// A deal whose settlement payment is odd, so every split has a remainder.
 const TOTAL: i128 = 1_000_003;
@@ -740,4 +742,75 @@ fn members_claim_against_a_200_member_root() {
             pool_remaining: 700_003 - 7_000,
         }
     ));
+}
+
+/// Exactly `MAX_PUSH_SHARES` entries is a legal page; one more is not
+/// (`push_shares_is_bounded_permissionless_and_settled_only`).
+#[test]
+fn a_page_of_exactly_max_push_shares_is_accepted() {
+    let w = deal(PayoutRung::DirectByDefault, 0, 0);
+    let leaves = three_members(&w);
+    let proofs = commit(&w, &leaves);
+    w.contract
+        .bind_member_wallet(&leaves[0].member_hash, &leaves[0].wallet);
+    w.drive_to_delivered();
+    w.contract.settle();
+    let full: std::vec::Vec<MemberShare> = (0..MAX_PUSH_SHARES)
+        .map(|_| entry(&leaves[0], &proofs[0]))
+        .collect();
+    // The first copy pays; the other nineteen are already-paid skips.
+    assert_eq!(w.contract.push_shares(&entries(&w.env, &full)), 1);
+}
+
+/// A member whose share floors to nothing is marked paid without a transfer:
+/// the push does not even call the token, so a wallet the token could not
+/// pay (here an account that does not exist on this ledger) costs nothing.
+#[test]
+fn a_zero_share_is_marked_paid_without_a_transfer() {
+    let w = deal(PayoutRung::DirectByDefault, 0, 0);
+    let mut leaves = three_members(&w);
+    let absent = Address::from_string(&String::from_str(
+        &w.env,
+        "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+    ));
+    leaves[2].share_bps = 0;
+    leaves[2].wallet = absent.clone();
+    let proofs = commit(&w, &leaves);
+    w.contract
+        .bind_member_wallet(&leaves[2].member_hash, &absent);
+    w.drive_to_delivered();
+    w.contract.settle();
+    assert_eq!(
+        w.contract
+            .push_shares(&entries(&w.env, &[entry(&leaves[2], &proofs[2])])),
+        1
+    );
+    assert!(w.contract.has_claimed(&leaves[2].member_hash));
+}
+
+/// The entries binding and pushing write are extended to the network's
+/// maximum TTL on write (`docs/storage-ttl.md`), so neither a binding nor a
+/// paid marker can expire before the claim window ends.
+#[test]
+fn bound_wallets_and_paid_markers_live_as_long_as_the_network_allows() {
+    let w = deal(PayoutRung::DirectByDefault, 0, 0);
+    let leaves = three_members(&w);
+    let proofs = commit(&w, &leaves);
+    w.contract
+        .bind_member_wallet(&leaves[0].member_hash, &leaves[0].wallet);
+    let ttl = |key: DataKey| {
+        w.env.as_contract(&w.contract.address, || {
+            let storage = w.env.storage();
+            (storage.persistent().get_ttl(&key), storage.max_ttl())
+        })
+    };
+    let (bound, max_ttl) = ttl(DataKey::MemberWallet(leaves[0].member_hash.clone()));
+    assert_eq!(bound, max_ttl);
+
+    w.drive_to_delivered();
+    w.contract.settle();
+    w.contract
+        .push_shares(&entries(&w.env, &[entry(&leaves[0], &proofs[0])]));
+    let (paid, max_ttl) = ttl(DataKey::MemberClaimed(leaves[0].member_hash.clone()));
+    assert_eq!(paid, max_ttl);
 }

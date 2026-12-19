@@ -1273,11 +1273,8 @@ pub fn member_share(funded: i128, share_bps: u32, total_share_bps: u32) -> i128 
     if total_share_bps == 0 || share_bps == 0 || funded <= 0 {
         return 0;
     }
-    let capped = if share_bps > total_share_bps {
-        total_share_bps
-    } else {
-        share_bps
-    };
+    // A leaf can claim at most the whole pool, whatever share it names.
+    let capped = share_bps.min(total_share_bps);
     funded * capped as i128 / total_share_bps as i128
 }
 

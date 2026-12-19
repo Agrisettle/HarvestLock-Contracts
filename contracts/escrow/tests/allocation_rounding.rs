@@ -125,3 +125,18 @@ fn the_worked_example() {
     assert_eq!(member_share(665_003, 3_333, 9_999), 221_667);
     assert_eq!(allocation_remainder(665_003, &members, 9_999), 2);
 }
+
+/// The edges `member_share` guards: nothing to divide by, nothing allocated
+/// to the member, an empty or negative pool, and a leaf naming more than the
+/// whole allocation (capped at the whole pool, never more).
+#[test]
+fn member_share_edges() {
+    assert_eq!(member_share(100, 5, 0), 0);
+    assert_eq!(member_share(100, 0, 0), 0);
+    assert_eq!(member_share(100, 0, 10), 0);
+    assert_eq!(member_share(0, 5, 10), 0);
+    assert_eq!(member_share(-100, 5, 10), 0);
+    assert_eq!(member_share(100, 20, 10), 100);
+    assert_eq!(member_share(100, 10, 10), 100);
+    assert_eq!(member_share(100, 5, 10), 50);
+}
