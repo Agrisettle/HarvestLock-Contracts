@@ -995,6 +995,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "harvestlock-coop-account"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek 3.0.0",
+ "harvestlock-escrow",
+ "p256",
+ "sha2 0.10.9",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "harvestlock-cover"
 version = "0.1.0"
 dependencies = [
