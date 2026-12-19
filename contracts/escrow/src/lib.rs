@@ -4299,13 +4299,10 @@ impl EscrowContract {
             }
         };
 
-        let now = env.ledger().timestamp();
-        let stale = rate.timestamp > now || now - rate.timestamp > config.max_age_secs;
-
         // Peg reference: the rate recorded at `confirm_delivery` time
         // (`fx_recorded_price`), when present. No peg recorded means nothing
         // to diverge from — divergence is 0, collar holds, peg_ok follows
-        // freshness alone.
+        // the successful oracle read.
         let c = match env
             .storage()
             .instance()
@@ -4316,10 +4313,10 @@ impl EscrowContract {
                 return Ok(FxHealth {
                     last_rate: rate.price,
                     last_timestamp: rate.timestamp,
-                    stale,
+                    stale: false,
                     divergence_bps: 0,
                     in_collar: true,
-                    peg_ok: !stale && rate.price > 0,
+                    peg_ok: true,
                 });
             }
         };
@@ -4330,26 +4327,22 @@ impl EscrowContract {
             return Ok(FxHealth {
                 last_rate: rate.price,
                 last_timestamp: rate.timestamp,
-                stale,
+                stale: false,
                 divergence_bps: 0,
                 in_collar: true,
-                peg_ok: !stale && rate.price > 0,
+                peg_ok: true,
             });
         };
 
-        let divergence_bps = if peg > 0 && rate.price > 0 {
-            let delta = rate.price as i128 - peg as i128;
-            delta * 10_000 / peg
-        } else {
-            0
-        };
+        let delta = rate.price as i128 - peg as i128;
+        let divergence_bps = delta * 10_000 / peg;
         let in_collar = divergence_bps.abs() <= FX_COLLAR_BPS;
-        let peg_ok = !stale && rate.price > 0 && in_collar;
+        let peg_ok = in_collar;
 
         Ok(FxHealth {
             last_rate: rate.price,
             last_timestamp: rate.timestamp,
-            stale,
+            stale: false,
             divergence_bps,
             in_collar,
             peg_ok,
@@ -6231,11 +6224,9 @@ impl EscrowContract {
             .ok_or(Error::OracleConversionOutOfRange)?;
 
         let me = env.current_contract_address();
-        let token_client = token::Client::new(env, &c.token);
 
         // Authorize the router to pull `amount_in` of the settlement token
         // from this contract, in the same call frame.
-        let before = token_client.balance(&me);
         env.authorize_as_current_contract(soroban_sdk::vec![
             env,
             soroban_sdk::auth::InvokerContractAuthEntry::Contract(
@@ -6260,10 +6251,6 @@ impl EscrowContract {
             _ => return Err(Error::RouterUnavailable),
         };
 
-        // Measure what actually arrived by the contract's own balance change.
-        let delivered = (token_client.balance(&me) - before).clamp(0, amount_in);
-        let _ = delivered;
-
         if actual_out < min_out {
             return Err(Error::SwapSlippageBreached);
         }
@@ -6276,7 +6263,7 @@ impl EscrowContract {
     fn settle_swap_rate(env: &Env, _c: &Commitment) -> Result<(i128, bool), Error> {
         let health = Self::get_fx_health_internal(env);
         match health {
-            Ok(h) if h.peg_ok && h.last_rate > 0 => return Ok((h.last_rate, false)),
+            Ok(h) if h.peg_ok => return Ok((h.last_rate, false)),
             _ => {}
         }
         // Fall back to the agreed one-time rate.

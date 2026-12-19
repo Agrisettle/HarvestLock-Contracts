@@ -80,8 +80,9 @@ use common::{world, World};
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
     panel_commitment, CommitmentTerms, DataKey, DepegConfig, DepegLossAllocated, Error,
-    EscalationConfig, EscrowContract, EscrowContractClient, OracleConfig, PanelConfig, PanelVote,
-    PegHold, PegHoldEntered, PegHoldRecovered, RouterConfig, RulingOutcome, Status, FX_COLLAR_BPS,
+    EscalationConfig, EscrowContract, EscrowContractClient, FallbackRate, FallbackRateUsed,
+    OracleConfig, PanelConfig, PanelVote, PegHold, PegHoldEntered, PegHoldRecovered, RouterConfig,
+    RulingOutcome, Status, SwapExecuted, SwapFellBackToToken, FX_COLLAR_BPS,
     FX_FALLBACK_GRACE_SECS, MAX_PEG_HOLD_SECS,
 };
 use soroban_sdk::testutils::{Address as _, Events as _};
@@ -334,6 +335,60 @@ pub struct SlippageRouter;
 impl SlippageRouter {
     pub fn swap(_env: Env, _from: Address, _to: Address, _amount_in: i128, _min_out: i128) -> i128 {
         0
+    }
+}
+
+#[contract]
+pub struct RecordingRouter;
+
+#[contractimpl]
+impl RecordingRouter {
+    pub fn swap(env: Env, _from: Address, _to: Address, amount_in: i128, min_out: i128) -> i128 {
+        env.storage()
+            .instance()
+            .set(&soroban_sdk::symbol_short!("amount"), &amount_in);
+        env.storage()
+            .instance()
+            .set(&soroban_sdk::symbol_short!("min_out"), &min_out);
+        let calls: u32 = env
+            .storage()
+            .instance()
+            .get(&soroban_sdk::symbol_short!("calls"))
+            .unwrap_or(0);
+        env.storage()
+            .instance()
+            .set(&soroban_sdk::symbol_short!("calls"), &(calls + 1));
+        min_out
+    }
+
+    pub fn call_count(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&soroban_sdk::symbol_short!("calls"))
+            .unwrap_or(0)
+    }
+
+    pub fn last_swap(env: Env) -> (i128, i128) {
+        (
+            env.storage()
+                .instance()
+                .get(&soroban_sdk::symbol_short!("amount"))
+                .unwrap_or(0),
+            env.storage()
+                .instance()
+                .get(&soroban_sdk::symbol_short!("min_out"))
+                .unwrap_or(0),
+        )
+    }
+}
+
+#[contract]
+pub struct SixDecimalAsset;
+
+#[contractimpl]
+impl SixDecimalAsset {
+    pub fn decimals(_env: Env) -> u32 {
+        6
     }
 }
 
@@ -1116,6 +1171,19 @@ fn get_fx_health_fresh_quote_is_peg_ok() {
 }
 
 #[test]
+fn get_fx_health_fresh_quote_without_recorded_peg_is_peg_ok() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    let health = s.w.contract.get_fx_health();
+
+    assert!(!health.stale);
+    assert_eq!(health.last_rate, FRESH_PRICE);
+    assert_eq!(health.last_timestamp, s.w.now());
+    assert_eq!(health.divergence_bps, 0);
+    assert!(health.in_collar);
+    assert!(health.peg_ok);
+}
+
+#[test]
 fn get_fx_health_stale_quote_is_not_peg_ok() {
     let s = oracle_world(MAX_AGE, DENOMINATED);
     s.w.advance(MAX_AGE + 1);
@@ -1283,6 +1351,17 @@ fn set_router_config(s: &OracleWorld, router: &Address, payout_asset: &Address) 
     });
 }
 
+fn oracle_event_emitted(s: &OracleWorld, event: impl soroban_sdk::Event) -> bool {
+    let want = event.to_xdr(&s.w.env, &s.w.contract.address);
+    s.w.env
+        .events()
+        .all()
+        .filter_by_contract(&s.w.contract.address)
+        .events()
+        .iter()
+        .any(|e| e == &want)
+}
+
 #[test]
 fn settle_with_options_rejects_invalid_slippage_without_settling() {
     let s = oracle_world(MAX_AGE, DENOMINATED);
@@ -1307,6 +1386,13 @@ fn settle_with_options_falls_back_when_router_is_not_configured() {
 
     s.w.contract
         .settle_with_options(&Some(payout_asset), &Some(100));
+    assert!(oracle_event_emitted(
+        &s,
+        SwapFellBackToToken {
+            coop_payment: 575_000,
+            reason: soroban_sdk::symbol_short!("router"),
+        },
+    ));
     assert_eq!(s.w.status(), Status::Settled);
 }
 
@@ -1319,9 +1405,41 @@ fn settle_with_options_executes_swap_and_refunds_buyer() {
     let router = s.w.env.register(SuccessfulRouter, ());
     set_router_config(&s, &router, &payout_asset);
 
-    s.w.contract
-        .settle_with_options(&Some(payout_asset), &Some(10_000));
+    assert_eq!(
+        s.w.contract
+            .try_settle_with_options(&Some(payout_asset.clone()), &Some(10_000)),
+        Ok(Ok(()))
+    );
     assert_eq!(s.w.status(), Status::Settled);
+}
+
+#[test]
+fn settle_swap_uses_scaled_min_out_and_accepts_exact_threshold() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.contract.resolve_fx_shortfall();
+    let payout_asset = s.w.env.register(SixDecimalAsset, ());
+    let router = s.w.env.register(RecordingRouter, ());
+    set_router_config(&s, &router, &payout_asset);
+    let router_client = RecordingRouterClient::new(&s.w.env, &router);
+
+    s.w.contract
+        .settle_with_options(&Some(payout_asset.clone()), &Some(100));
+
+    assert!(oracle_event_emitted(
+        &s,
+        SwapExecuted {
+            to: s.w.cooperative.clone(),
+            amount_in: 575_000,
+            amount_out: 99_618,
+            payout_asset,
+        },
+    ));
+    assert_eq!(
+        router_client.last_swap(),
+        (575_000, 99_618),
+        "the quote, oracle scale, token scale, and slippage must all affect min_out"
+    );
 }
 
 #[test]
@@ -1335,6 +1453,54 @@ fn settle_with_options_falls_back_on_slippage() {
 
     s.w.contract
         .settle_with_options(&Some(payout_asset), &Some(0));
+    assert!(oracle_event_emitted(
+        &s,
+        SwapFellBackToToken {
+            coop_payment: 575_000,
+            reason: soroban_sdk::symbol_short!("slippage"),
+        },
+    ));
+    assert_eq!(s.w.status(), Status::Settled);
+}
+
+#[test]
+fn settle_with_options_falls_back_when_router_payout_asset_does_not_match() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_delivered();
+    s.w.contract.resolve_fx_shortfall();
+    let configured_asset = create_payout_asset(&s);
+    let requested_asset = create_payout_asset(&s);
+    let router = s.w.env.register(RecordingRouter, ());
+    set_router_config(&s, &router, &configured_asset);
+
+    s.w.contract
+        .settle_with_options(&Some(requested_asset), &Some(100));
+
+    assert!(oracle_event_emitted(
+        &s,
+        SwapFellBackToToken {
+            coop_payment: 575_000,
+            reason: soroban_sdk::symbol_short!("router"),
+        },
+    ));
+    assert_eq!(s.w.status(), Status::Settled);
+}
+
+#[test]
+fn settle_with_options_skips_swap_when_cooperative_is_owed_zero() {
+    let s = oracle_world(MAX_AGE, DENOMINATED);
+    s.w.drive_to_remainder_funded();
+    s.w.contract.confirm_delivery(&0, &0);
+    s.w.contract.resolve_fx_shortfall();
+    let payout_asset = create_payout_asset(&s);
+    let router = s.w.env.register(RecordingRouter, ());
+    set_router_config(&s, &router, &payout_asset);
+    let router_client = RecordingRouterClient::new(&s.w.env, &router);
+
+    s.w.contract
+        .settle_with_options(&Some(payout_asset), &Some(100));
+
+    assert_eq!(router_client.call_count(), 0);
     assert_eq!(s.w.status(), Status::Settled);
 }
 
@@ -1349,17 +1515,35 @@ fn settle_with_options_uses_agreed_fallback_rate() {
     let hash = BytesN::<32>::from_array(&s.w.env, &[77u8; 32]);
     s.w.contract.agree_fallback_rate(&FRESH_PRICE, &hash);
 
-    s.oracle().set_quote(&FRESH_PRICE, &s.w.now());
+    s.oracle().set_quote(&(FRESH_PRICE * 110 / 100), &s.w.now());
     s.w.contract.resolve_fx_shortfall();
-    s.oracle().blackout();
+    s.oracle().set_quote(&(FRESH_PRICE * 110 / 100), &s.w.now());
 
     let payout_asset = create_payout_asset(&s);
-    let router = s.w.env.register(SuccessfulRouter, ());
+    let router = s.w.env.register(RecordingRouter, ());
     set_router_config(&s, &router, &payout_asset);
+    let router_client = RecordingRouterClient::new(&s.w.env, &router);
 
     s.w.contract
-        .settle_with_options(&Some(payout_asset), &Some(10_000));
-    assert_eq!(s.w.status(), Status::Settled);
+        .settle_with_options(&Some(payout_asset.clone()), &Some(100));
+
+    assert!(oracle_event_emitted(
+        &s,
+        FallbackRateUsed {
+            rate: FRESH_PRICE,
+            to: s.w.cooperative.clone(),
+            amount: 575_000,
+        },
+    ));
+    assert_eq!(router_client.last_swap(), (575_000, 996_187));
+    let fallback = s.w.env.as_contract(&s.w.contract.address, || {
+        s.w.env
+            .storage()
+            .instance()
+            .get::<_, FallbackRate>(&DataKey::FallbackRate)
+            .unwrap()
+    });
+    assert!(fallback.used);
 }
 
 #[test]
@@ -1373,6 +1557,13 @@ fn settle_with_options_falls_back_when_router_call_fails() {
 
     s.w.contract
         .settle_with_options(&Some(payout_asset), &Some(100));
+    assert!(oracle_event_emitted(
+        &s,
+        SwapFellBackToToken {
+            coop_payment: 575_000,
+            reason: soroban_sdk::symbol_short!("router"),
+        },
+    ));
     assert_eq!(s.w.status(), Status::Settled);
 }
 
