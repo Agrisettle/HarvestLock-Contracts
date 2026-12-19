@@ -1439,9 +1439,66 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — the attached parametric cover, if any.*
 
+----
+
+### 80. `agree_fallback_rate`
+
+```json
+{
+  "name": "agree_fallback_rate",
+  "args": [
+    { "name": "rate", "type": "i128" },
+    { "name": "source_ref_hash", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "OracleNotConfigured", "FallbackGraceNotPassed", "FreshOracleAvailable", "FallbackRateAlreadySet", "InvalidBps"],
+  "state_transition": null,
+  "auth_requirement": "buyer_cooperative_and_warehouse_operator"
+}
+```
+
+*Delivered-only, three-party manual fallback agreement. The parties may set a positive, nonzero-reference fallback rate only after the stale-oracle grace window strictly passes and only while no fresh oracle quote is available.*
+
 ---
 
-### 80. `configure_arbiter_panel`
+### 81. `get_fx_health`
+
+```json
+{
+  "name": "get_fx_health",
+  "args": [],
+  "returns": "Result<FxHealth, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required; reports live oracle freshness, divergence from the delivery-attested peg, collar membership, and overall peg health.*
+
+---
+
+### 82. `settle_with_options`
+
+```json
+{
+  "name": "settle_with_options",
+  "args": [
+    { "name": "payout_asset", "type": "Option<Address>" },
+    { "name": "max_slippage_bps", "type": "Option<u32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "InvalidSlippageBps", "SwapNotConfigured"],
+  "state_transition": { "from": "Delivered", "to": "Settled" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless settlement with an optional payout asset and slippage bound.*
+
+---
+
+### 83. `configure_arbiter_panel`
 
 ```json
 {
@@ -1460,7 +1517,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 81. `get_panel_config`
+### 84. `get_panel_config`
 
 ```json
 {
@@ -1477,7 +1534,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 82. `get_panel_state`
+### 85. `get_panel_state`
 
 ```json
 {
@@ -1494,7 +1551,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 83. `commit_panel_vote`
+### 86. `commit_panel_vote`
 
 ```json
 {
@@ -1514,7 +1571,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 84. `reveal_panel_vote`
+### 87. `reveal_panel_vote`
 
 ```json
 {
@@ -1535,7 +1592,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 85. `tally_panel`
+### 88. `tally_panel`
 
 ```json
 {
@@ -1552,7 +1609,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 86. `add_tranche`
+### 89. `add_tranche`
 
 ```json
 {
@@ -1570,7 +1627,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Adds a consented mid-season advance tranche (#440) while the commitment is active (`Locked` through `ReadyForDelivery`) and under `MAX_TRANCHES`. Requires both buyer and cooperative auth. Transfers `bps * total_amount / 10_000` from the buyer into escrow in the same call, opens the tranche's claim window immediately, and returns its 1-based index (3, 4, ...). Emits `TrancheAdded`.*
 
-### 87. `claim_advance`
+### 90. `claim_advance`
 
 ```json
 {
@@ -1587,7 +1644,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Cooperative claims any advance tranche by its 1-based index (1/2 fixed, 3+ added by `add_tranche`), within the inclusive deadline boundary. Requires cooperative auth.*
 
-### 88. `reclaim_advance`
+### 91. `reclaim_advance`
 
 ```json
 {
@@ -1604,7 +1661,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Buyer reclaims any advance tranche by its 1-based index after its claim window has passed unclaimed (strictly after the deadline). Requires buyer auth.*
 
-### 89. `configure_depeg_breaker`
+### 92. `configure_depeg_breaker`
 
 ```json
 {
@@ -1621,7 +1678,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *One-time, `Draft`-only agreement of the depeg circuit breaker (#417, PRD §16.3): the oracle feed for the settlement token (exactly one of `price_asset` / `stellar_asset`), `peg_price`, `depeg_threshold_bps` (`1..=10_000`), `max_hold_secs` (`1..=MAX_PEG_HOLD_SECS`) and the loss-allocation rule `buyer_loss_share_bps` (`0..=10_000`). Requires buyer and cooperative auth. Emits `DepegBreakerConfigured`. See `docs/fx.md` §"Depeg circuit breaker".*
 
-### 90. `get_depeg_config`
+### 93. `get_depeg_config`
 
 ```json
 {
@@ -1636,7 +1693,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Read-only view of the agreed depeg circuit breaker, if any (#417). No auth required.*
 
-### 91. `get_peg_hold`
+### 94. `get_peg_hold`
 
 ```json
 {
@@ -1651,7 +1708,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Read-only view of the commitment's peg hold, if `check_peg` ever opened one (#417): `started_at`, `expires_at`, the last off-peg `observed_price`, and whether it is still `active`. No auth required.*
 
-### 92. `check_peg`
+### 95. `check_peg`
 
 ```json
 {
@@ -1668,14 +1725,153 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
+### 96. `set_member_registry`
+
+```json
+{
+  "name": "set_member_registry",
+  "args": [{ "name": "registry", "type": "Address" }],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "MemberRegistryAlreadySet"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*One-time, `Draft`-only member-uniqueness registry configuration.*
+
+---
+
+### 97. `get_member_registry`
+
+```json
+{"name":"get_member_registry","args":[],"returns":"Result<Option<Address>, Error>","errors":["NotInitialized"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only view of the configured member registry.*
+
+---
+
+### 98. `consent_multi_commitment`
+
+```json
+{
+  "name": "consent_multi_commitment",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "other", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "MemberRegistryNotSet"],
+  "state_transition": null,
+  "auth_requirement": "cooperative"
+}
+```
+
+*Cooperative consent for legitimate multi-commitment membership.*
+
+---
+
+### 99. `release_members`
+
+```json
+{"name":"release_members","args":[{"name":"offset","type":"u32"},{"name":"limit","type":"u32"}],"returns":"Result<u32, Error>","errors":["NotInitialized","MemberReleaseNotTerminal","MemberRegistryNotSet"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Permissionless cleanup of registry slots held by terminal commitments.*
+
+---
+
+### 100. `set_allocation_root`
+
+```json
+{"name":"set_allocation_root","args":[{"name":"root","type":"BytesN<32>"}],"returns":"Result<(), Error>","errors":["NotInitialized","InvalidState","AllocationRootAlreadySet","AllocationNotSet"],"state_transition":null,"auth_requirement":"cooperative"}
+```
+
+*Cooperative-gated, `Draft`-only member allocation root.*
+
+---
+
+### 101. `get_allocation_root`
+
+```json
+{"name":"get_allocation_root","args":[],"returns":"Result<Option<AllocationCommitment>, Error>","errors":["NotInitialized"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only view of the allocation commitment root.*
+
+---
+
+### 102. `get_member_pool`
+
+```json
+{"name":"get_member_pool","args":[],"returns":"Result<Option<MemberPool>, Error>","errors":["NotInitialized"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only view of the funded member pool.*
+
+---
+
+### 103. `has_claimed`
+
+```json
+{"name":"has_claimed","args":[{"name":"member_hash","type":"BytesN<32>"}],"returns":"bool","errors":[],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only marker for whether a member has claimed.*
+
+---
+
+### 104. `quote_share`
+
+```json
+{"name":"quote_share","args":[{"name":"share_bps","type":"u32"}],"returns":"Result<i128, Error>","errors":["NotInitialized"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Read-only quote of a member share.*
+
+---
+
+### 105. `claim_share`
+
+```json
+{
+  "name": "claim_share",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "share_bps", "type": "u32" },
+    { "name": "wallet", "type": "Address" },
+    { "name": "proof", "type": "Vec<BytesN<32>>" }
+  ],
+  "returns": "Result<i128, Error>",
+  "errors": ["NotInitialized", "InvalidState", "AllocationRootNotSet", "MemberAlreadyClaimed", "InvalidProof"],
+  "state_transition": null,
+  "auth_requirement": "member_wallet"
+}
+```
+
+*Authenticated member claim against the allocation Merkle proof.*
+
+---
+
+### 106. `sweep_member_pool`
+
+```json
+{"name":"sweep_member_pool","args":[],"returns":"Result<i128, Error>","errors":["NotInitialized","InvalidState","AllocationRootNotSet","ClaimWindowOpen","ClaimWindowClosed"],"state_transition":null,"auth_requirement":"permissionless"}
+```
+
+*Settles the remaining member pool after the claim window closes.*
+
+---
+
 ## Summary
 
-| Total Methods | 92 public methods |
+| Total Methods | 106 public methods |
 |---|---|
-| Auth-gated | 46 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 46 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
-| Error variants | 105 distinct `Error` variants across all methods |
+| Auth-gated | 51 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 55 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 30 methods declare a `state_transition`, 25 are read-only views |
+| Error variants | 119 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
