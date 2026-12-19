@@ -1,0 +1,34 @@
+{
+  "name": "harvestlock-cli",
+  "version": "0.1.0",
+  "description": "Inspect and act on HarvestLock commitments from the command line.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "harvestlock": "dist/bin.js"
+  },
+  "man": "./man/harvestlock.1",
+  "files": [
+    "dist",
+    "man"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "test:e2e": "tsx --test test/e2e.test.ts",
+    "test:live": "tsx --test test/live.test.ts"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.6.2"
+  }
+}
