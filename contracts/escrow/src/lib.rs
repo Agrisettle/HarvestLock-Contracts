@@ -902,6 +902,35 @@ pub enum Error {
     /// opens member payouts, so a member can no longer be marked departed
     /// after settlement (#381).
     RedistributionFixed = 127,
+    /// `set_member_registry` called when one is already configured (#391).
+    /// The registry is immutable once agreed: repointing it mid-commitment
+    /// would strand every member already registered under the old one.
+    MemberRegistryAlreadySet = 108,
+    /// A member-uniqueness call was made on a commitment with no registry
+    /// configured (#391).
+    MemberRegistryNotSet = 109,
+    /// `set_allocation` was refused because the configured registry reports a
+    /// member as already counted by another live commitment (#391, PRD
+    /// §16.3). The cooperatives can agree an explicit two-party override for
+    /// legitimate multi-crop membership.
+    MemberAlreadyCommitted = 110,
+    /// `release_members` was called before the commitment reached a terminal
+    /// status (#391). A live commitment's members stay counted.
+    MemberReleaseNotTerminal = 111,
+    /// `set_allocation_root` called when one is already set (#388). The root
+    /// is immutable: a root that can change after `lock` is one the buyer
+    /// never agreed to.
+    AllocationRootAlreadySet = 112,
+    /// A Rung 2 claim was made on a commitment with no allocation root (#388).
+    AllocationRootNotSet = 113,
+    /// `claim_share`'s proof does not reconstruct the committed root (#388).
+    InvalidProof = 114,
+    /// This member has already claimed their share (#388).
+    MemberAlreadyClaimed = 115,
+    /// The claim window has closed, or the pool has already been swept (#388).
+    ClaimWindowClosed = 116,
+    /// `sweep_member_pool` called while the claim window is still open (#388).
+    ClaimWindowOpen = 117,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1001,6 +1030,25 @@ pub enum DataKey {
     DepartedMember(BytesN<32>),
     /// `DepartedShares`: the running totals of departed members (#381).
     DepartedShares,
+    /// Optional member-uniqueness registry (`Address`), agreed once in
+    /// `Draft` by buyer + cooperative consent (#391). Absence means this
+    /// commitment makes no cross-contract uniqueness check — Rung 1
+    /// behaviour, unchanged.
+    MemberRegistry,
+    /// Optional `AllocationCommitment` (Rung 2, #388). Absence means this
+    /// commitment settles Rung 1: one lump sum to the cooperative.
+    AllocationRoot,
+    /// The claimable `MemberPool`, present from `settle` until the pool is
+    /// emptied or swept (Rung 2, #388).
+    MemberPool,
+    /// `bool` marker that one member has claimed. One persistent entry per
+    /// claimant, written by the claimant: a bitmap in the instance entry
+    /// would be a hot value every claim rewrites and every call loads.
+    MemberClaimed(BytesN<32>),
+    /// `i128` — what the pool held when `settle` funded it. Each share is a
+    /// fraction of this, not of what is left, so a claim amount does not
+    /// depend on how many others have already claimed.
+    MemberPoolFunded,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -1222,6 +1270,65 @@ pub fn panel_commitment(
     preimage.extend_from_array(&vote.coop_bps.to_be_bytes());
     preimage.extend_from_array(&salt.to_array());
     env.crypto().sha256(&preimage).into()
+}
+
+/// One member's leaf in the allocation commitment (Transparency Ladder Rung 2;
+/// see `docs/transparency-ladder.md` §5).
+///
+/// `sha256(0x00 || member_hash || be32(share_bps) || wallet_xdr)`. The `0x00`
+/// prefix is domain separation against [`allocation_node`]'s `0x01`: without
+/// it a 64-byte leaf preimage could be presented as an interior node, which is
+/// the second-preimage attack every Merkle distribution has to defend against.
+///
+/// Pure helper — no auth required, callable by anyone, so a client can build
+/// the same leaf the contract will.
+pub fn allocation_leaf(
+    env: &Env,
+    member_hash: &BytesN<32>,
+    share_bps: u32,
+    wallet: &Address,
+) -> BytesN<32> {
+    let mut preimage = Bytes::from_slice(env, &[0u8]);
+    preimage.extend_from_array(&member_hash.to_array());
+    preimage.extend_from_array(&share_bps.to_be_bytes());
+    preimage.append(&wallet.to_xdr(env));
+    env.crypto().sha256(&preimage).into()
+}
+
+/// One interior node of the allocation commitment: `sha256(0x01 || lo || hi)`,
+/// where `lo`/`hi` are the two children in ascending byte order.
+///
+/// Pure helper — no auth required.
+///
+/// Hashing the sorted pair is what removes the leaf index from a proof: the
+/// verifier does not need to know whether a sibling was on the left or the
+/// right. See `docs/transparency-ladder.md` §5.
+pub fn allocation_node(env: &Env, a: &BytesN<32>, b: &BytesN<32>) -> BytesN<32> {
+    let (lo, hi) = if a.to_array() <= b.to_array() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let mut preimage = Bytes::from_slice(env, &[1u8]);
+    preimage.extend_from_array(&lo.to_array());
+    preimage.extend_from_array(&hi.to_array());
+    env.crypto().sha256(&preimage).into()
+}
+
+/// Recompute an allocation root from a leaf and its bottom-up sibling path.
+///
+/// Pure helper — no auth required. A client can call this to check a proof
+/// before paying for a transaction that would fail.
+pub fn allocation_root_from_proof(
+    env: &Env,
+    leaf: &BytesN<32>,
+    proof: &Vec<BytesN<32>>,
+) -> BytesN<32> {
+    let mut node = leaf.clone();
+    for sibling in proof.iter() {
+        node = allocation_node(env, &node, &sibling);
+    }
+    node
 }
 
 /// How already-claimed advances are treated when a commitment is mutually
@@ -2030,6 +2137,94 @@ struct TrancheRef<'a> {
     deadline: &'a mut u64,
     claimed: &'a mut bool,
     expired: &'a mut bool,
+}
+
+/// The member-uniqueness registry's entry points this contract calls (#391).
+///
+/// Declared as a client rather than a dependency for the reason the factory
+/// restates its types: linking the registry crate in would export its entry
+/// points from this contract's WASM as well.
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "MemberRegistryClient")]
+trait MemberRegistry {
+    fn register_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>);
+    fn release_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>) -> u32;
+    fn grant_override(env: Env, commitment: Address, member_hash: BytesN<32>, other: Address);
+}
+
+/// Largest number of members this contract pushes to the registry in one
+/// cross-contract call (#391). Matches the registry's own cap; an allocation
+/// larger than this is registered in several calls within the same
+/// invocation.
+pub const MEMBERS_PER_REGISTRY_CALL: u32 = 100;
+
+/// The cooperative's commitment to its member wallet list (Rung 2, #388 §5).
+///
+/// Set once in `Draft` and immutable after: a root the buyer did not agree to
+/// is a root the cooperative could repoint to its own wallets.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllocationCommitment {
+    /// Merkle root over the sorted member leaves.
+    pub root: BytesN<32>,
+    /// How many leaves the tree has. Recorded so an auditor can tell a
+    /// complete list from a truncated one.
+    pub member_count: u32,
+    /// Sum of the allocation's `share_bps`, copied from the recorded
+    /// allocation so `settle` need not re-read the member list.
+    pub total_share_bps: u32,
+}
+
+/// The part of a settlement the members may claim (Rung 2, #388 §4).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberPool {
+    /// What is left to claim, in settlement-token units.
+    pub remaining: i128,
+    /// Ledger timestamp after which unclaimed shares may be swept to the
+    /// cooperative. `settle` sets it to `now + claim_window_secs`.
+    pub claim_deadline: u64,
+    /// How many members have claimed so far, for the sweep event's count.
+    pub claimed_count: u32,
+}
+
+/// Emitted when the cooperative commits to its member wallet list (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllocationRootSet {
+    pub root: BytesN<32>,
+    pub member_count: u32,
+    pub total_share_bps: u32,
+}
+
+/// Emitted by `settle` when a Rung 2 commitment holds back a member pool.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberPoolFundedEvent {
+    pub amount: i128,
+    pub total_share_bps: u32,
+    pub claim_deadline: u64,
+}
+
+/// Emitted when a member pulls their share (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShareClaimed {
+    #[topic]
+    pub member_hash: BytesN<32>,
+    #[topic]
+    pub wallet: Address,
+    pub amount: i128,
+    pub pool_remaining: i128,
+}
+
+/// Emitted when unclaimed shares go to the cooperative after the window
+/// closes (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberPoolSwept {
+    pub amount: i128,
+    pub unclaimed_members: u32,
 }
 
 /// On-chain state for a single escrow commitment instance.
@@ -3789,6 +3984,12 @@ enum Method {
     ClaimMemberPayout,
     MarkMemberDeparted,
     SweepUnclaimedMemberShares,
+    /// #391: agree the member-uniqueness registry. `Draft` only, like every
+    /// other configuration the two parties settle before funds move.
+    SetMemberRegistry,
+    /// #388: commit to the member wallet list (Rung 2). `Draft` only, for the
+    /// same reason `set_allocation` is.
+    SetAllocationRoot,
     SetCover,
     Lock,
     ExpireDraft,
@@ -3865,6 +4066,8 @@ impl Method {
             | Method::ConfigureArbitration
             | Method::ConfigureArbiterPanel
             | Method::ConfigureYield
+            | Method::SetMemberRegistry
+            | Method::SetAllocationRoot
             | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable | Method::BindMemberWallet => {
                 Some(DRAFT_THROUGH_DELIVERED)
@@ -5021,6 +5224,14 @@ impl EscrowContract {
         let mut totals = Self::departed_shares(&env);
         totals.members += 1;
         totals.share_bps = totals.share_bps.saturating_add(share_bps);
+        // #391: with a registry configured, every member is claimed against
+        // it before the allocation is stored. A member already counted by
+        // another live commitment aborts the whole call — PRD §16.3's
+        // cross-contract uniqueness check — so the allocation is never
+        // recorded in a state the registry disagrees with.
+        Self::register_allocation_members(&env, &members)?;
+
+        let member_count = members.len();
         env.storage()
             .instance()
             .set(&DataKey::DepartedShares, &totals);
@@ -5033,6 +5244,356 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// Commit to the member wallet list so members can claim their own shares
+    /// (Transparency Ladder Rung 2; `docs/transparency-ladder.md` §5).
+    ///
+    /// `root` is the Merkle root over the sorted member leaves, each
+    /// `sha256(0x00 || member_hash || be32(share_bps) || wallet_xdr)` — see
+    /// [`allocation_leaf`]. With a root set, `settle` holds back
+    /// `total_share_bps` of the cooperative payment as a claimable pool and
+    /// each member pulls their share with [`Self::claim_share`]. Without one,
+    /// settlement is unchanged: one lump sum to the cooperative, Rung 1.
+    ///
+    /// Requires `set_allocation` to have run — the root commits to the same
+    /// members, and `total_share_bps` is copied from the recorded allocation
+    /// so `settle` never has to re-read the member list.
+    ///
+    /// `Draft` only, cooperative-gated (it commits the cooperative's own
+    /// membership data, like `set_allocation`), and immutable once set.
+    pub fn set_allocation_root(env: Env, root: BytesN<32>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetAllocationRoot)?;
+        if env.storage().instance().has(&DataKey::AllocationRoot) {
+            return Err(Error::AllocationRootAlreadySet);
+        }
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        c.cooperative.require_auth();
+
+        let mut total_share_bps: u32 = 0;
+        for m in members.iter() {
+            total_share_bps = total_share_bps.saturating_add(m.share_bps);
+        }
+        let commitment = AllocationCommitment {
+            root,
+            member_count: members.len(),
+            total_share_bps,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::AllocationRoot, &commitment);
+        AllocationRootSet {
+            root: commitment.root,
+            member_count: commitment.member_count,
+            total_share_bps,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The committed member wallet list, if `set_allocation_root` has run.
+    ///
+    /// A client building a claim reads this and checks it against the member
+    /// list the API serves, so a wrong or compromised list is detected before
+    /// anything is signed (`docs/transparency-ladder.md` §12).
+    ///
+    /// No auth required — read-only view.
+    pub fn get_allocation_root(env: Env) -> Result<Option<AllocationCommitment>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::AllocationRoot))
+    }
+
+    /// The claimable member pool, if settlement has funded one.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_member_pool(env: Env) -> Result<Option<MemberPool>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::MemberPool))
+    }
+
+    /// Whether this member has already claimed.
+    ///
+    /// No auth required — read-only view.
+    pub fn has_claimed(env: Env, member_hash: BytesN<32>) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::MemberClaimed(member_hash))
+    }
+
+    /// What this member's share of the funded pool comes to, without claiming
+    /// it (`docs/transparency-ladder.md` §7).
+    ///
+    /// Returns 0 when no pool is funded. Note this is the share of the pool as
+    /// funded at settlement, so it does not change as others claim.
+    ///
+    /// No auth required — read-only view.
+    pub fn quote_share(env: Env, share_bps: u32) -> Result<i128, Error> {
+        let _ = Self::load(&env)?;
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return Ok(0);
+        };
+        let Some(funded) = env
+            .storage()
+            .instance()
+            .get::<_, i128>(&DataKey::MemberPoolFunded)
+        else {
+            return Ok(0);
+        };
+        Ok(Self::share_of(
+            funded,
+            share_bps,
+            commitment.total_share_bps,
+        ))
+    }
+
+    /// Claim one member's share of the settled pool (Rung 2).
+    ///
+    /// `proof` is the bottom-up sibling path for this member's leaf. The
+    /// contract rebuilds the leaf from the arguments, recomputes the root and
+    /// refuses anything that does not match the committed one — so the claim
+    /// is checkable by anyone against the cooperative's published list, and a
+    /// member cannot claim more than the share the buyer agreed to.
+    ///
+    /// Auth: `wallet`, the address in the leaf. A correct proof signed by
+    /// anyone else is refused: the wallet is part of what the root commits to.
+    ///
+    /// Returns the amount transferred.
+    pub fn claim_share(
+        env: Env,
+        member_hash: BytesN<32>,
+        share_bps: u32,
+        wallet: Address,
+        proof: Vec<BytesN<32>>,
+    ) -> Result<i128, Error> {
+        let c = Self::load(&env)?;
+        if c.status != Status::Settled {
+            return Err(Error::InvalidState);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        // Authorized before any storage is touched, so a wrong signer is
+        // refused without the contract doing the proof work.
+        wallet.require_auth();
+
+        let leaf = allocation_leaf(&env, &member_hash, share_bps, &wallet);
+        if allocation_root_from_proof(&env, &leaf, &proof) != commitment.root {
+            return Err(Error::InvalidProof);
+        }
+        let claimed_key = DataKey::MemberClaimed(member_hash.clone());
+        if env.storage().persistent().has(&claimed_key) {
+            return Err(Error::MemberAlreadyClaimed);
+        }
+        let mut pool: MemberPool = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPool)
+            .ok_or(Error::ClaimWindowClosed)?;
+        if env.ledger().timestamp() > pool.claim_deadline {
+            return Err(Error::ClaimWindowClosed);
+        }
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(pool.remaining);
+        let amount = Self::share_of(funded, share_bps, commitment.total_share_bps);
+        // Floored arithmetic guarantees the pool covers every share (§7), so
+        // this is belt and braces rather than a reachable branch.
+        let amount = if amount > pool.remaining {
+            pool.remaining
+        } else {
+            amount
+        };
+
+        // Effects before interaction, as everywhere else in this contract.
+        env.storage().persistent().set(&claimed_key, &true);
+        let max_ttl = env.storage().max_ttl();
+        env.storage()
+            .persistent()
+            .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+        pool.remaining -= amount;
+        pool.claimed_count = pool.claimed_count.saturating_add(1);
+        let remaining = pool.remaining;
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &wallet,
+                &amount,
+            );
+        }
+        ShareClaimed {
+            member_hash,
+            wallet,
+            amount,
+            pool_remaining: remaining,
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    /// Pay whatever members never claimed to the cooperative, once the claim
+    /// window has closed (`docs/transparency-ladder.md` §8).
+    ///
+    /// Permissionless: the recipient is fixed and anyone may finish the
+    /// commitment's accounting. The cooperative then owes those members off
+    /// chain — Rung 1, correctly, for the members the ladder could not reach.
+    ///
+    /// Returns the amount swept.
+    pub fn sweep_member_pool(env: Env) -> Result<i128, Error> {
+        let c = Self::load(&env)?;
+        if c.status != Status::Settled {
+            return Err(Error::InvalidState);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        let pool: MemberPool = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPool)
+            .ok_or(Error::ClaimWindowClosed)?;
+        if env.ledger().timestamp() <= pool.claim_deadline {
+            return Err(Error::ClaimWindowOpen);
+        }
+        let amount = pool.remaining;
+        env.storage().instance().remove(&DataKey::MemberPool);
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &c.cooperative,
+                &amount,
+            );
+        }
+        MemberPoolSwept {
+            amount,
+            unclaimed_members: commitment.member_count.saturating_sub(pool.claimed_count),
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    /// Agree the member-uniqueness registry this commitment reports to
+    /// (#391, PRD §16.3).
+    ///
+    /// With a registry configured, `set_allocation` registers every member
+    /// against it and is refused if any of them is already counted by another
+    /// live commitment — the cross-contract uniqueness check PRD §16.3 asks
+    /// for. Without one, nothing changes: the allocation is recorded exactly
+    /// as before, which is the Rung 1 behaviour every existing commitment has.
+    ///
+    /// `Draft` only, buyer + cooperative consent, and immutable once set:
+    /// repointing it mid-commitment would strand every member already
+    /// registered under the old registry.
+    pub fn set_member_registry(env: Env, registry: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetMemberRegistry)?;
+        if env.storage().instance().has(&DataKey::MemberRegistry) {
+            return Err(Error::MemberRegistryAlreadySet);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        env.storage()
+            .instance()
+            .set(&DataKey::MemberRegistry, &registry);
+        Ok(())
+    }
+
+    /// The configured member-uniqueness registry, if any (#391).
+    ///
+    /// No auth required — read-only view.
+    pub fn get_member_registry(env: Env) -> Result<Option<Address>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::MemberRegistry))
+    }
+
+    /// Consent, on this commitment's behalf, to one member being counted by
+    /// both this commitment and `other` at once (#391).
+    ///
+    /// This is half of the two-party override for legitimate multi-crop
+    /// membership — a farmer in a maize cooperative and a separate cassava
+    /// cooperative is not double-counting anything. The member is only
+    /// admitted to the second commitment once `other` has granted the matching
+    /// half, so neither cooperative can unilaterally admit a member the other
+    /// is already counting.
+    ///
+    /// Cooperative-gated: the membership data is the cooperative's own, the
+    /// same party `set_allocation` is gated on.
+    pub fn consent_multi_commitment(
+        env: Env,
+        member_hash: BytesN<32>,
+        other: Address,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        let registry: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberRegistry)
+            .ok_or(Error::MemberRegistryNotSet)?;
+        c.cooperative.require_auth();
+        MemberRegistryClient::new(&env, &registry).grant_override(
+            &env.current_contract_address(),
+            &member_hash,
+            &other,
+        );
+        Ok(())
+    }
+
+    /// Release a page of this commitment's members from the registry once the
+    /// commitment has reached a terminal status (#391).
+    ///
+    /// Permissionless: a finished commitment has no interest left to protect,
+    /// and the entries are pure storage rent once it can never count a member
+    /// again. Paged because an allocation may hold up to
+    /// `MAX_ALLOCATION_MEMBERS` members and each release is a ledger write —
+    /// releasing all of them inside `settle` would put settlement one
+    /// allocation-size change away from exceeding the per-transaction write
+    /// limit, for bookkeeping that does not affect settlement at all.
+    ///
+    /// Returns how many entries this page actually removed. Re-running a page
+    /// is harmless and returns 0, so a crank needs no cursor of its own.
+    ///
+    /// Note that a missed release is not a stuck member: the registry treats a
+    /// slot held by a terminal commitment as free and lets the next
+    /// commitment take it over. This reclaims storage; it does not guard
+    /// correctness.
+    pub fn release_members(env: Env, offset: u32, limit: u32) -> Result<u32, Error> {
+        let c = Self::load(&env)?;
+        if !Self::status_is_terminal(&c.status) {
+            return Err(Error::MemberReleaseNotTerminal);
+        }
+        let registry: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberRegistry)
+            .ok_or(Error::MemberRegistryNotSet)?;
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        let page = Self::member_hash_page(&env, &members, offset, limit);
+        if page.is_empty() {
+            return Ok(0);
+        }
+        Ok(MemberRegistryClient::new(&env, &registry)
+            .release_many(&env.current_contract_address(), &page))
+    }
+
+    /// The recorded allocation ledger, if `set_allocation` has run.
+    ///
     /// No auth required — read-only view, callable by anyone.
     ///
     /// The member's departure record (#381), if they were marked departed.
@@ -6148,6 +6709,11 @@ impl EscrowContract {
         // #378: in a direct-payout rung, members' shares stay in the contract
         // for `claim_member_payout`; the cooperative is paid the rest now.
         let coop_payment = Self::open_member_payouts(&env, coop_payment);
+        // #388 Rung 2: with an allocation root committed, the members' part of
+        // the cooperative's payment stays in the contract for them to claim.
+        // Without one this returns `coop_payment` untouched — Rung 1, which is
+        // every commitment that has not opted in.
+        let coop_payment = Self::withhold_member_pool(&env, &c, coop_payment);
 
         Self::disburse(
             &env,
@@ -8921,6 +9487,147 @@ impl EscrowContract {
         }
         .publish(env);
         coop_share - members_reserve
+    /// One member's share of a funded pool: `funded * share_bps /
+    /// total_share_bps`, floored (`docs/transparency-ladder.md` §7).
+    ///
+    /// Dividing by `total_share_bps` rather than 10 000 is deliberate: a
+    /// cooperative that allocated only part of the payout must not also
+    /// dilute its members' shares of the part it did allocate. Flooring
+    /// guarantees the shares never sum above the pool, so the last claimant
+    /// can never find it short.
+    fn share_of(funded: i128, share_bps: u32, total_share_bps: u32) -> i128 {
+        if total_share_bps == 0 || share_bps == 0 || funded <= 0 {
+            return 0;
+        }
+        let capped = if share_bps > total_share_bps {
+            total_share_bps
+        } else {
+            share_bps
+        };
+        funded * capped as i128 / total_share_bps as i128
+    }
+
+    /// Hold back the members' part of a settlement, when a Rung 2 allocation
+    /// root is committed (#388). Returns what is left for the cooperative.
+    ///
+    /// A commitment with no root gets its payment back unchanged, which is
+    /// what keeps Rung 1 byte-for-byte the current behaviour.
+    fn withhold_member_pool(env: &Env, c: &Commitment, coop_payment: i128) -> i128 {
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return coop_payment;
+        };
+        if coop_payment <= 0 || commitment.total_share_bps == 0 {
+            return coop_payment;
+        }
+        let pool = coop_payment * commitment.total_share_bps as i128 / 10_000;
+        if pool <= 0 {
+            return coop_payment;
+        }
+        let claim_deadline = env.ledger().timestamp().saturating_add(c.claim_window_secs);
+        env.storage()
+            .instance()
+            .set(&DataKey::MemberPoolFunded, &pool);
+        env.storage().instance().set(
+            &DataKey::MemberPool,
+            &MemberPool {
+                remaining: pool,
+                claim_deadline,
+                claimed_count: 0,
+            },
+        );
+        MemberPoolFundedEvent {
+            amount: pool,
+            total_share_bps: commitment.total_share_bps,
+            claim_deadline,
+        }
+        .publish(env);
+        coop_payment - pool
+    }
+
+    /// Whether a status is terminal: no further state-changing call is
+    /// accepted from it (#391).
+    fn status_is_terminal(status: &Status) -> bool {
+        matches!(
+            status,
+            Status::Settled
+                | Status::Cancelled
+                | Status::Defaulted
+                | Status::Forfeited
+                | Status::SettledBySplit
+        )
+    }
+
+    /// Claim every member of `members` against the configured registry
+    /// (#391). A no-op when no registry is configured.
+    ///
+    /// Sent in pages of [`MEMBERS_PER_REGISTRY_CALL`] because each member is
+    /// one ledger write in the registry. The registry rejects the whole page
+    /// on the first conflict and the host rolls this invocation back with it,
+    /// so a rejected member leaves nothing registered and no allocation
+    /// stored.
+    fn register_allocation_members(
+        env: &Env,
+        members: &Vec<AllocationMember>,
+    ) -> Result<(), Error> {
+        let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::MemberRegistry)
+        else {
+            return Ok(());
+        };
+        let client = MemberRegistryClient::new(env, &registry);
+        let this = env.current_contract_address();
+        let total = members.len();
+        let mut offset = 0u32;
+        while offset < total {
+            let page = Self::member_hash_page(env, members, offset, MEMBERS_PER_REGISTRY_CALL);
+            if page.is_empty() {
+                break;
+            }
+            // A conflict comes back as a contract error from the registry;
+            // surface it as this contract's own, so a caller reads one error
+            // enum rather than two.
+            if client
+                .try_register_many(&this, &page)
+                .map_or(true, |inner| inner.is_err())
+            {
+                return Err(Error::MemberAlreadyCommitted);
+            }
+            offset = offset.saturating_add(MEMBERS_PER_REGISTRY_CALL);
+        }
+        Ok(())
+    }
+
+    /// One page of `members`' hashes, clamped to
+    /// [`MEMBERS_PER_REGISTRY_CALL`].
+    fn member_hash_page(
+        env: &Env,
+        members: &Vec<AllocationMember>,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<BytesN<32>> {
+        let mut page = Vec::new(env);
+        let total = members.len();
+        if offset >= total || limit == 0 {
+            return page;
+        }
+        let capped = if limit > MEMBERS_PER_REGISTRY_CALL {
+            MEMBERS_PER_REGISTRY_CALL
+        } else {
+            limit
+        };
+        let end = total.min(offset.saturating_add(capped));
+        let mut i = offset;
+        while i < end {
+            page.push_back(members.get_unchecked(i).member_hash);
+            i += 1;
+        }
+        page
     }
 
     fn bump_allocation_ttl(env: &Env) {

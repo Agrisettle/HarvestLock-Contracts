@@ -1,0 +1,21 @@
+{
+  "name": "harvestlock-member-claim-example",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runnable example: a HarvestLock member claims their share with a Merkle proof (#389)",
+  "scripts": {
+    "test": "node --test merkle.test.ts",
+    "start": "tsx member-claim.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^16.0.1",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.2"
+  }
+}

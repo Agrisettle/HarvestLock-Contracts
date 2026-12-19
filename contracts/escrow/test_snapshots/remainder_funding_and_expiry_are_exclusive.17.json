@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "8388"
+                        "u64": "65804"
                       }
                     },
                     {
@@ -158,7 +158,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "47203"
+                        "u64": "45374"
                       }
                     },
                     {
@@ -325,7 +325,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 308459519329,
+    "timestamp": 776235901223,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -539,7 +539,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "308459387502"
+                              "u64": "776235857173"
                             }
                           },
                           {
@@ -571,7 +571,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "308459387502"
+                              "u64": "776235857173"
                             }
                           },
                           {
@@ -603,7 +603,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "8388"
+                              "u64": "65804"
                             }
                           },
                           {
@@ -627,7 +627,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "308459379114"
+                              "u64": "776235791369"
                             }
                           },
                           {
@@ -643,7 +643,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "308459579114"
+                              "u64": "776235991369"
                             }
                           },
                           {
@@ -779,7 +779,7 @@
                             }
                           },
                           {
-                            "key": {
+                       "key": {
                               "symbol": "grade_index"
                             },
                             "val": {
@@ -854,9 +854,9 @@
                           {
                             "key": {
                               "symbol": "remainder_deadline"
-                            },
+                            }    },
                             "val": {
-                              "u64": "308459519330"
+                              "u64": "776235901223"
                             }
                           },
                           {
@@ -872,7 +872,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "47203"
+                              "u64": "45374"
                             }
                           },
                           {
@@ -885,7 +885,7 @@
                           },
                           {
                             "key": {
-                              "symbol": "status"
+                        "symbol": "status"
                             },
                             "val": {
                               "vec": [
@@ -967,7 +967,7 @@
                       "bool": true
                     }
                   },
-                  {
+                        {
                     "key": {
                       "symbol": "clawback"
                     },

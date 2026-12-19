@@ -65,6 +65,45 @@ and golden fixtures: [`tools/allocation-merkle`](./tools/allocation-merkle).
 Details: [`docs/allocation-merkle.md`](./docs/allocation-merkle.md),
 [`docs/allocation-rounding.md`](./docs/allocation-rounding.md),
 [`docs/commitment-schema-history.md`](./docs/commitment-schema-history.md#15-next-unreleased--member-payouts-376379-view-schema-4).
+**Transparency Ladder Rung 2: members claim their own shares (#388, #389)** —
+`set_allocation_root` lets the cooperative commit, in `Draft`, to a Merkle root
+over its member wallet list. With a root set, `settle` keeps the members' part
+of the cooperative's payment in the contract and each member pulls their share
+with `claim_share(member_hash, share_bps, wallet, proof)`, authorized by the
+wallet committed in the leaf. `sweep_member_pool` pays whatever nobody claimed
+to the cooperative once the claim window closes. New views
+`get_allocation_root`, `get_member_pool`, `has_claimed` and `quote_share`, new
+events `AllocationRootSet` / `MemberPoolFundedEvent` / `ShareClaimed` /
+`MemberPoolSwept`, and errors 112–117. **Off by default**: a commitment with no
+root settles exactly as before, which is Rung 1 and every commitment already on
+the network. Specified in
+[`docs/transparency-ladder.md`](./docs/transparency-ladder.md) and exercised
+from a wallet by [`examples/ts/member-claim`](./examples/ts/member-claim/README.md).
+Regenerate bindings.
+
+**Cross-contract member uniqueness (#391)** — a new
+`contracts/member-registry` contract maps a member's hashed reference to the
+one live commitment counting them, the check PRD §16.3 asks for. An escrow
+opts in with `set_member_registry` (`Draft`, buyer + cooperative consent); with
+one configured, `set_allocation` claims every member against it and returns
+`MemberAlreadyCommitted` (110) if another live commitment already counts one.
+`consent_multi_commitment` is half of a two-party override for legitimate
+multi-crop membership. The registry treats a slot held by a terminal commitment
+as free, so a missed release can never strand a member;
+`release_members(offset, limit)` reclaims the entries. Errors 108–111. Off by
+default. See
+[`allocation-salt-analysis.md`](./docs/allocation-salt-analysis.md#cross-commitment-stability--reviewed-for-the-uniqueness-registry-391)
+for why the salt must stay stable across commitments.
+
+**Factory deployment index (#390)** — `deploy_and_initialize`, `rollover` and
+`rollover_into` now index each commitment by buyer, cooperative and warehouse
+operator, readable with `commitments_by_buyer` / `_cooperative` / `_operator`
+(paged, capped at `MAX_INDEX_PAGE`) and `*_commitment_count`. The API is no
+longer the only index of what a party has committed to. Measured cost of the
+index is 224,434 CPU instructions and six ledger writes per deployment, recorded
+in [`docs/storage-ttl.md`](./docs/storage-ttl.md#factory-deployment-index-390)
+with its TTL strategy.
+
 
 **Second oracle source and time-weighted FX rate (#419, #420)** —
 `OracleConfig` gains six optional fields. `secondary_oracle` (with
