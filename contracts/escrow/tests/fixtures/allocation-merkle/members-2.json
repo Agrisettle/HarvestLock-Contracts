@@ -1,0 +1,30 @@
+{
+  "format": "harvestlock.allocation.v1",
+  "member_count": 2,
+  "total_share_bps": 10000,
+  "members": [
+    {
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
+      "share_bps": 5000
+    },
+    {
+      "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
+      "share_bps": 5000
+    }
+  ],
+  "root": "7409c1638a4daea27b7b03db2b781b070a83db918ae5854956a437575703b89b",
+  "proofs": [
+    {
+      "index": 0,
+      "proof": [
+        "71f9ed640cb97e22fdecaf25daa56b3f6a54418b323db578c6d3b10f98c89eb8"
+      ]
+    },
+    {
+      "index": 1,
+      "proof": [
+        "dd7e9469cd3d5e021e0c000297ecbfa37d2c78cc78639668858b2a07815599bf"
+      ]
+    }
+  ]
+}

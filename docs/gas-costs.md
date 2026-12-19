@@ -144,7 +144,7 @@ instance, so none of it runs in CI. The hermetic half is
 which runs inside the ordinary `cargo test` job with no network, no funded
 account and no deploy.
 
-It drives **all 34 exported methods** to a state where the call genuinely
+It drives **every exported method** to a state where the call genuinely
 succeeds (a rejected call is a cheaper, different code path), then meters
 exactly one call per method, with `env.cost_estimate().budget()` reset
 immediately before it so scenario setup cannot leak into the figure:
@@ -194,6 +194,47 @@ method also fails the suite until it is added to `PUBLIC_METHODS` and measured;
 removing or renaming one leaves a snapshot entry that has no measurement, which
 fails too. The suite disables Soroban's `test_snapshots/*.json` capture for its
 envs, so this baseline does not add 34 footprint artifacts per run.
+
+### Allocation as a Merkle root vs the stored `Vec` (#376)
+
+Same harness, same 200-member allocation (50 bps each), measured both ways
+(`set_allocation_200` / `claim_member_payout_list_200` against
+`set_allocation_root` / `claim_member_payout` in
+[`budget.snapshot`](../contracts/escrow/budget.snapshot)):
+
+| Operation | `Vec` (`set_allocation`) | Merkle root (`set_allocation_root`) | Root vs `Vec` |
+| --- | ---: | ---: | ---: |
+| commit 200 members — CPU insns | 1,535,410 | 362,495 | −76% |
+| commit 200 members — write bytes | 20,172 | 2,288 | −89% |
+| read the commitment back — CPU insns | 1,591,685 (`get_allocation`) | 266,696 (`get_allocation_root`) | −83% |
+| pay member #0 at settlement — CPU insns | 2,064,558 (whole list loaded) | 884,335 (8-hash proof) | −57% |
+| largest allocation accepted | 200 (`MAX_ALLOCATION_MEMBERS`) | 100,000 (`MAX_ALLOCATION_ROOT_MEMBERS`) | 500× |
+
+How each side scales with the member count *N*:
+
+- **Commit.** The `Vec` write grows linearly (~100 bytes of ledger entry per
+  member) and is capped at 200; the root write is a constant 32-byte hash plus
+  two counters, whatever *N* is — committing 1,000 or 100,000 members costs
+  what committing 200 does.
+- **Claim.** With a `Vec`, every claim loads the whole list to find one
+  member, so each of the *N* claims is O(*N*) and the distribution is
+  O(*N*²) in reads. With a root, a claim hashes one leaf and its RFC 9162
+  audit path: ⌈log₂ *N*⌉ + 1 SHA-256 calls (9 at 200 members, 11 at 1,000,
+  18 at 100,000) and a fixed footprint (the paid-bitmap word, the member's
+  wallet entry, the state record).
+- **What the `Vec` buys.** The member list is readable on chain
+  (`get_allocation`), which a root deliberately is not — only the members
+  claimed so far are revealed, one at a time. That is why `set_allocation`
+  is kept, not deprecated: it remains the simple choice for a small Rung 1
+  cooperative that wants the list on chain. The two are mutually exclusive on
+  one commitment ([allocation-merkle.md](./allocation-merkle.md)).
+
+`settle` itself costs 814,431 CPU insns in a direct rung against 700,377 in
+Rung 1 (+16%): one extra instance write (the `MemberPayouts` state) and the
+`member_payouts_opened` event. The members' transfers move to the
+permissionless `claim_member_payout`, one per member, because pushing 1,000
+transfers from one `settle` call would exceed the per-transaction
+ledger-entry limit (see the next section's limits table).
 
 ---
 

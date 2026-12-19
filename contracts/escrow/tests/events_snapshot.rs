@@ -31,17 +31,18 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
-    BuyerApprovalSet, BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated,
-    CommitmentMeta, CoverSet, DeliveryConfirmed, DepegBreakerConfigured, DepegLossAllocated,
-    DisputeEnded, DisputeEscalated, DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled,
-    DisputeSplitSettled, DraftExpired, EscrowContract, EscrowRolledOver, EvidenceAdded,
-    FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
-    LossBearer, OracleConfigReplaced, PanelRuled, PanelVoteCommitted, PanelVoteRevealed, Payout,
-    PegHoldEntered, PegHoldRecovered, ReceivableAssigned, ReceivableRevoked, RemainderFunded,
-    RulingOutcome, Status, StatusChanged, TrancheAdded, TrancheClaimed, TrancheReclaimed,
-    UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
-    YieldRecipient,
+    AllocationRecorded, AllocationRemainder, AllocationRootCommitted, ArbiterAccepted,
+    ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded, BuyerApprovalSet, BuyerReassigned,
+    CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta, CoverSet,
+    DeliveryConfirmed, DepegBreakerConfigured, DepegLossAllocated, DisputeEnded, DisputeEscalated,
+    DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired,
+    EscrowContract, EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired,
+    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, MemberPaid,
+    MemberPaidViaCooperative, MemberPayoutsOpened, MemberWalletBound, OracleConfigReplaced,
+    PanelRuled, PanelVoteCommitted, PanelVoteRevealed, Payout, PegHoldEntered, PegHoldRecovered,
+    ReceivableAssigned, ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged,
+    TrancheAdded, TrancheClaimed, TrancheReclaimed, UnwindTerms, WithdrawalPending,
+    YieldConfigured, YieldDistributed, YieldLossRealized, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -311,6 +312,57 @@ fn every_event_matches_the_committed_snapshot() {
             AllocationRecorded {
                 member_count: 2,
                 total_share_bps: 10_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            AllocationRootCommitted {
+                root: BytesN::from_array(&env, &[0x5Au8; 32]),
+                member_count: 1_000,
+                total_share_bps: 10_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberWalletBound {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                wallet: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberPayoutsOpened {
+                coop_margin: 35_000,
+                members_pool: 665_003,
+                members_reserve: 664_936,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberPaid {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                wallet: new_party.clone(),
+                amount: 221_645,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberPaidViaCooperative {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                amount: 221_645,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            AllocationRemainder {
+                amount: 1,
+                recipient: new_party.clone(),
             },
         ),
         line(

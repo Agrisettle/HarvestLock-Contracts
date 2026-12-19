@@ -141,6 +141,9 @@ fn oracle_world(denominated_amount: i128) -> World {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -667,6 +670,7 @@ fn push_flag_dispute_pair(w: &World, v: &mut Vec<Action>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     SetAllocation,
+    SetAllocationRoot,
     SetCover,
     Lock,
     Release1,
@@ -722,6 +726,7 @@ impl Call {
     fn name(self) -> &'static str {
         match self {
             Call::SetAllocation => "set_allocation",
+            Call::SetAllocationRoot => "set_allocation_root",
             Call::SetCover => "set_cover",
             Call::Lock => "lock",
             Call::Release1 => "release_advance_1",
@@ -802,6 +807,11 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
                     .try_set_allocation(&Vec::from_array(&w.env, [member])),
             )
         }
+        Call::SetAllocationRoot => outcome(w.contract.try_set_allocation_root(
+            &BytesN::from_array(&w.env, &[8u8; 32]),
+            &1,
+            &10_000,
+        )),
         Call::Lock => outcome(w.contract.try_lock()),
         Call::Release1 => outcome(w.contract.try_release_advance_1()),
         Call::Claim1 => outcome(w.contract.try_claim_advance_1()),
@@ -1024,6 +1034,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 ));
                 v.push_back(act(
                     &w.env,
+                    "set_allocation_root",
+                    AuthParty::Cooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "set_cover",
                     AuthParty::BuyerAndCooperative,
                     none(),
@@ -1049,6 +1065,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             advertised: vec![
                 Call::SetCover,
                 Call::SetAllocation,
+                Call::SetAllocationRoot,
                 Call::ConfigureArbitration,
                 Call::ConfigureYield,
                 Call::ConfigureDepegBreaker,
@@ -1108,6 +1125,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
             absent: vec![
                 absent(Call::SetAllocation, Error::AllocationAlreadySet),
+                absent(Call::SetAllocationRoot, Error::AllocationAlreadySet),
                 absent(Call::Release1, Error::InvalidState),
                 absent(Call::FlagDispute, Error::InvalidState),
             ],
@@ -1120,6 +1138,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v.push_back(act(
                     &w.env,
                     "set_allocation",
+                    AuthParty::Cooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
+                    "set_allocation_root",
                     AuthParty::Cooperative,
                     none(),
                 ));
@@ -1141,6 +1165,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             advertised: vec![
                 Call::SetCover,
                 Call::SetAllocation,
+                Call::SetAllocationRoot,
                 Call::ConfigureArbitration,
                 Call::Cancel,
                 Call::Reassign,
@@ -1171,6 +1196,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
             absent: vec![
                 absent(Call::SetAllocation, Error::InvalidState),
+                absent(Call::SetAllocationRoot, Error::InvalidState),
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::Release2, Error::InvalidState),
                 absent(Call::ReclaimNondelivery, Error::DeliveryDeadlineNotPassed),
@@ -1200,6 +1226,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             absent: vec![
                 absent(Call::ReclaimNondelivery, Error::DeliveryDeadlineNotPassed),
                 absent(Call::SetAllocation, Error::InvalidState),
+                absent(Call::SetAllocationRoot, Error::InvalidState),
                 absent(Call::Claim1, Error::NotYetOpened),
             ],
         },

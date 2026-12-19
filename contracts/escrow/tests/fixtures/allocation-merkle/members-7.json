@@ -1,0 +1,93 @@
+{
+  "format": "harvestlock.allocation.v1",
+  "member_count": 7,
+  "total_share_bps": 10000,
+  "members": [
+    {
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
+      "share_bps": 1429
+    },
+    {
+      "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
+      "share_bps": 1429
+    },
+    {
+      "member_hash": "0940830706f613fbc9dfbf14f21bd7d69470b69316af685dcd44069d3b244997",
+      "share_bps": 1429
+    },
+    {
+      "member_hash": "3677e396e8614ef0b8afbc5f866d76d83adc76bc921d2c1b1b2dcf5bf80baac9",
+      "share_bps": 1429
+    },
+    {
+      "member_hash": "d9d2001a57427b7f8d62d16e9feb656406fc5e2d5d6815be5d7da2ed6ab740cb",
+      "share_bps": 1428
+    },
+    {
+      "member_hash": "282be6885324212e0e91a76db70af0bb7f0c0bdb17cc26330b2b946b714acfbd",
+      "share_bps": 1428
+    },
+    {
+      "member_hash": "90ff98d8ecb969a9fee6590702ed8a55c7d09b80fdbcab003a682e32013d9534",
+      "share_bps": 1428
+    }
+  ],
+  "root": "26d640402085fd1df8ac5cdd0130b657406a0c8b03f8659ebd148494a4ea3a65",
+  "proofs": [
+    {
+      "index": 0,
+      "proof": [
+        "32adacac6f6b6607c03107b62d9504e3587b8ee5abd0fff0449e32598f551e9e",
+        "2579627f92ad9637c9fea3b56f6cf4c3a72f94322a95deb8189f594e95064c75",
+        "8dd5dac13e9a44677bbabd1a077749511608627de9262d0094efd37e9b1e584f"
+      ]
+    },
+    {
+      "index": 1,
+      "proof": [
+        "731fad317627b6a0c72317772d1006b2c400a80476a3f280593d29df00ce142c",
+        "2579627f92ad9637c9fea3b56f6cf4c3a72f94322a95deb8189f594e95064c75",
+        "8dd5dac13e9a44677bbabd1a077749511608627de9262d0094efd37e9b1e584f"
+      ]
+    },
+    {
+      "index": 2,
+      "proof": [
+        "1fa0a9080bef593752848c4477c78fb20c333ccd762a41b2f38e9ef28a20a6dc",
+        "809b54c0f343ab9cce2045bd1f664c00ae28c84ea72d1e9b027a1a8b8e0399d7",
+        "8dd5dac13e9a44677bbabd1a077749511608627de9262d0094efd37e9b1e584f"
+      ]
+    },
+    {
+      "index": 3,
+      "proof": [
+        "f27b0cfaef135d47cb3d08a141aed12e30d897f6fa01f32c2770fa31ba16cd1e",
+        "809b54c0f343ab9cce2045bd1f664c00ae28c84ea72d1e9b027a1a8b8e0399d7",
+        "8dd5dac13e9a44677bbabd1a077749511608627de9262d0094efd37e9b1e584f"
+      ]
+    },
+    {
+      "index": 4,
+      "proof": [
+        "3aea523d8e600617cb8975fa74e9313d23cd87bee8ff6d2370c3ee42bf341de9",
+        "886a08b1080f154a044e4d4bf0b8e31c94124adf51d5db50c29ada80efd63794",
+        "0f220560506494e04303ea4dbd8be6c866d1e782d9ee4f02b3d354eb8b41646b"
+      ]
+    },
+    {
+      "index": 5,
+      "proof": [
+        "558fb74603f983d76d1b68d9df9b90f911c58e79b607f8c78f54b0df0b2be16b",
+        "886a08b1080f154a044e4d4bf0b8e31c94124adf51d5db50c29ada80efd63794",
+        "0f220560506494e04303ea4dbd8be6c866d1e782d9ee4f02b3d354eb8b41646b"
+      ]
+    },
+    {
+      "index": 6,
+      "proof": [
+        "13a2bb4ba6c2d02bf8dde775dccd9032ddf5e8d18736396ccd54e130e1aaa017",
+        "0f220560506494e04303ea4dbd8be6c866d1e782d9ee4f02b3d354eb8b41646b"
+      ]
+    }
+  ]
+}

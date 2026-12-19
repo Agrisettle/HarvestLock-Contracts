@@ -94,6 +94,12 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `depeg_loss_allocated` | `AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA==` |
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
 | `allocation_recorded` | `AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA==` |
+| `allocation_root_committed` | `AAAADwAAABlhbGxvY2F0aW9uX3Jvb3RfY29tbWl0dGVkAAAA` |
+| `member_wallet_bound` | `AAAADwAAABNtZW1iZXJfd2FsbGV0X2JvdW5kAA==` |
+| `member_payouts_opened` | `AAAADwAAABVtZW1iZXJfcGF5b3V0c19vcGVuZWQAAAA=` |
+| `member_paid` | `AAAADwAAAAttZW1iZXJfcGFpZAA=` |
+| `member_paid_via_cooperative` | `AAAADwAAABttZW1iZXJfcGFpZF92aWFfY29vcGVyYXRpdmUA` |
+| `allocation_remainder` | `AAAADwAAABRhbGxvY2F0aW9uX3JlbWFpbmRlcg==` |
 | `oracle_config_replaced` | `AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA=` |
 | `dispute_escalated` | `AAAADwAAABFkaXNwdXRlX2VzY2FsYXRlZAAAAA==` |
 | `dispute_ruled` | `AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA` |
@@ -157,6 +163,12 @@ indexed topic you want to narrow.
 | `fx_quote_stale_changed` | `refresh_fx_quote_status` | only when the stale flag actually flips |
 | `delivery_confirmed` | `confirm_delivery` | after the operator's attestation |
 | `allocation_recorded` | `set_allocation` | after the ledger is stored |
+| `allocation_root_committed` | `set_allocation_root` | after the Merkle root is stored (#376) |
+| `member_wallet_bound` | `bind_member_wallet` | after a member's payout wallet is bound or re-bound (#379) |
+| `member_payouts_opened` | `settle` (Rungs 2 and 3) | after the cooperative's margin and unallocated part are paid and the members' reserve is held (#378) |
+| `member_paid` | `claim_member_payout` | after a member's share is paid to their bound wallet (#378) |
+| `member_paid_via_cooperative` | `claim_member_payout` | after an unbound member's share falls back to the cooperative (#378) |
+| `allocation_remainder` | `claim_member_payout` | once, after the last member is paid: the rounding remainder and who received it (#377) |
 | `oracle_config_replaced` | `replace_oracle_config` | after the consented swap |
 | `yield_configured` | `configure_yield` | once in `Draft` (#429) |
 | `yield_distributed` | every terminal path of a yield-configured commitment; `retry_withdrawal` | after yield is paid per `YieldRecipient`, zeros included (#430) |
@@ -240,9 +252,12 @@ shortfall refund).
   | `yield` | terminal paths, `retry_withdrawal` | buyer / cooperative (yield share per `YieldRecipient`, #430) |
   | `adv_claim` | `retry_withdrawal`, later money-moving calls | cooperative (a tranche claim that was queued as pending, #431) |
   | `adv_recl` | `retry_withdrawal`, later money-moving calls | buyer (a tranche reclaim that was queued as pending, #431) |
+  | `member` | `claim_member_payout` | a member's bound wallet (Rungs 2/3, #378) |
+  | `mbr_coop` | `claim_member_payout` | cooperative (an unbound member's share, #378) |
+  | `alloc_rem` | `claim_member_payout` (last member) | cooperative (the rounding remainder, #377) |
 
   Under a receivable assignment (#432) a cooperative leg (`coop_pay`,
-  `spl_coop`, `exp_rem`, `exp_fx`) is split: the lender's part is emitted first
+  `spl_coop`, `exp_rem`, `exp_fx`, `mbr_coop`, `alloc_rem`) is split: the lender's part is emitted first
   with the **same** reason and `to: lender`. A pending payout keeps its
   original reason when it is finally paid by `retry_withdrawal`. Supplies to
   and withdrawals from the pool are visible as the settlement token's own
@@ -408,6 +423,60 @@ shortfall refund).
 - Emitted by `set_allocation`. Aggregate shape only — individual member hashes
   are not in the event.
 - RPC filter (all): `topics: [["AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA=="]]`
+
+### `allocation_root_committed`
+
+- Topics: `[symbol("allocation_root_committed")]`
+- Data: `{ member_count: u32, root: BytesN<32>, total_share_bps: u32 }`
+- Emitted by `set_allocation_root` (#376). The root commits to every member's
+  salted hash and share (encoding in [allocation-merkle.md](./allocation-merkle.md));
+  individual members appear on chain only when their payout is claimed.
+- RPC filter (all): `topics: [["AAAADwAAABlhbGxvY2F0aW9uX3Jvb3RfY29tbWl0dGVkAAAA"]]`
+
+### `member_wallet_bound`
+
+- Topics: `[symbol("member_wallet_bound"), member_hash: BytesN<32> @topic]`
+- Data: `{ wallet: Address }`
+- Emitted by `bind_member_wallet` (#379), on the first binding and on every
+  re-binding. Only the salted member hash and the wallet address — never PII.
+- RPC filter (all): `topics: [["AAAADwAAABNtZW1iZXJfd2FsbGV0X2JvdW5kAA=="]]`
+
+### `member_payouts_opened`
+
+- Topics: `[symbol("member_payouts_opened")]`
+- Data: `{ coop_margin: i128, members_pool: i128, members_reserve: i128 }`
+- Emitted by `settle` in Rungs 2 and 3 (#378). `coop_margin` (always `0` in
+  Rung 2) and `members_pool - members_reserve` (the unallocated share) are
+  paid to the cooperative in the same call, together as the `coop_pay` payout;
+  `members_reserve` stays in escrow for `claim_member_payout`.
+- RPC filter (all): `topics: [["AAAADwAAABVtZW1iZXJfcGF5b3V0c19vcGVuZWQAAAA="]]`
+
+### `member_paid`
+
+- Topics: `[symbol("member_paid"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128, wallet: Address }`
+- Emitted by `claim_member_payout` when the member has a bound wallet (#378).
+  `amount = floor(members_pool × share_bps / 10_000)` (#377).
+- RPC filter (all): `topics: [["AAAADwAAAAttZW1iZXJfcGFpZAA="]]`
+
+### `member_paid_via_cooperative`
+
+- Topics: `[symbol("member_paid_via_cooperative"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128 }`
+- Emitted by `claim_member_payout` when the member has no bound wallet: the
+  share is paid to the cooperative instead (the Rung 3 fallback, and every
+  unbound member in Rung 2).
+- RPC filter (all): `topics: [["AAAADwAAABttZW1iZXJfcGFpZF92aWFfY29vcGVyYXRpdmUA"]]`
+
+### `allocation_remainder`
+
+- Topics: `[symbol("allocation_remainder")]`
+- Data: `{ amount: i128, recipient: Address }`
+- Emitted once by the `claim_member_payout` that pays the last member (#377):
+  the units left by flooring each member's share, paid to `recipient` (the
+  cooperative). Emitted with `amount: 0` too, so every distribution ends with
+  one disclosure. Policy: [allocation-rounding.md](./allocation-rounding.md).
+- RPC filter (all): `topics: [["AAAADwAAABRhbGxvY2F0aW9uX3JlbWFpbmRlcg=="]]`
 
 ### `oracle_config_replaced`
 

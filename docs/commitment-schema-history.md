@@ -567,7 +567,59 @@ once by `initialize`.
 `get_price_index_base`, `claim_all_open_tranches`. `initialize` gains `meta`
 and `price_index_config` arguments.
 
-## 15. Maintaining this file
+## 15. Next unreleased — member payouts (#376–#379), view schema 4
+
+**WASM:** not uploaded yet. Adds to §14's shape; the next upload records its
+hash and version label here and in CHANGELOG.
+
+**`Commitment` — unchanged** (34 fields). The new terms are stored apart from
+it, so `get_commitment` returns the same shape and no old reader breaks.
+
+**`CommitmentTerms` (the `initialize` argument and `CommitmentView.terms`) —
+3 fields added:**
+
+| field | type | meaning |
+| --- | --- | --- |
+| `payout_rung` | `PayoutRung` | PRD §4.9 transparency rung, fixed at `initialize` |
+| `coop_margin_bps` | `u32` | the cooperative's Rung 3 margin, `0..=10_000`; `0` in Rungs 1 and 2 |
+| `wallet_rebind_cooldown_secs` | `u64` | minimum time between two bindings of one member's wallet; `0` = none |
+
+`PayoutRung` is a unit enum (`ScVec([Symbol])` on the wire):
+`Transparent` (Rung 1), `OptInDirect` (Rung 2), `DirectByDefault` (Rung 3).
+
+**Read view:** `CommitmentView` schema version bumped `3` → `4`. A
+commitment initialized without the new terms reads `Transparent`, `0`, `0`
+— the exact behaviour every version-3 commitment has, so a version-3 reader
+loses nothing but the new fields. An `initialize` caller built against the
+version-3 `CommitmentTerms` must add the three fields (Soroban decodes a
+missing non-`Option` key as an error, §0 rule 2).
+
+**New stored types (persistent/instance storage, not `Commitment` fields):**
+
+| key | type | fields | written by |
+| --- | --- | --- | --- |
+| `DataKey::PayoutTerms` | `PayoutTerms` | `payout_rung`, `coop_margin_bps`, `wallet_rebind_cooldown_secs` | `initialize`, only when not Rung 1/0/0 |
+| `DataKey::AllocationRoot` | `AllocationRoot` | `root: BytesN<32>`, `member_count: u32`, `total_share_bps: u32` | `set_allocation_root` |
+| `DataKey::MemberWallet(member_hash)` | `MemberWallet` | `wallet: Address`, `bound_at: u64` | `bind_member_wallet` |
+| `DataKey::MemberPayouts` | `MemberPayouts` | `members_pool`, `members_reserve`, `paid`, `members_paid`, `shares_paid_bps`, `member_count`, `total_share_bps` | `settle` in Rungs 2/3 |
+| `DataKey::MemberPaid(word)` | `u128` | bitmask of paid positions `128·word … 128·word+127` | `claim_member_payout` |
+
+**Error — 9 added:** `InvalidCoopMargin=108`, `DirectPayoutsDisabled=109`,
+`WalletRebindTooSoon=110`, `InvalidMemberWallet=111`,
+`InvalidAllocationProof=112`, `MemberAlreadyPaid=113`,
+`MemberPayoutsNotOpen=114`, `AllocationRequired=115`,
+`YieldWithDirectPayouts=116`.
+
+**Events added (6):** `AllocationRootCommitted`, `MemberWalletBound`,
+`MemberPayoutsOpened`, `MemberPaid`, `MemberPaidViaCooperative`,
+`AllocationRemainder` — see [events.md](./events.md).
+
+**Functions added (6):** `set_allocation_root`, `get_allocation_root`,
+`bind_member_wallet`, `get_member_wallet`, `claim_member_payout`,
+`get_member_payouts`. `PayoutParty` gains `Member`; `AuthParty` gains
+`CooperativeAndMemberWallet` (in `available_actions`).
+
+## 16. Maintaining this file
 
 A new deployment that changes any of these five shapes needs a section here in
 the same PR that adds its CHANGELOG entry: the added fields with types, the new

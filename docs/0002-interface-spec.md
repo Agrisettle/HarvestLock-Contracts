@@ -44,7 +44,7 @@ Each method entry has the following fields:
     { "name": "price_index_config", "type": "Option<PriceIndexConfig>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig"],
+  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig", "InvalidCoopMargin"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -244,8 +244,8 @@ All six fields may be absent on input, which means single source and last price.
   "name": "lock",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "LockAfterDeliveryDeadline", "CoverNotActivated"],
-  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline"],
+  "errors": ["InvalidState", "LockAfterDeliveryDeadline", "CoverNotActivated", "AllocationRequired"],
+  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline", "AllocationRequired"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -801,7 +801,7 @@ The branch-by-branch walkthrough and worked numbers are in
     { "name": "config", "type": "YieldConfig" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["NotInitialized", "InvalidState", "YieldAlreadyConfigured", "InvalidYieldConfig"],
+  "errors": ["NotInitialized", "InvalidState", "YieldAlreadyConfigured", "InvalidYieldConfig", "YieldWithDirectPayouts"],
   "state_transition": null,
   "auth_requirement": "buyer_and_cooperative"
 }
@@ -947,7 +947,7 @@ The branch-by-branch walkthrough and worked numbers are in
 }
 ```
 
-*No auth required — the versioned read model (#256): `schema_version` (currently 3, #456), `status`, `created_at`, `meta` (`CommitmentMeta`), and the `parties` / `terms` / `tranches` / `funding` / `delivery` / `fx` / `dispute` sub-structs. Storage-layout changes to `Commitment` do not change this shape; only a `schema_version` bump does. `fx.configured` distinguishes a commitment with no oracle from one resolved with zero values.*
+*No auth required — the versioned read model (#256): `schema_version` (currently 4, #378), `status`, `created_at`, `meta` (`CommitmentMeta`), and the `parties` / `terms` / `tranches` / `funding` / `delivery` / `fx` / `dispute` sub-structs. Storage-layout changes to `Commitment` do not change this shape; only a `schema_version` bump does. `fx.configured` distinguishes a commitment with no oracle from one resolved with zero values.*
 
 ---
 
@@ -1666,16 +1666,120 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds.*
 
+### 93. `set_allocation_root`
+
+```json
+{
+  "name": "set_allocation_root",
+  "args": [
+    { "name": "root", "type": "BytesN<32>" },
+    { "name": "member_count", "type": "u32" },
+    { "name": "total_share_bps", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "AllocationAlreadySet", "InvalidAllocation", "AllocationTooLarge"],
+  "state_transition": { "from": "Draft", "to": "Draft" },
+  "auth_requirement": "cooperative"
+}
+```
+
+*Commits the member allocation as an RFC 9162 Merkle root over domain-separated leaves (#376; encoding in `docs/allocation-merkle.md`) instead of a stored list. Same rules as `set_allocation`: cooperative auth, `Draft` only, one-time, and mutually exclusive with it. `member_count` is `1..=100_000`, `total_share_bps` at most `10_000`. Emits `AllocationRootCommitted`.*
+
+### 94. `get_allocation_root`
+
+```json
+{
+  "name": "get_allocation_root",
+  "args": [],
+  "returns": "Result<AllocationRoot, Error>",
+  "errors": ["AllocationNotSet"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the committed `AllocationRoot { root, member_count, total_share_bps }` (#376).*
+
+### 95. `bind_member_wallet`
+
+```json
+{
+  "name": "bind_member_wallet",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "wallet", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "DirectPayoutsDisabled", "InvalidMemberWallet", "WalletRebindTooSoon"],
+  "state_transition": null,
+  "auth_requirement": "cooperative_and_member_wallet"
+}
+```
+
+*Binds a salted member hash to the wallet (account or `C...` contract) its direct payouts go to (#379). Requires both `wallet`'s auth and the cooperative's. Allowed from `Draft` through `Delivered` in Rungs 2/3 only. A re-binding needs the same two signatures and `wallet_rebind_cooldown_secs` since the last binding. Stores only the hash, the wallet and the binding time. Emits `MemberWalletBound`.*
+
+### 96. `get_member_wallet`
+
+```json
+{
+  "name": "get_member_wallet",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" }
+  ],
+  "returns": "Option<MemberWallet>",
+  "errors": [],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of a member's bound `MemberWallet { wallet, bound_at }`, or `None` (#379).*
+
+### 97. `claim_member_payout`
+
+```json
+{
+  "name": "claim_member_payout",
+  "args": [
+    { "name": "index", "type": "u32" },
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "share_bps", "type": "u32" },
+    { "name": "proof", "type": "Vec<BytesN<32>>" }
+  ],
+  "returns": "Result<i128, Error>",
+  "errors": ["InvalidState", "MemberPayoutsNotOpen", "InvalidAllocationProof", "MemberAlreadyPaid"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless, once per allocation position, in `Settled` under Rung 2/3 (#376–#378). Verifies the member's leaf against the committed root (or, for a stored list, looks it up by `index` with an empty `proof`) and pays `floor(members_pool × share_bps / 10_000)` to the bound wallet (`MemberPaid`) or, with none, to the cooperative (`MemberPaidViaCooperative`). The call that pays the last member also pays the rounding remainder to the cooperative (`AllocationRemainder`, #377). Returns the member's amount.*
+
+### 98. `get_member_payouts`
+
+```json
+{
+  "name": "get_member_payouts",
+  "args": [],
+  "returns": "Result<MemberPayouts, Error>",
+  "errors": ["MemberPayoutsNotOpen"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — progress of the member distribution opened by `settle` in Rungs 2/3 (#378): pool, reserve, amount and shares paid, members paid of `member_count`.*
+
 ---
 
 ## Summary
 
-| Total Methods | 92 public methods |
+| Total Methods | 98 public methods |
 |---|---|
-| Auth-gated | 46 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender) |
-| Permissionless | 46 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 29 methods declare a `state_transition`, 24 are read-only views |
-| Error variants | 105 distinct `Error` variants across all methods |
+| Auth-gated | 48 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 50 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 30 methods declare a `state_transition`, 27 are read-only views |
+| Error variants | 114 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

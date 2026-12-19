@@ -21,6 +21,28 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Member payouts: Merkle allocation, direct rungs, wallet binding, disclosed
+rounding (#376–#379)** — `CommitmentTerms` gains `payout_rung`
+(`Transparent` | `OptInDirect` | `DirectByDefault`, PRD §4.9 Rungs 1–3),
+`coop_margin_bps` (Rung 3 only, `0..=10_000`) and
+`wallet_rebind_cooldown_secs`, all fixed at `initialize`; the default
+(`Transparent`, `0`, `0`) settles exactly as before. New entry points:
+`set_allocation_root` (cooperative; the allocation as an RFC 9162 Merkle root
+over domain-separated leaves, up to 100,000 members), `bind_member_wallet`
+(member wallet + cooperative, with a re-binding cooldown), permissionless
+`claim_member_payout`, and views `get_allocation_root`, `get_member_wallet`,
+`get_member_payouts`. In Rungs 2/3 `settle` pays the cooperative its margin
+and the unallocated part and reserves the rest; each member's floored share is
+then claimed to their bound wallet or falls back to the cooperative, and the
+rounding remainder goes to the cooperative with an `allocation_remainder`
+event. `set_allocation` is kept. `CommitmentView` schema version 3 → 4. New
+error variants 108–116; six new events. Typed clients and Rust struct
+literals must add the three terms fields. Off-chain reference implementation
+and golden fixtures: [`tools/allocation-merkle`](./tools/allocation-merkle).
+Details: [`docs/allocation-merkle.md`](./docs/allocation-merkle.md),
+[`docs/allocation-rounding.md`](./docs/allocation-rounding.md),
+[`docs/commitment-schema-history.md`](./docs/commitment-schema-history.md#15-next-unreleased--member-payouts-376379-view-schema-4).
+
 **Second oracle source and time-weighted FX rate (#419, #420)** —
 `OracleConfig` gains six optional fields. `secondary_oracle` (with
 `max_divergence_bps` and an optional asset override) adds another SEP-40 source: the rate is the median of both, `OraclePricesDiverged` (106) while they

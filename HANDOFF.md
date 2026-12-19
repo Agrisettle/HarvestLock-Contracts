@@ -1747,3 +1747,47 @@ against a network limit of 131,072, and `main` was already over it: the 129,775 
 bytes, all code sections identical), and that copy is what ran on testnet. Moving
 long `///` text to `//` remains the real fix. `scripts/deploy.sh` and
 `scripts/e2e.sh` still upload the full build.
+
+## Session 2026-12-19 — member payouts: Merkle allocation, Rung 2/3, wallet binding, rounding (#376–#379)
+
+- **#376**: `set_allocation_root(root, member_count, total_share_bps)` commits the
+  allocation as an RFC 9162 Merkle root over domain-separated leaves
+  (`0x00 || "harvestlock.allocation.v1" || member_hash || share_bps_be`), up to
+  100,000 members. Pure code in `contracts/escrow/src/allocation.rs`; spec in
+  `docs/allocation-merkle.md`. `set_allocation` is **kept** (small on-chain-readable
+  lists); the two are mutually exclusive. TS reference implementation in
+  `tools/allocation-merkle`, golden fixtures in
+  `contracts/escrow/tests/fixtures/allocation-merkle/` checked by both languages.
+- **#377**: floor per member, remainder to the cooperative, disclosed by
+  `allocation_remainder` — PRD §16.3's own policy, and the only one computable
+  per claim against a root (Hamilton needs every member's fraction at once).
+  Justification and worked numbers: `docs/allocation-rounding.md`; property
+  tests in `tests/allocation_rounding.rs`.
+- **#378**: `payout_rung` / `coop_margin_bps` in `CommitmentTerms`, fixed at
+  `initialize`; view schema 3 → 4. Rungs 2/3: `settle` pays the cooperative its
+  margin + the unallocated part and reserves the rest; members are paid by
+  permissionless `claim_member_payout`, one per call (pushing 1,000 transfers from
+  `settle` would blow the per-transaction entry limit). Tests:
+  `tests/member_payouts.rs`.
+- **#379**: `bind_member_wallet` needs the wallet's and the cooperative's auth;
+  re-binding the same plus `wallet_rebind_cooldown_secs`. Stores only the salted
+  hash, the wallet and `bound_at`.
+
+Decisions a reviewer may question, deliberately made:
+- Advances stay with the cooperative in every rung; only `settle` routes per
+  member. Other terminal paths (defaults, disputes, splits) still pay the
+  cooperative a lump sum.
+- Routing is fixed at settlement: binding is refused after `Delivered`.
+- A yield strategy is refused in Rungs 2/3 (`YieldWithDirectPayouts`), and a
+  direct rung cannot `lock` without an allocation (`AllocationRequired`).
+- A receivable assignment (#432) applies to the cooperative's legs only
+  (margin, unallocated, unbound members' fallbacks, remainder), never to a
+  member's own payout.
+
+**Size.** Release WASM 267,569 bytes (main at this branch's base: 248,904). With
+`scripts/strip-spec-docs.mjs`: 140,093 (main: 129,384) — **over the 131,072
+network limit** that main was 1,688 bytes under. +7 KB code, +2.5 KB spec types,
++1 KB data. The member-payout surface cannot ship on testnet until the
+contract is slimmed or split (e.g. moving views or the dispute/arbitration
+surface into a companion contract); `wasm_size.baseline` (129,775) was already
+stale on main and is left as is.
