@@ -1,0 +1,14 @@
+{
+  "name": "harvestlock-allocation-merkle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Off-chain reference implementation of the escrow's allocation Merkle tree (#376): builds the root and inclusion proofs a cooperative commits and members claim with.",
+  "scripts": {
+    "test": "node --test \"test/**/*.ts\"",
+    "fixtures": "node src/generate.ts"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

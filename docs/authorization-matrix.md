@@ -18,9 +18,15 @@ full matrix.
 
 ## TL;DR
 
-- 46 public functions, 5 authorization shapes, **zero un-gated
-  fund-moving paths**: 24 auth-gated calls and 22 permissionless calls
-  (9 permissionless state changes + 13 no-auth views).
+- 52 public functions, 5 authorization shapes, **zero un-gated
+  fund-moving paths**: 26 auth-gated calls and 26 permissionless calls
+  (10 permissionless state changes + 16 no-auth views). The member-payout
+  surface (#376–#379) added `set_allocation_root` and `bind_member_wallet`
+  (gated), `claim_member_payout` (permissionless) and three views.
+  The member-lifecycle surface (#380–#382) added `amend_allocation`,
+  `amend_allocation_root` and `mark_member_departed` (gated: buyer and
+  cooperative, plus the member's own wallet for a voluntary departure),
+  `sweep_unclaimed_member_shares` (permissionless) and two views.
 - **Permissionless is deliberate, and safe by construction** — a
   permissionless call can only complete a check the deal already fixed at
   lock-in (a deadline lapsed, both tranches resolved, FX comparison
@@ -45,6 +51,13 @@ calls no `require_auth()` at all.
 | --- | --- | --- |
 | `initialize` | **Buyer only** | §4.5 — the buyer fixes the deal's release conditions at creation; cooperative/operator co-signing creation is not asked for. |
 | `set_allocation` | **Cooperative** | §4.9 Rung 1 — the cooperative authors the member entitlement record. Cooperative-gated, not buyer-consented (it is the cooperative's own membership data). |
+| `set_allocation_root` | **Cooperative** | #376 — the same record as `set_allocation`, committed as a Merkle root; same author, same status window, and mutually exclusive with the stored list. |
+| `bind_member_wallet` | **Member's wallet + cooperative** | #379 — binds a salted `member_hash` to the address its direct payouts go to. The wallet signs so nobody can be named a payee (or have a member's funds routed to them) without their key; the cooperative signs because it vouches that the hash is its member. A re-binding needs both signatures again and `wallet_rebind_cooldown_secs` since the last binding. Refused in Rung 1, after `Delivered`, and for the cooperative's own address or the escrow's. |
+| `claim_member_payout` | **Permissionless** | #378 — pays one member the floor of their share of the pool `settle` already reserved, to the wallet bound before settlement, or to the cooperative if none. The caller supplies only a proof of an entry the cooperative already committed; it chooses no recipient and no amount, and each position pays once. Anyone (the member, the cooperative, a relayer) can submit it, so an unresponsive cooperative cannot hold a member's payout hostage. |
+| `amend_allocation` / `amend_allocation_root` | **Buyer + cooperative** | #380 — the PRD's "immutable post-lock-in except by joint amendment". Re-divides the members' total share; the total itself cannot change (`AllocationTotalChanged`), so neither party can move value between the members and the cooperative. Both sign because the buyer funded a deal priced against this allocation and the cooperative vouches for its members. Refused while `Disputed`, after `settle`, and once a member is marked departed. |
+| `mark_member_departed` | **Buyer + cooperative** (+ **member's wallet** if `voluntary`) | #381 — records a departed or deceased member so their share follows the `departed_member_policy` fixed at `initialize`. The two parties together can mark an involuntary departure (a death the member cannot sign for); a voluntary one also needs the member's own bound wallet. The policy decides the recipient; the callers choose nothing but the estate wallet under `ToEstate`. |
+| `sweep_unclaimed_member_shares` | **Permissionless** | #382 — once `now > claim_deadline`, pays every unclaimed share to the cooperative (the Rung 1 fallback). The amount and recipient are fixed by recorded state and the claim guard is its exact complement, so a sweep can never take a share a member could still claim. |
+| `get_allocation_root`, `get_member_wallet`, `get_member_payouts` | **None (views)** | Read-only (#376, #378, #379). |
 | `set_cover` | **Buyer + cooperative** | #435 — attaches or detaches a parametric cover before the lock. Both sign because it changes what `lock` charges the buyer and what the cooperative is protected by. |
 | `lock` | **Buyer** | §8 — deposit of the advance tranches happens "on lock-in". |
 | `release_advance_1` | **Permissionless** | §8 tranche 1 — merely opens the claim window; can't move funds. |
@@ -94,7 +107,7 @@ calls no `require_auth()` at all.
 | `check_peg` | **Permissionless** | Records an oracle fact only: opens the one peg hold (token off-peg or feed unreadable) or closes it on a fresh in-band quote (#417). Takes no outcome parameter and moves nothing. |
 | `get_depeg_config`, `get_peg_hold` | **None (views)** | Read-only (#417). |
 | `claim_all_open_tranches` | **Cooperative** | #457 — claims every open, unclaimed tranche in one call; once, for the whole batch. |
-| `get_oracle_config`, `get_metadata`, `get_price_index_config`, `get_price_index_base`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256, schema version 3 since #456); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. `get_metadata` (#456), `get_price_index_config` and `get_price_index_base` (#455) expose the new stored config and snapshot. |
+| `get_oracle_config`, `get_metadata`, `get_price_index_config`, `get_price_index_base`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256, schema version 4 since #378); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. `get_metadata` (#456), `get_price_index_config` and `get_price_index_base` (#455) expose the new stored config and snapshot. |
 | `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `get_receivable_view`, `is_buyer_approved`, `get_cover`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
 
 Auth internals worth knowing when reading the code: `claim_advance_1/2`

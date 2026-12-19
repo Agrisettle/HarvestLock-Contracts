@@ -1,0 +1,18 @@
+{
+  "format": "harvestlock.allocation.v1",
+  "member_count": 1,
+  "total_share_bps": 10000,
+  "members": [
+    {
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
+      "share_bps": 10000
+    }
+  ],
+  "root": "f33855aaf082389f5f25e720c63f095cd80e77ba445e901ca9a4607b1954ee63",
+  "proofs": [
+    {
+      "index": 0,
+      "proof": []
+    }
+  ]
+}

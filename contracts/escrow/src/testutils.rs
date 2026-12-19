@@ -49,7 +49,10 @@
 //! because `src/test.rs`'s thousands of existing assertions predate the
 //! unification and there is no behavior worth changing in renaming them.
 
-use crate::{CommitmentMeta, CommitmentTerms, EscrowContract, EscrowContractClient, Status};
+use crate::{
+    CommitmentMeta, CommitmentTerms, DepartedMemberPolicy, EscrowContract, EscrowContractClient,
+    PayoutRung, Status,
+};
 use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuthInvoke, StellarAssetIssuer};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Val, Vec};
 
@@ -107,6 +110,11 @@ pub struct Terms {
     pub floor_price_per_unit: i128,
     pub caller_bounty_bps: u32,
     pub draft_expiry_secs: u64,
+    pub payout_rung: PayoutRung,
+    pub coop_margin_bps: u32,
+    pub wallet_rebind_cooldown_secs: u64,
+    pub departed_member_policy: DepartedMemberPolicy,
+    pub member_claim_window_secs: u64,
 }
 
 impl Default for Terms {
@@ -123,6 +131,11 @@ impl Default for Terms {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         }
     }
 }
@@ -169,6 +182,31 @@ impl Terms {
     }
 
     /// Optional lifetime (seconds) for an unlocked `Draft` commitment (#454).
+    /// The transparency-ladder rung, Rung 3 margin and wallet re-binding
+    /// cooldown (#378, #379).
+    pub fn payout(
+        mut self,
+        payout_rung: PayoutRung,
+        coop_margin_bps: u32,
+        wallet_rebind_cooldown_secs: u64,
+    ) -> Self {
+        self.payout_rung = payout_rung;
+        self.coop_margin_bps = coop_margin_bps;
+        self.wallet_rebind_cooldown_secs = wallet_rebind_cooldown_secs;
+        self
+    }
+
+    /// The departed-member policy and member claim window (#381, #382).
+    pub fn member_lifecycle(
+        mut self,
+        departed_member_policy: DepartedMemberPolicy,
+        member_claim_window_secs: u64,
+    ) -> Self {
+        self.departed_member_policy = departed_member_policy;
+        self.member_claim_window_secs = member_claim_window_secs;
+        self
+    }
+
     pub fn draft_expiry_secs(mut self, draft_expiry_secs: u64) -> Self {
         self.draft_expiry_secs = draft_expiry_secs;
         self
@@ -191,6 +229,11 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         floor_price_per_unit: terms.floor_price_per_unit,
         caller_bounty_bps: terms.caller_bounty_bps,
         draft_expiry_secs: terms.draft_expiry_secs,
+        payout_rung: terms.payout_rung,
+        coop_margin_bps: terms.coop_margin_bps,
+        wallet_rebind_cooldown_secs: terms.wallet_rebind_cooldown_secs,
+        departed_member_policy: terms.departed_member_policy,
+        member_claim_window_secs: terms.member_claim_window_secs,
     }
 }
 

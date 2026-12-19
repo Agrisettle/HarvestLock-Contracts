@@ -21,6 +21,50 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Member lifecycle: joint amendment, departed members, claim window and
+sweep, member-level events (#380–#383)** — builds on the member payouts
+below. `CommitmentTerms` gains `departed_member_policy` (`ToEstate` |
+`ToCooperative` | `RedistributeProRata`) and `member_claim_window_secs`, both
+fixed at `initialize` and both default-only in `Transparent`; the defaults
+(`ToCooperative`, `0`) pay members exactly as before. New entry points:
+`amend_allocation` / `amend_allocation_root` (buyer + cooperative; re-divide
+the members' unchanged total, allowed `Draft`–`Delivered`, never while
+`Disputed`; each bumps `get_allocation_version` and emits
+`AllocationAmended`), `mark_member_departed` (buyer + cooperative, plus the
+member's own wallet when voluntary; claims then follow the departed-member
+policy) and `sweep_unclaimed_member_shares` (permissionless, strictly after
+`claim_deadline`; pays every unclaimed share to the cooperative). Claims are
+refused after the window (`ClaimWindowClosed`) and after the sweep
+(`MemberSharesSwept`). Every claim now emits `MemberShareClaimed` before its
+destination event; departed shares emit `MemberShareRedirected`, sweeps
+`MemberShareSwept` (per member, stored-list allocations) and
+`UnclaimedSharesSwept`. View schema `4` → `5`; errors 117–127. See
+[`docs/allocation-amendments.md`](./docs/allocation-amendments.md),
+[`docs/terminal-outcomes.md`](./docs/terminal-outcomes.md) §3.6,
+[`docs/storage-ttl.md`](./docs/storage-ttl.md) and
+[`docs/commitment-schema-history.md`](./docs/commitment-schema-history.md) §16.
+
+**Member payouts: Merkle allocation, direct rungs, wallet binding, disclosed
+rounding (#376–#379)** — `CommitmentTerms` gains `payout_rung`
+(`Transparent` | `OptInDirect` | `DirectByDefault`, PRD §4.9 Rungs 1–3),
+`coop_margin_bps` (Rung 3 only, `0..=10_000`) and
+`wallet_rebind_cooldown_secs`, all fixed at `initialize`; the default
+(`Transparent`, `0`, `0`) settles exactly as before. New entry points:
+`set_allocation_root` (cooperative; the allocation as an RFC 9162 Merkle root
+over domain-separated leaves, up to 100,000 members), `bind_member_wallet`
+(member wallet + cooperative, with a re-binding cooldown), permissionless
+`claim_member_payout`, and views `get_allocation_root`, `get_member_wallet`,
+`get_member_payouts`. In Rungs 2/3 `settle` pays the cooperative its margin
+and the unallocated part and reserves the rest; each member's floored share is
+then claimed to their bound wallet or falls back to the cooperative, and the
+rounding remainder goes to the cooperative with an `allocation_remainder`
+event. `set_allocation` is kept. `CommitmentView` schema version 3 → 4. New
+error variants 108–116; six new events. Typed clients and Rust struct
+literals must add the three terms fields. Off-chain reference implementation
+and golden fixtures: [`tools/allocation-merkle`](./tools/allocation-merkle).
+Details: [`docs/allocation-merkle.md`](./docs/allocation-merkle.md),
+[`docs/allocation-rounding.md`](./docs/allocation-rounding.md),
+[`docs/commitment-schema-history.md`](./docs/commitment-schema-history.md#15-next-unreleased--member-payouts-376379-view-schema-4).
 **Transparency Ladder Rung 2: members claim their own shares (#388, #389)** —
 `set_allocation_root` lets the cooperative commit, in `Draft`, to a Merkle root
 over its member wallet list. With a root set, `settle` keeps the members' part

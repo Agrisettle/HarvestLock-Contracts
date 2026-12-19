@@ -136,6 +136,11 @@ fn terms(env: &Env) -> CommitmentTerms {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+        coop_margin_bps: 0,
+        wallet_rebind_cooldown_secs: 0,
+        departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+        member_claim_window_secs: 0,
     }
 }
 

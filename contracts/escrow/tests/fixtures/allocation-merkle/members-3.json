@@ -1,0 +1,42 @@
+{
+  "format": "harvestlock.allocation.v1",
+  "member_count": 3,
+  "total_share_bps": 10000,
+  "members": [
+    {
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
+      "share_bps": 3334
+    },
+    {
+      "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
+      "share_bps": 3333
+    },
+    {
+      "member_hash": "0940830706f613fbc9dfbf14f21bd7d69470b69316af685dcd44069d3b244997",
+      "share_bps": 3333
+    }
+  ],
+  "root": "e7522063c3f67d2ddf839b786d14e4c71a7e1f7486d3bf8b96a781ab0137c2ce",
+  "proofs": [
+    {
+      "index": 0,
+      "proof": [
+        "6b89e194e01b4a6517334b22f23d0e4e5b378186c2bb32c2ac045f22d32f5353",
+        "7f91672658a080c35d8885fc7d284859f0d2805dc541ffd230f0ae691db869e0"
+      ]
+    },
+    {
+      "index": 1,
+      "proof": [
+        "40aac29325f3891a7a1a2126ec3c50628ad03fda7c8ace0145c12634d17ada73",
+        "7f91672658a080c35d8885fc7d284859f0d2805dc541ffd230f0ae691db869e0"
+      ]
+    },
+    {
+      "index": 2,
+      "proof": [
+        "a27cdc5ccc661f77d2280b668d713c04567e64306e44a9a66562d2cff053722b"
+      ]
+    }
+  ]
+}

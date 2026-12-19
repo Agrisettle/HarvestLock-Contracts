@@ -77,6 +77,25 @@ pub struct CommitmentParties {
     pub token: Address,
 }
 
+/// Same variants and order as `harvestlock_escrow::PayoutRung` (#378).
+#[contracttype]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PayoutRung {
+    Transparent,
+    OptInDirect,
+    DirectByDefault,
+}
+
+/// Same variants and order as `harvestlock_escrow::DepartedMemberPolicy`
+/// (#381).
+#[contracttype]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DepartedMemberPolicy {
+    ToEstate,
+    ToCooperative,
+    RedistributeProRata,
+}
+
 /// Same fields, order and types as `harvestlock_escrow::CommitmentTerms`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +111,11 @@ pub struct CommitmentTerms {
     pub floor_price_per_unit: i128,
     pub caller_bounty_bps: u32,
     pub draft_expiry_secs: u64,
+    pub payout_rung: PayoutRung,
+    pub coop_margin_bps: u32,
+    pub wallet_rebind_cooldown_secs: u64,
+    pub departed_member_policy: DepartedMemberPolicy,
+    pub member_claim_window_secs: u64,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::TrancheView`.
@@ -718,6 +742,11 @@ mod test {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
         }
     }
 
@@ -754,6 +783,25 @@ mod test {
             floor_price_per_unit: t.floor_price_per_unit,
             caller_bounty_bps: t.caller_bounty_bps,
             draft_expiry_secs: t.draft_expiry_secs,
+            payout_rung: match t.payout_rung {
+                PayoutRung::Transparent => harvestlock_escrow::PayoutRung::Transparent,
+                PayoutRung::OptInDirect => harvestlock_escrow::PayoutRung::OptInDirect,
+                PayoutRung::DirectByDefault => harvestlock_escrow::PayoutRung::DirectByDefault,
+            },
+            coop_margin_bps: t.coop_margin_bps,
+            wallet_rebind_cooldown_secs: t.wallet_rebind_cooldown_secs,
+            departed_member_policy: match t.departed_member_policy {
+                DepartedMemberPolicy::ToEstate => {
+                    harvestlock_escrow::DepartedMemberPolicy::ToEstate
+                }
+                DepartedMemberPolicy::ToCooperative => {
+                    harvestlock_escrow::DepartedMemberPolicy::ToCooperative
+                }
+                DepartedMemberPolicy::RedistributeProRata => {
+                    harvestlock_escrow::DepartedMemberPolicy::RedistributeProRata
+                }
+            },
+            member_claim_window_secs: t.member_claim_window_secs,
         }
     }
 

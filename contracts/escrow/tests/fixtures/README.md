@@ -126,3 +126,22 @@ gate (error #12 `TrancheUnresolved`) instead of the status gate
    latter, annotate it with `known_divergence`, list it in
    `the_recorded_divergences_are_still_divergences`, and say what you found in
    the PR.
+
+## `allocation-merkle/` — allocation Merkle golden fixtures (#376)
+
+Not deployment transcripts: these files are written by the TypeScript
+reference implementation in [`tools/allocation-merkle`](../../../../tools/allocation-merkle)
+(`npm run fixtures`) and pin the allocation tree encoding across languages.
+Each `members-N.json` (N = 1, 2, 3, 7, 200, 1000) holds a deterministic member
+list, its `root`, and RFC 9162 inclusion proofs for every position of the
+small trees and a spread of positions (including the power-of-two boundaries)
+of the large ones. Hashes are lowercase hex; `format` is the leaf domain tag.
+
+- `tools/allocation-merkle/test/merkle.test.ts` fails if the TS code no longer
+  reproduces them.
+- `contracts/escrow/tests/allocation_merkle_fixtures.rs` fails if the
+  contract's `allocation` module reaches a different root or proof, and claims
+  on the 1,000-member root with the off-chain proofs.
+
+Regenerate only when the encoding changes — and then change the leaf tag's
+version suffix with it (see [`docs/allocation-merkle.md`](../../../../docs/allocation-merkle.md)).

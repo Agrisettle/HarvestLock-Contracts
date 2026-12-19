@@ -367,6 +367,43 @@ Suppose instead `floor_price_per_unit = 900`, the cooperative missed advance 1's
 
 On an oracle-configured commitment, `resolve_fx_shortfall` applies `fx_adjusted_total = max(fx_converted, min(floor_price_per_unit × delivered_quantity, total_amount))`. If an adverse FX move drops `fx_converted` below the floor, the floor protects the cooperative; if a favourable FX move pushes `fx_converted` above the floor (even above `total_amount`), the full FX obligation applies and the buyer tops up via `fund_fx_shortfall`.
 
+### 13. Worked Example — Paying Members Directly, and Where the Rounding Goes (#377, #378)
+
+In Rungs 2 and 3 (`payout_rung = OptInDirect | DirectByDefault`), `settle` does not hand the cooperative its whole share: it holds the members' part in escrow, and each member's payout is claimed separately with `claim_member_payout` (permissionless) to the wallet the member bound with `bind_member_wallet`. Every amount is floored to a whole smallest unit, and the units left over are paid to the cooperative and disclosed. Full policy: [allocation-rounding.md](./allocation-rounding.md).
+
+**Deal parameters:**
+
+| Field | Value |
+|---|---|
+| `total_amount` | `1,000,003` |
+| `advance1_bps` / `advance2_bps` | `1,500` / `1,500` → advances `150,000` + `150,000`, both claimed by the cooperative |
+| delivery | full quantity at full grade |
+| `payout_rung` / `coop_margin_bps` | `DirectByDefault` / `500` (5%) |
+| allocation | 3 members × `3,333` bps (committed with `set_allocation_root`; `total_share_bps = 9,999`) |
+| wallets | member 1 and member 3 bound; member 2 has none |
+
+1. **`settle()`** — the cooperative is owed `coop_share = 1,000,003 − 300,000 = 700,003`.
+   - `coop_margin = floor(700,003 × 500 / 10,000) = floor(35,000.15) = 35,000`.
+   - `members_pool = 700,003 − 35,000 = 665,003`.
+   - `members_reserve = floor(665,003 × 9,999 / 10,000) = floor(664,936.4997) = 664,936` stays in escrow.
+   - The cooperative is paid `35,000 + (665,003 − 664,936) = 35,000 + 67 = 35,067` now (`payout`, reason `coop_pay`), and `member_payouts_opened { coop_margin: 35,000, members_pool: 665,003, members_reserve: 664,936 }` is emitted.
+2. **`claim_member_payout(0, member_1, 3333, proof_0)`** — anyone may submit it. `floor(665,003 × 3,333 / 10,000) = floor(221,645.4999) = 221,645` goes to member 1's wallet (`member_paid`).
+3. **`claim_member_payout(1, member_2, 3333, proof_1)`** — member 2 has no wallet, so the `221,645` falls back to the cooperative (`member_paid_via_cooperative`).
+4. **`claim_member_payout(2, member_3, 3333, proof_2)`** — `221,645` to member 3's wallet. This is the last member, so the same call pays the cooperative the rounding remainder `664,936 − 3 × 221,645 = 1` and emits `allocation_remainder { amount: 1, recipient: cooperative }`.
+
+**Result:**
+
+| Recipient | Amount |
+|---|---:|
+| member 1 (wallet) | 221,645 |
+| member 3 (wallet) | 221,645 |
+| cooperative: margin + unallocated | 35,067 |
+| cooperative: member 2's fallback | 221,645 |
+| cooperative: rounding remainder | 1 |
+| **total** | **700,003** = `coop_share`; escrow balance `0` |
+
+Each member received the floor of their exact share (`221,645.4999`). The one leftover unit is not split by member order or by who claimed first — no member's payout reads any other member — and it is on chain in the `allocation_remainder` event. In Rung 2 (`coop_margin_bps = 0`) the same deal pays each member `233,310`, the cooperative `71` at settlement, and a remainder of `2`. In Rung 1 (`Transparent`, the default) `settle` pays the cooperative the full `700,003` exactly as in step 10, and the cooperative distributes off chain.
+
 ## Summary of State Transitions
 
 ```

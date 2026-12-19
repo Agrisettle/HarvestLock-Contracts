@@ -222,3 +222,113 @@ fn data_format_costs_match_the_documented_ranking() {
         "the shipped StatusChanged should be smaller than a map-format no-data event"
     );
 }
+
+/// Publishes each member-level payout event (#383) from its own top-level
+/// call, so the host meters the event bytes exactly as it does on chain.
+#[contract]
+pub struct MemberEventProbe;
+
+#[contractimpl]
+impl MemberEventProbe {
+    pub fn member_paid(env: Env, wallet: soroban_sdk::Address) {
+        harvestlock_escrow::MemberPaid {
+            member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
+            wallet,
+            amount: 221_645,
+        }
+        .publish(&env);
+    }
+    pub fn member_paid_via_cooperative(env: Env) {
+        harvestlock_escrow::MemberPaidViaCooperative {
+            member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
+            amount: 221_645,
+        }
+        .publish(&env);
+    }
+    pub fn member_share_claimed(env: Env) {
+        harvestlock_escrow::MemberShareClaimed {
+            member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
+            index: 0,
+            amount: 221_645,
+        }
+        .publish(&env);
+    }
+    pub fn member_share_redirected(env: Env, estate: soroban_sdk::Address) {
+        harvestlock_escrow::MemberShareRedirected {
+            member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
+            policy: harvestlock_escrow::DepartedMemberPolicy::ToEstate,
+            recipient: Some(estate),
+            amount: 221_645,
+        }
+        .publish(&env);
+    }
+    pub fn member_share_swept(env: Env) {
+        harvestlock_escrow::MemberShareSwept {
+            member_hash: soroban_sdk::BytesN::from_array(&env, &[0x11u8; 32]),
+            amount: 221_645,
+        }
+        .publish(&env);
+    }
+}
+
+/// #383: what each member-level payout event costs to publish. Members (and
+/// the SMS layer) key on these, and a claim emits two of them
+/// (`MemberShareClaimed`, then the destination event), so their size is part
+/// of every claim's fee. Each is bounded so a future field cannot quietly
+/// grow it; the numbers are recorded in `docs/gas-costs.md`.
+#[test]
+fn member_payout_event_costs_are_measured_and_bounded() {
+    use soroban_sdk::testutils::Address as _;
+
+    let env = Env::default();
+    let id = env.register(MemberEventProbe, ());
+    let probe = MemberEventProbeClient::new(&env, &id);
+    let wallet = soroban_sdk::Address::generate(&env);
+
+    let rows = [
+        ("MemberPaid", measure(&env, || probe.member_paid(&wallet))),
+        (
+            "MemberPaidViaCooperative",
+            measure(&env, || probe.member_paid_via_cooperative()),
+        ),
+        (
+            "MemberShareClaimed",
+            measure(&env, || probe.member_share_claimed()),
+        ),
+        (
+            "MemberShareRedirected",
+            measure(&env, || probe.member_share_redirected(&wallet)),
+        ),
+        (
+            "MemberShareSwept",
+            measure(&env, || probe.member_share_swept()),
+        ),
+    ];
+    for (name, m) in &rows {
+        std::println!(
+            "{name}: {} bytes/{} cpu/{} mem",
+            m.event_bytes,
+            m.cpu,
+            m.memory
+        );
+        assert!(m.event_bytes > 0, "{name} was not metered");
+        // Measured at 168-276 bytes; the ceiling leaves room for an address
+        // encoding change but not for a new field.
+        assert!(
+            m.event_bytes <= MEMBER_EVENT_MAX_BYTES,
+            "{name} is {} event bytes, over the {MEMBER_EVENT_MAX_BYTES}-byte ceiling",
+            m.event_bytes
+        );
+    }
+    // A claim publishes `MemberShareClaimed` plus one destination event; the
+    // largest pair is a redirect.
+    let claimed = rows[2].1.event_bytes;
+    let redirected = rows[3].1.event_bytes;
+    assert!(
+        claimed + redirected <= 2 * MEMBER_EVENT_MAX_BYTES,
+        "a claim's two events exceed their combined ceiling"
+    );
+}
+
+/// Ceiling on any single member-level payout event's bytes (#383).
+const MEMBER_EVENT_MAX_BYTES: u32 = 320;
