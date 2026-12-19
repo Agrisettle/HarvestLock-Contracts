@@ -139,3 +139,27 @@ test('a one-member tree has an empty proof and the leaf as its root', () => {
   assert.equal(proofs[0].proof.length, 0);
   assert.ok(root.equals(leafHash(list[0])));
 });
+
+// #376: the golden fixtures shared with the contract's Rust suite
+// (`contracts/escrow/tests/allocation_merkle_fixtures.rs`). This side checks
+// the TypeScript implementation still produces them byte for byte; the Rust
+// side checks the contract reaches the same leaves, roots and proofs.
+test('the shared golden fixtures are exactly what this implementation builds', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { SIZES, FIXTURE_DIR, fileName, fixture } = await import('./fixtures.ts');
+  for (const n of SIZES) {
+    const onDisk = JSON.parse(readFileSync(join(FIXTURE_DIR, fileName(n)), 'utf8'));
+    assert.deepEqual(onDisk, fixture(n), `${fileName(n)} drifted; run node fixtures.ts`);
+    const root = Buffer.from(onDisk.root, 'hex');
+    for (const { member_hash, proof } of onDisk.proofs) {
+      const m = onDisk.members.find((x: { member_hash: string }) => x.member_hash === member_hash);
+      const leaf = leafHash({
+        memberHash: Buffer.from(m.member_hash, 'hex'),
+        shareBps: m.share_bps,
+        wallet: m.wallet,
+      });
+      assert.ok(rootFromProof(leaf, proof.map((p: string) => Buffer.from(p, 'hex'))).equals(root));
+    }
+  }
+});

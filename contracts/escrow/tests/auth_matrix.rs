@@ -22,6 +22,7 @@ mod common;
 
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW, GRADE_PRICE_BPS, WINDOW};
 use harvestlock_escrow::testutils::test_meta;
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
     AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason, EscrowContract,
     EscrowContractClient, OracleConfig, RulingOutcome,
@@ -290,6 +291,9 @@ fn initialize_requires_exactly_buyer() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &None,
@@ -633,6 +637,9 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &test_meta(&env),
         &Some(oracle_config),
@@ -853,6 +860,9 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
         },
         &None,
     );

@@ -1747,3 +1747,32 @@ against a network limit of 131,072, and `main` was already over it: the 129,775 
 bytes, all code sections identical), and that copy is what ran on testnet. Moving
 long `///` text to `//` remains the real fix. `scripts/deploy.sh` and
 `scripts/e2e.sh` still upload the full build.
+
+## Session 2026-12-19 — Rung 3, the rung as a term, rounding disclosure (#376–#379)
+
+Built on #519's Rung 2 (#388–#391), not beside it: its root, leaf encoding,
+pool and claims are unchanged. What #376–#379 added on top, and the calls a
+reviewer may question:
+
+- **#378**: `payout_rung` / `coop_margin_bps` / `wallet_rebind_cooldown_secs`
+  in `CommitmentTerms`, view schema 4. The rung is now a term the buyer signs:
+  `set_allocation_root` refuses Rung 1 and Rungs 2/3 cannot `lock` without a
+  root. #519's Rung 2 tests now initialize with `MemberClaims` (`rung2_world`).
+  Rung 3: margin to the cooperative at `settle`, pool = payment − margin,
+  `push_shares` with leaves + proofs (the contract never sees wallets, so the
+  spec's `PushCursor` could not exist). Page cap 20 from measurement.
+- **#379**: `bind_member_wallet` is the push opt-in, not a route — §6 ("the
+  wallet is in the leaf") still holds; a push pays only a leaf whose own
+  wallet is the bound one.
+- **Fallback** (#378): a member with no wallet is a leaf whose wallet is the
+  cooperative's address, visible to the buyer at `Draft`; pushes pay it with
+  `share_to_cooperative`.
+- **#377**: `sweep_member_pool` emits `allocation_remainder`; policy and the
+  Hamilton comparison in `transparency-ladder.md` §14, worked example in
+  `0003-lifecycle-narrative.md` §13.
+- **#376**: the root itself was #519's; added golden fixtures (TS writes, both
+  languages check), 1,000-member proof tests and the cost comparison in
+  `gas-costs.md`. `set_allocation` stays (ladder §4), so on-chain claims stay
+  capped at 200 members.
+- Also fixed what was red on `main`: `docs/0002-interface-spec.md` had no
+  sections for #519's functions (the "auth doc comments" CI job).

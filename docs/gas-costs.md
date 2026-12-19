@@ -195,6 +195,59 @@ removing or renaming one leaves a snapshot entry that has no measurement, which
 fails too. The suite disables Soroban's `test_snapshots/*.json` capture for its
 envs, so this baseline does not add 34 footprint artifacts per run.
 
+### Member payouts: the allocation root against the stored list (#376–#379)
+
+Same harness, every scene at the largest allocation `set_allocation` records
+(200 members of 50 bps). Figures from
+[`budget.snapshot`](../contracts/escrow/budget.snapshot):
+
+| Call | CPU insns | Write entries | Write bytes |
+| --- | ---: | ---: | ---: |
+| `set_allocation` — the stored list (`set_allocation_200`) | 1,535,410 | 2 | 20,172 |
+| `set_allocation_root` — the root, on top of the list | 1,890,082 | 2 | 2,464 |
+| `settle`, Rung 1 (no root) | 700,842 | 3 | 2,552 |
+| `settle`, Rung 2 (`settle_member_pool`) | 1,345,565 | 1 | 2,648 |
+| `settle`, Rung 3 (`settle_direct`) | 1,572,959 | 3 | 3,100 |
+| `claim_share`, one member | 1,575,709 | 5 | 3,308 |
+| `push_shares`, one member | 1,695,489 | 4 | 3,240 |
+| `push_shares`, a full page of 20 (`push_shares_page`) | 12,520,055 | 42 | 10,156 |
+| `sweep_member_pool` | 2,156,333 | 3 | 2,944 |
+| `bind_member_wallet` | 1,103,784 | 3 | 368 |
+
+How to read it:
+
+- **The root does not replace the list.** `transparency-ladder.md` §4 keeps
+  `set_allocation` as the readable record and commits the root alongside it,
+  so a Rung 2/3 commitment pays for both: the list's 20 KB write plus a
+  2.5 KB root entry. `set_allocation_root` also reads the list once, to copy
+  `member_count` and `total_share_bps`. What the root buys is not a cheaper
+  commit but a payout that never loads the list: a claim or a push walks one
+  proof of ⌈log₂ n⌉ hashes (8 at 200 members, 10 at 1,000), and its cost does
+  not grow with the cooperative.
+- **Paying 200 members from the list inside `settle` is not an option.** Each
+  payment is a token transfer and a write; 200 of them in one invocation is
+  past the 200-write-entry limit below before counting anything else, and
+  would make settlement — the one call that must always land — scale with
+  cooperative size (`transparency-ladder.md` §3). Pull, and Rung 3's paged
+  push, spread the same work over calls that each stay small.
+- **A push page spreads the fixed cost of a call over 20 members.** Each
+  entry after the first adds about 0.57M instructions, 3 reads and 2 writes; 20
+  entries use about 3% of the 400M instruction limit and a fifth of the
+  write entries. That is why `MAX_PUSH_SHARES` is 20: comfortably inside the
+  limits even allowing for native metering understating WASM cost.
+- **The sweep reads the list once** to disclose the rounding remainder
+  (`AllocationRemainder`, #377): about 1.1M instructions over
+  `get_member_pool` in the same scene, paid once per commitment.
+- **Scene overhead.** Calls that load the commitment in these 200-member
+  scenes start from about 1M instructions (`get_member_pool` 1,043,209)
+  against 166,032 for `has_claimed`, which loads nothing else; compare rows
+  with each other, not with the two-member scenes above.
+
+Proof verification against the root is also checked off chain at 1,000
+members (`tests/member_payouts.rs`, `tests/allocation_merkle_fixtures.rs`).
+On chain the allocation stays capped at `MAX_ALLOCATION_MEMBERS` (200)
+because the root is committed alongside the list.
+
 ---
 
 ## Worst-case inputs vs per-transaction limits — `tests/resource_limits.rs` (#224)

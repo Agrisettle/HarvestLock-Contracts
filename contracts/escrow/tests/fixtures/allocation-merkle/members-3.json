@@ -1,0 +1,48 @@
+{
+  "format": "sha256(0x00 || member_hash || be32(share_bps) || xdr(wallet)); node sha256(0x01 || lo || hi)",
+  "member_count": 3,
+  "total_share_bps": 10000,
+  "members": [
+    {
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
+      "share_bps": 3334,
+      "wallet": "GD53E7OYAVMKNJKTUGWGBAPXCEHKU2ZBT2WWC57WKD2L34KSQ5PDDR4Y",
+      "leaf": "0dd4e6db8b02ed7c33daae63b4c0ba34d001bc000af7f5846bd0556baa459fba"
+    },
+    {
+      "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
+      "share_bps": 3333,
+      "wallet": "GC3Y4L32XBFFVQFGQ3DCJE7YUZC5IZJGCGWW262SZQCFV4U5UM6AE4S4",
+      "leaf": "a1669fbfa962833a10f991f61a5965bf5e1b49e087e09ff44b582daa7e75b7e4"
+    },
+    {
+      "member_hash": "0940830706f613fbc9dfbf14f21bd7d69470b69316af685dcd44069d3b244997",
+      "share_bps": 3333,
+      "wallet": "GA2ZNS74V2UOQ7XWA2BGTRKSVWGUQ72AESCV7XHUIUDQPVRLVKVPL74H",
+      "leaf": "18ea77b3d1ea9f8462799c06171ffcb88635d6b0e74ae5587459f92e70584a54"
+    }
+  ],
+  "root": "a8b95fc730bcf97d341447ea246d53656c3d5de302563e45e1b19a21fa85369e",
+  "proofs": [
+    {
+      "member_hash": "9f2d592c8485f94e61ea9da08fcdd411532bada3baf4c930e8c808d9b42a97e8",
+      "proof": [
+        "18ea77b3d1ea9f8462799c06171ffcb88635d6b0e74ae5587459f92e70584a54",
+        "a1669fbfa962833a10f991f61a5965bf5e1b49e087e09ff44b582daa7e75b7e4"
+      ]
+    },
+    {
+      "member_hash": "125f998800e7521bf7eb8970ae7bb87f244fbb7f89605ba35ac55565498f17dd",
+      "proof": [
+        "821dc6299b0263cead6fb012a8e4957a42b3200b43d652a0370a332aa931a9c9"
+      ]
+    },
+    {
+      "member_hash": "0940830706f613fbc9dfbf14f21bd7d69470b69316af685dcd44069d3b244997",
+      "proof": [
+        "0dd4e6db8b02ed7c33daae63b4c0ba34d001bc000af7f5846bd0556baa459fba",
+        "a1669fbfa962833a10f991f61a5965bf5e1b49e087e09ff44b582daa7e75b7e4"
+      ]
+    }
+  ]
+}

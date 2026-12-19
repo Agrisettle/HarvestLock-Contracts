@@ -21,6 +21,25 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Transparency Ladder Rung 3, the rung as a term, and the rounding disclosure
+(#376–#379)** — builds on the Rung 2 pool below. `CommitmentTerms` gains
+`payout_rung` (`Transparent` | `MemberClaims` | `DirectByDefault`),
+`coop_margin_bps` (Rung 3 only, `0..=10_000`) and
+`wallet_rebind_cooldown_secs`, fixed at `initialize` and shown in
+`get_commitment_view` (schema 3 → 4). `set_allocation_root` now needs Rung 2
+or 3, and those rungs cannot `lock` without a root. In Rung 3 the cooperative
+keeps only its margin and the members split the rest by share; the new
+permissionless `push_shares` pays up to 20 leaves a call to members' bound
+wallets — or to the cooperative, with `share_to_cooperative`, for a member
+whose leaf names it — and skips anything else, which stays claimable.
+`bind_member_wallet` (wallet + cooperative signatures, re-binding cooldown)
+is the push opt-in and routes no money. `sweep_member_pool` now discloses the
+rounding remainder with `allocation_remainder`. New pure helpers
+`member_share` and `allocation_remainder`; new errors 118–123; golden
+fixtures shared by the TypeScript example and the Rust tests. Typed clients
+and Rust struct literals must add the three terms fields. Details:
+[`docs/transparency-ladder.md`](./docs/transparency-ladder.md) §14.
+
 **Transparency Ladder Rung 2: members claim their own shares (#388, #389)** —
 `set_allocation_root` lets the cooperative commit, in `Draft`, to a Merkle root
 over its member wallet list. With a root set, `settle` keeps the members' part

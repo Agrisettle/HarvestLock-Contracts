@@ -567,7 +567,65 @@ once by `initialize`.
 `get_price_index_base`, `claim_all_open_tranches`. `initialize` gains `meta`
 and `price_index_config` arguments.
 
-## 15. Maintaining this file
+## 15. Next unreleased — member pool and the transparency ladder (#376–#379, #388–#391), view schema 4
+
+**WASM:** not uploaded yet. Adds to §14's shape; the next upload records its
+hash and version label here and in CHANGELOG.
+
+**`Commitment` — unchanged** (34 fields). Everything below is stored apart
+from it, so `get_commitment` returns the same shape and no old reader breaks.
+
+**`CommitmentTerms` (the `initialize` argument and `CommitmentView.terms`) —
+3 fields added (#378, #379):**
+
+| field | type | meaning |
+| --- | --- | --- |
+| `payout_rung` | `PayoutRung` | transparency-ladder rung, fixed at `initialize` |
+| `coop_margin_bps` | `u32` | the cooperative's Rung 3 margin, `0..=10_000`; `0` in Rungs 1 and 2 |
+| `wallet_rebind_cooldown_secs` | `u64` | minimum time between two bindings of one member's wallet; `0` = none |
+
+`PayoutRung` is a unit enum (`ScVec([Symbol])` on the wire): `Transparent`
+(Rung 1), `MemberClaims` (Rung 2), `DirectByDefault` (Rung 3).
+
+**Read view:** `CommitmentView` schema version bumped `3` → `4`. A commitment
+initialized without the new terms reads `Transparent`, `0`, `0` — the Rung 1
+behaviour every version-3 commitment without a root has. An `initialize`
+caller built against the version-3 `CommitmentTerms` must add the three
+fields (Soroban decodes a missing non-`Option` key as an error, §0 rule 2).
+
+**New stored entries (not `Commitment` fields):**
+
+| key | storage | type | written by |
+| --- | --- | --- | --- |
+| `DataKey::MemberRegistry` | instance | `Address` | `set_member_registry` (#391) |
+| `DataKey::AllocationRoot` | instance | `AllocationCommitment { root, member_count, total_share_bps }` | `set_allocation_root` (#388) |
+| `DataKey::MemberPoolFunded` | instance | `i128` | `settle` in Rungs 2/3 |
+| `DataKey::MemberPool` | instance | `MemberPool { remaining, claim_deadline, claimed_count }` | `settle`; removed by `sweep_member_pool` |
+| `DataKey::MemberClaimed(member_hash)` | persistent | `bool` | `claim_share`, `push_shares` |
+| `DataKey::PayoutTerms` | instance | `PayoutTerms { payout_rung, coop_margin_bps, wallet_rebind_cooldown_secs }` | `initialize`, only when not the Rung 1 defaults (#378) |
+| `DataKey::MemberWallet(member_hash)` | persistent | `MemberWallet { wallet, bound_at }` | `bind_member_wallet` (#379) |
+
+**Error — 16 added:** `MemberRegistryAlreadySet=108`,
+`MemberRegistryNotSet=109`, `MemberAlreadyCommitted=110`,
+`MemberReleaseNotTerminal=111`, `AllocationRootAlreadySet=112`,
+`AllocationRootNotSet=113`, `InvalidProof=114`, `MemberAlreadyClaimed=115`,
+`ClaimWindowClosed=116`, `ClaimWindowOpen=117` (#388–#391);
+`InvalidCoopMargin=118`, `PayoutRungMismatch=119`,
+`AllocationRootRequired=120`, `WalletRebindTooSoon=121`,
+`InvalidMemberWallet=122`, `PushBatchTooLarge=123` (#378, #379).
+
+**Events added (8):** `allocation_root_set`, `member_pool_funded_event`,
+`share_claimed`, `member_pool_swept` (#388); `share_pushed`,
+`share_to_cooperative`, `member_wallet_bound`, `allocation_remainder`
+(#377–#379) — see [events.md](./events.md).
+
+**Functions added (14):** `set_allocation_root`, `get_allocation_root`,
+`get_member_pool`, `has_claimed`, `quote_share`, `claim_share`,
+`sweep_member_pool`, `set_member_registry`, `get_member_registry`,
+`consent_multi_commitment`, `release_members` (#388–#391); `push_shares`,
+`bind_member_wallet`, `get_member_wallet` (#378, #379).
+
+## 16. Maintaining this file
 
 A new deployment that changes any of these five shapes needs a section here in
 the same PR that adds its CHANGELOG entry: the added fields with types, the new
