@@ -1023,6 +1023,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "harvestlock-household-account"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek 3.0.0",
+ "harvestlock-escrow",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "harvestlock-member-registry"
 version = "0.1.0"
 dependencies = [
