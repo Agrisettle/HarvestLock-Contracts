@@ -242,6 +242,31 @@ The test asserts the write-entry count exactly and bounds CPU, so a later
 change that makes indexing materially more expensive fails there rather than
 on a testnet bill.
 
+## The member claim window (#382)
+
+Unclaimed member shares sit in the escrow's token balance, but the record of
+who is owed what lives in this contract's entries. If those were archived
+during the member claim window, a member could not claim and the sweep could
+not run. The strategy, entry by entry:
+
+| Entry | How it stays alive through the window |
+|---|---|
+| Instance entry (`MemberPool`, `MemberPoolFunded`, `AllocationRoot`, `PayoutTerms`, `DepartedMembers`, `SweepCursor`, `AllocationVersion`) | `settle`, like every entry point, re-rents it to the network `max_ttl` through `load()` → `bump_instance_ttl`. |
+| `DataKey::Allocation` | Re-rented with the instance by `bump_allocation_ttl` on every `load()`; the sweep reads it to name unclaimed members. |
+| `MemberClaimed(hash)` | Extended to `max_ttl` when written by a claim, a push or a post-settlement departure. A missing marker reads as "unclaimed", so a marker that was never written cannot strand anyone. |
+| `MemberWallet(hash)` | Extended to `max_ttl` when written. A wallet bound long before settlement could age out; the member then pulls with `claim_share` instead of being pushed — never nobody. |
+
+`member_claim_window_secs` is capped at `MAX_MEMBER_CLAIM_WINDOW_SECS` (90
+days) at `initialize` (`InvalidMemberClaimWindow`), well inside the network's
+maximum entry lifetime, so the extension `settle` gives the instance on its
+own outlives the claim deadline even if nobody calls the contract during the
+window. The sweep is permissionless, so the cooperative, the API or any
+keeper can close the window as soon as it lapses; until someone does,
+members who missed the deadline still cannot claim (`ClaimWindowClosed`) and
+the shares wait, recoverable, for the sweep. After the sweep the pool entry
+is removed and only the disclosure cursor remains until the last page of
+`MemberShareSwept` events has been emitted.
+
 ## Residual risk, documented instead of hidden
 
 The fix makes *any* activity keep the deal alive, but it cannot make the
