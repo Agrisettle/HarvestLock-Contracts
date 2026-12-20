@@ -520,6 +520,7 @@ fn scene_with(with_oracle: bool, payout_rung: PayoutRung, coop_margin_bps: u32) 
         payout_rung,
         coop_margin_bps,
         wallet_rebind_cooldown_secs: 0,
+        grade_loss_bearer: 4,
     };
     contract.initialize(
         &buyer,
@@ -655,6 +656,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -854,6 +856,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         };
         contract.initialize(
             &buyer,
@@ -1026,6 +1029,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         };
         contract.initialize(
             &buyer,
@@ -1087,6 +1091,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         };
         contract.initialize(
             &buyer,
@@ -1334,6 +1339,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(

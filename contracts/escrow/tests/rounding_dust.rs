@@ -76,6 +76,7 @@ fn world() -> World {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         },
         &test_meta(&env),
         &None,
@@ -241,6 +242,7 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         },
         &test_meta(&env),
         &Some(OracleConfig {

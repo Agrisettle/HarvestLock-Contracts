@@ -294,6 +294,7 @@ fn initialize_requires_exactly_buyer() {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         },
         &test_meta(&env),
         &None,
@@ -640,6 +641,7 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         },
         &test_meta(&env),
         &Some(oracle_config),
@@ -864,6 +866,7 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
         },
+            grade_loss_bearer: 4,
         &None,
     );
     assert_exact_signers(

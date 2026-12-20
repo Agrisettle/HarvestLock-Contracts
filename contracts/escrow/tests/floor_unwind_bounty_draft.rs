@@ -115,6 +115,7 @@ fn initialize_validates_floor_price_and_caller_bounty_boundaries() {
         payout_rung: harvestlock_escrow::PayoutRung::Transparent,
         coop_margin_bps: 0,
         wallet_rebind_cooldown_secs: 0,
+        grade_loss_bearer: 4,
     };
 
     // Negative floor rejected.
@@ -414,6 +415,7 @@ fn floor_price_topup_on_confirm_claim_reclaim_and_fx() {
         payout_rung: harvestlock_escrow::PayoutRung::Transparent,
         coop_margin_bps: 0,
         wallet_rebind_cooldown_secs: 0,
+        grade_loss_bearer: 4,
     };
     let oc = OracleConfig {
         oracle_contract: oracle_id,

@@ -315,6 +315,7 @@ fn initialize_validates_the_collar() {
                 payout_rung: harvestlock_escrow::PayoutRung::Transparent,
                 coop_margin_bps: 0,
                 wallet_rebind_cooldown_secs: 0,
+                grade_loss_bearer: 4,
             },
             &test_meta(&env),
             &Some(OracleConfig {

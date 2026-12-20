@@ -112,6 +112,7 @@ pub struct Terms {
     pub payout_rung: PayoutRung,
     pub coop_margin_bps: u32,
     pub wallet_rebind_cooldown_secs: u64,
+    pub grade_loss_bearer: u32,
 }
 
 impl Default for Terms {
@@ -131,6 +132,7 @@ impl Default for Terms {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         }
     }
 }
@@ -216,6 +218,7 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         payout_rung: terms.payout_rung,
         coop_margin_bps: terms.coop_margin_bps,
         wallet_rebind_cooldown_secs: terms.wallet_rebind_cooldown_secs,
+        grade_loss_bearer: terms.grade_loss_bearer,
     }
 }
 

@@ -376,6 +376,7 @@ fn start(s: &Season, total: i128) -> Run {
             payout_rung: rung,
             coop_margin_bps: margin,
             wallet_rebind_cooldown_secs: 0,
+            grade_loss_bearer: 4,
         },
         &test_meta(&env),
         &oracle_config,
