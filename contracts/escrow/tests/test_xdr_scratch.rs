@@ -3,7 +3,7 @@ use harvestlock_escrow::{
 };
 use soroban_sdk::xdr::{Limits, ScVal, WriteXdr};
 use soroban_sdk::{
-    testutils::Ledger as _, Address, Env, IntoVal, String, Symbol, TryFromVal, Val, Vec as SdkVec,
+    testutils::Ledger as _, Address, BytesN, Env, IntoVal, String, Symbol, TryFromVal, Val, Vec as SdkVec,
 };
 
 use std::fs;
@@ -236,6 +236,9 @@ fn test_generate_xdr_fixtures() {
         delivered_quantity: 950,
         grade_index: 1,
         settlement_bps: 9000,
+        moisture_bp: 0,
+        aflatoxin_ppb: 0,
+        evidence_hash: BytesN::from_array(&env, &[0u8; 32]),
         fx_resolved: true,
         fx_adjusted_total: 90_000_000,
         fx_recorded_price: 0,

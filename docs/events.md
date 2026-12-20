@@ -411,8 +411,8 @@ shortfall refund).
 ### `delivery_confirmed`
 
 - Topics: `[symbol("delivery_confirmed"), grade_index: u32 @topic]`
-- Data: `{ delivered_quantity: u32, settlement_bps: u32 }`
-- Emitted by `confirm_delivery`. These three values are the trust anchor for
+- Data: `{ delivered_quantity: u32, settlement_bps: u32, moisture_bp: u32, aflatoxin_ppb: u32, evidence_hash: BytesN<32> }`
+- Emitted by `confirm_delivery`. These five values are the trust anchor for
   every downstream payout calculation; per-member allocation hashes stay
   off-chain (see `docs/allocation-salt-analysis.md`).
 - RPC filter (all): `topics: [["AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA=="]]`

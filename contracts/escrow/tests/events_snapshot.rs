@@ -305,6 +305,9 @@ fn every_event_matches_the_committed_snapshot() {
                 grade_index: 0,
                 delivered_quantity: 500,
                 settlement_bps: 5_000,
+                moisture_bp: 0,
+                aflatoxin_ppb: 0,
+                evidence_hash: BytesN::from_array(&env, &[0u8; 32]),
             },
         ),
         line(
@@ -663,6 +666,9 @@ fn canonicalizer_distinguishes_keys_order_and_types() {
             grade_index: 0,
             delivered_quantity: 500,
             settlement_bps: 5_000,
+            moisture_bp: 0,
+            aflatoxin_ppb: 0,
+            evidence_hash: BytesN::from_array(&env, &[0u8; 32]),
         },
     );
     let b = line(
@@ -672,6 +678,9 @@ fn canonicalizer_distinguishes_keys_order_and_types() {
             grade_index: 1,
             delivered_quantity: 500,
             settlement_bps: 5_000,
+            moisture_bp: 0,
+            aflatoxin_ppb: 0,
+            evidence_hash: BytesN::from_array(&env, &[0u8; 32]),
         },
     );
     assert_ne!(a, b, "different topic values must render differently");
