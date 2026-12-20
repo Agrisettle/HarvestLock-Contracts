@@ -1787,7 +1787,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — whether this member has been paid in full, by a claim made after the commitment ended or by `push_shares`. A claim of advance shares before then (#384) does not set it.*
 
-### 97. `get_member_entitlement`
+### 100. `get_member_entitlement`
 
 ```json
 {
@@ -1804,8 +1804,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — one member's entitlement computed live (#385): `share_bps`, `payout_rung`, `advance_received` (their share of the advances claimed so far), `projected_settlement_min`/`max` (what they are still owed on top: a range bounded by the grade schedule before delivery, exact once delivery is attested and every tranche resolved, `max` `None` while an unresolved FX rate decides it) and `claimed` (what the contract has paid them; 0 at Rung 1, where the cooperative pays off chain). Uses the contract's own payout arithmetic. Answers in every status.*
 
-### 98. `quote_share`
-### 100. `quote_share`
+### 101. `quote_share`
 
 ```json
 {
@@ -1822,8 +1821,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — what a member with `share_bps` is paid from the funded pool: `member_share(funded, share_bps, total_share_bps)`, floored (#377). `0` when no pool is funded.*
 
-### 99. `claim_share`
-### 101. `claim_share`
+### 102. `claim_share`
 
 ```json
 {
@@ -1843,8 +1841,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *A member pulls their share (Rung 2, and underneath Rung 3). Requires `wallet`'s auth — the wallet in the leaf. Rebuilds the leaf and walks the sorted-pair proof to the committed root. Pays the member's floored share of everything funded so far, less what they have already been paid: before the commitment ends that is their share of the advances (#384), refused with `NothingToClaim` when nothing is new; once it has ended, the rest, once, inside the claim window. Emits `ShareClaimed`.*
 
-### 100. `sweep_member_pool`
-### 102. `sweep_member_pool`
+### 103. `sweep_member_pool`
 
 ```json
 {
@@ -1859,8 +1856,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless, once the commitment has ended (settled, or cancelled, defaulted or forfeited after an advance funded the pool, #384) and the claim window has closed: pays everything still in the pool — unclaimed shares plus the rounding remainder — to the cooperative. Emits `AllocationRemainder` (#377) with the remainder part, then `MemberPoolSwept`.*
 
-### 101. `push_shares`
-### 103. `push_shares`
+### 104. `push_shares`
 
 ```json
 {
@@ -1877,8 +1873,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless Rung 3 push crank (#378): pays up to `MAX_PUSH_SHARES` (20) leaves, each given with its proof. A leaf is paid when its proof checks, it is unpaid, and its wallet is either the member's bound wallet (`SharePushed`) or the cooperative's own address — the fallback for a member with no wallet (`ShareToCooperative`). Anything else, including a failed transfer, is skipped and stays claimable. Returns how many were paid.*
 
-### 102. `bind_member_wallet`
-### 104. `bind_member_wallet`
+### 105. `bind_member_wallet`
 
 ```json
 {
@@ -1896,8 +1891,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Rung 3 push opt-in (#379). Requires both `wallet`'s and the cooperative's auth. Routes no money: `push_shares` only pays a leaf whose own wallet is the bound one. Re-binding needs both signatures again and `wallet_rebind_cooldown_secs`. Not this contract or the cooperative. `Draft` through `Settled`. Emits `MemberWalletBound`.*
 
-### 103. `get_member_wallet`
-### 105. `get_member_wallet`
+### 106. `get_member_wallet`
 
 ```json
 {
@@ -1914,8 +1908,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — the member's bound `MemberWallet { wallet, bound_at }`, if any (#379).*
 
-### 104. `set_member_registry`
-### 106. `set_member_registry`
+### 107. `set_member_registry`
 
 ```json
 {
@@ -1932,8 +1925,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Agrees the cross-commitment member-uniqueness registry (#391). Requires buyer and cooperative auth; `Draft` only, once. With one configured, `set_allocation` registers every member and is refused (`MemberAlreadyCommitted`) if another live commitment counts one.*
 
-### 105. `get_member_registry`
-### 107. `get_member_registry`
+### 108. `get_member_registry`
 
 ```json
 {
@@ -1948,8 +1940,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — the configured member-uniqueness registry, if any (#391).*
 
-### 106. `consent_multi_commitment`
-### 108. `consent_multi_commitment`
+### 109. `consent_multi_commitment`
 
 ```json
 {
@@ -1967,8 +1958,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Cooperative-gated half of the two-party override that lets one member be counted by this commitment and `other` at once (legitimate multi-crop membership, #391).*
 
-### 107. `release_members`
-### 109. `release_members`
+### 110. `release_members`
 
 ```json
 {
@@ -1986,18 +1976,12 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ## Summary
 
-| Total Methods | 107 public methods |
-|---|---|
-| Auth-gated | 51 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
-| Permissionless | 56 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 30 methods declare a `state_transition`, 32 are read-only views |
-| Error variants | 123 distinct `Error` variants across all methods |
-| Total Methods | 109 public methods |
+| Total Methods | 110 public methods |
 |---|---|
 | Auth-gated | 52 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
-| Permissionless | 57 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 31 methods declare a `state_transition`, 31 are read-only views |
-| Error variants | 126 distinct `Error` variants across all methods |
+| Permissionless | 58 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 31 methods declare a `state_transition`, 32 are read-only views |
+| Error variants | 128 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

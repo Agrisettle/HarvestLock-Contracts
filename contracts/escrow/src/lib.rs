@@ -872,13 +872,6 @@ pub enum Error {
     InvalidMemberWallet = 122,
     /// `push_shares` was given more than `MAX_PUSH_SHARES` entries (#378).
     PushBatchTooLarge = 123,
-    /// `claim_share` before settlement found nothing new to pay this member:
-    /// every advance funded so far has already been claimed (#384). Their
-    /// settlement share becomes claimable when `settle` funds it.
-    NothingToClaim = 124,
-    /// `get_member_entitlement` was asked about a member hash that is not
-    /// in the recorded allocation (#385).
-    MemberNotInAllocation = 125,
     /// `agree_fallback_rate` called before the fallback grace period has
     /// strictly passed since the last failed oracle probe (#422).
     FallbackGraceNotPassed = 124,
@@ -902,6 +895,13 @@ pub enum Error {
     /// The router contract could not answer at all (unreachable, panicking, or
     /// undecodable reply) (#423).
     RouterUnavailable = 131,
+    /// `claim_share` before settlement found nothing new to pay this member:
+    /// every advance funded so far has already been claimed (#384). Their
+    /// settlement share becomes claimable when `settle` funds it.
+    NothingToClaim = 132,
+    /// `get_member_entitlement` was asked about a member hash that is not
+    /// in the recorded allocation (#385).
+    MemberNotInAllocation = 133,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under

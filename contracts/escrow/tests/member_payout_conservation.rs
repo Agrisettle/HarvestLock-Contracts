@@ -75,6 +75,15 @@ fn config(default_cases: u32) -> ProptestConfig {
         .and_then(|s| s.parse().ok())
         .unwrap_or(CI_SEED);
     cfg.rng_seed = RngSeed::Fixed(seed);
+    // A contract-level case runs a whole season, so shrinking a failure can
+    // take minutes. Bound it: the failing case is still reported and saved,
+    // and a broken change fails fast (mutation testing gives each run 120 s).
+    // The nightly run can lift it with MEMBER_PAYOUT_SHRINK_SECS.
+    let shrink_secs = std::env::var("MEMBER_PAYOUT_SHRINK_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(10u32);
+    cfg.max_shrink_time = shrink_secs * 1_000;
     cfg
 }
 

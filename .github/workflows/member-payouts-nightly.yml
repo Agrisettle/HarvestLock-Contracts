@@ -33,6 +33,8 @@ jobs:
       # A new seed every run; printed below so a failure can be replayed with
       # MEMBER_PAYOUT_SEED=<seed> locally.
       MEMBER_PAYOUT_SEED: ${{ github.run_id }}
+      # Shrink failures fully at night; PR runs cap it at 10 s.
+      MEMBER_PAYOUT_SHRINK_SECS: "600"
     steps:
       - uses: actions/checkout@v7
 

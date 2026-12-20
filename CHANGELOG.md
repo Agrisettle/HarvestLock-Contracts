@@ -38,7 +38,7 @@ window from the end; `sweep_member_pool` works in any ended status. New view
 received, projected range and what they have been paid, from the contract's
 own arithmetic, in every status (`MemberNotInAllocation` for an unknown
 member). `member_share` no longer overflows near `MAX_TOTAL_AMOUNT`. New
-errors 124–125. **Behaviour change at Rungs 2/3:** the cooperative's advance
+errors 132–133. **Behaviour change at Rungs 2/3:** the cooperative's advance
 receipts shrink to its part, and every member's total grows by their share of
 the advances. Rung 1 is unchanged. New tests: `member_advances`,
 `member_entitlement`, the `member_payout_conservation` property test (fixed
