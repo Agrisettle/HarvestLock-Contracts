@@ -659,12 +659,13 @@ mirror `CommitmentTerms` and `DepartedMemberPolicy` change in step.
 | `DataKey::DepartedMembers` | instance | `Vec<DepartedMember { member_hash, share_bps, estate_wallet, voluntary, departed_at, resolved }>` | `mark_member_departed`, `settle` (#381); at most 20 |
 | `DataKey::SweepCursor` | instance | `u32` | `sweep_unclaimed_member_shares` (#382) |
 
-**Error — 11 added:** `AllocationTotalChanged=124`,
-`AllocationHasDepartures=125`, `MemberAlreadyDeparted=126`,
-`InvalidEstateWallet=127`, `MemberConsentUnverifiable=128`,
-`InvalidMemberClaimWindow=129`, `RedistributionFixed=130`,
-`MemberNotInAllocation=131`, `AmendmentRootRequired=132`,
-`TooManyDepartedMembers=133`, `NothingToSweep=134`.
+**Error — 11 added** (after main's `MemberNotInAllocation=133`, which
+`mark_member_departed` reuses): `AllocationTotalChanged=134`,
+`AllocationHasDepartures=135`, `MemberAlreadyDeparted=136`,
+`InvalidEstateWallet=137`, `MemberConsentUnverifiable=138`,
+`InvalidMemberClaimWindow=139`, `RedistributionFixed=140`,
+`AmendmentRootRequired=141`, `TooManyDepartedMembers=142`,
+`NothingToSweep=143`, `AmendmentAfterClaims=144`.
 
 **Events added (4):** `allocation_amended` (#380), `member_departed`,
 `member_share_redirected` (#381), `member_share_swept` (#382) — see

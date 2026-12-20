@@ -872,40 +872,6 @@ pub enum Error {
     InvalidMemberWallet = 122,
     /// `push_shares` was given more than `MAX_PUSH_SHARES` entries (#378).
     PushBatchTooLarge = 123,
-    /// `amend_allocation` would change the total cooperative share (#380).
-    /// An amendment may only re-divide the agreed share, never resize it.
-    AllocationTotalChanged = 124,
-    /// `amend_allocation` after a member was marked departed (#380, #381).
-    /// A departure is resolved against the list it was recorded on.
-    AllocationHasDepartures = 125,
-    /// The member is already marked departed, or a departed member tried to
-    /// claim or be pushed a share (#381).
-    MemberAlreadyDeparted = 126,
-    /// `mark_member_departed`'s `estate_wallet` is missing under `ToEstate`,
-    /// given under another policy, or is this contract or the cooperative
-    /// (#381).
-    InvalidEstateWallet = 127,
-    /// A voluntary departure on a commitment with no allocation root (#381):
-    /// without a root there is no committed wallet to check the member's
-    /// signature against.
-    MemberConsentUnverifiable = 128,
-    /// `member_claim_window_secs` is over `MAX_MEMBER_CLAIM_WINDOW_SECS`
-    /// (#382).
-    InvalidMemberClaimWindow = 129,
-    /// `mark_member_departed` after settlement under `RedistributeProRata`
-    /// (#381): every remaining member's share was fixed when the pool was
-    /// funded, so there is nothing left to redistribute into.
-    RedistributionFixed = 130,
-    /// `member_hash` is not in the recorded allocation (#381).
-    MemberNotInAllocation = 131,
-    /// `amend_allocation` on a commitment with an allocation root but no new
-    /// root (#380): the old root would commit to the old list.
-    AmendmentRootRequired = 132,
-    /// `MAX_DEPARTED_MEMBERS` members are already marked departed (#381).
-    TooManyDepartedMembers = 133,
-    /// `sweep_unclaimed_member_shares` found nothing left to sweep or
-    /// disclose (#382).
-    NothingToSweep = 134,
     /// `agree_fallback_rate` called before the fallback grace period has
     /// strictly passed since the last failed oracle probe (#422).
     FallbackGraceNotPassed = 124,
@@ -936,6 +902,42 @@ pub enum Error {
     /// `get_member_entitlement` was asked about a member hash that is not
     /// in the recorded allocation (#385).
     MemberNotInAllocation = 133,
+    /// `amend_allocation` would change the total cooperative share (#380).
+    /// An amendment may only re-divide the agreed share, never resize it.
+    AllocationTotalChanged = 134,
+    /// `amend_allocation` after a member was marked departed (#380, #381).
+    /// A departure is resolved against the list it was recorded on.
+    AllocationHasDepartures = 135,
+    /// The member is already marked departed, or a departed member tried to
+    /// claim or be pushed a share (#381).
+    MemberAlreadyDeparted = 136,
+    /// `mark_member_departed`'s `estate_wallet` is missing under `ToEstate`,
+    /// given under another policy, or is this contract or the cooperative
+    /// (#381).
+    InvalidEstateWallet = 137,
+    /// A voluntary departure on a commitment with no allocation root (#381):
+    /// without a root there is no committed wallet to check the member's
+    /// signature against.
+    MemberConsentUnverifiable = 138,
+    /// `member_claim_window_secs` is over `MAX_MEMBER_CLAIM_WINDOW_SECS`
+    /// (#382).
+    InvalidMemberClaimWindow = 139,
+    /// `mark_member_departed` after settlement under `RedistributeProRata`
+    /// (#381): every remaining member's share was fixed when the pool was
+    /// funded, so there is nothing left to redistribute into.
+    RedistributionFixed = 140,
+    /// `amend_allocation` on a commitment with an allocation root but no new
+    /// root (#380): the old root would commit to the old list.
+    AmendmentRootRequired = 141,
+    /// `MAX_DEPARTED_MEMBERS` members are already marked departed (#381).
+    TooManyDepartedMembers = 142,
+    /// `sweep_unclaimed_member_shares` found nothing left to sweep or
+    /// disclose (#382).
+    NothingToSweep = 143,
+    /// `amend_allocation` after a member has already claimed part of the
+    /// member pool (#380, #384): their payment was a share of the old
+    /// division, so re-dividing now could pay the pool out twice.
+    AmendmentAfterClaims = 144,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1056,15 +1058,6 @@ pub enum DataKey {
     /// `MemberWallet` a member bound for Rung 3 pushes (#379). One
     /// persistent entry per bound member.
     MemberWallet(BytesN<32>),
-    /// `u32`: the allocation's version (#380). Absent means version 1 — the
-    /// list `set_allocation` recorded; each `amend_allocation` adds one.
-    AllocationVersion,
-    /// `Vec<DepartedMember>`: members marked departed (#381), at most
-    /// `MAX_DEPARTED_MEMBERS`. Absent until the first departure.
-    DepartedMembers,
-    /// `u32`: how far `sweep_unclaimed_member_shares` has disclosed the
-    /// allocation, as an index into it (#382).
-    SweepCursor,
     /// `i128` — what one member has been paid by claims made before the
     /// commitment ended (#384), so a later claim pays only the difference.
     /// One persistent entry per member who claimed an advance share early;
@@ -1075,6 +1068,15 @@ pub enum DataKey {
     /// claim or a push skips reading one: a commitment whose members only
     /// claim after `settle` pays exactly what it did before.
     MemberEarlyClaims,
+    /// `u32`: the allocation's version (#380). Absent means version 1 — the
+    /// list `set_allocation` recorded; each `amend_allocation` adds one.
+    AllocationVersion,
+    /// `Vec<DepartedMember>`: members marked departed (#381), at most
+    /// `MAX_DEPARTED_MEMBERS`. Absent until the first departure.
+    DepartedMembers,
+    /// `u32`: how far `sweep_unclaimed_member_shares` has disclosed the
+    /// allocation, as an index into it (#382).
+    SweepCursor,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -5252,7 +5254,12 @@ impl EscrowContract {
         // What the contract divides by: the root's copy once one is committed.
         let total_bps = root.as_ref().map_or(listed_bps, |r| r.total_share_bps);
         let terms = Self::payout_terms(&env);
-        let share = |funded: i128| Self::share_of(funded, share_bps, total_bps);
+        // #381: under `RedistributeProRata` the remaining members divide the
+        // departed shares, exactly as `claim_share` pays them.
+        let share_total = root
+            .as_ref()
+            .map_or(total_bps, |r| Self::share_divisor(&env, r));
+        let share = |funded: i128| Self::share_of(funded, share_bps, share_total);
         let part = |payment: i128| Self::members_part(&terms, total_bps, payment);
 
         // The members' part of every advance claimed so far: what the pool
@@ -5445,11 +5452,6 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::MemberPoolFunded)
             .unwrap_or(pool.remaining);
-        let amount = Self::share_of(funded, share_bps, Self::share_divisor(&env, &commitment));
-        // Floored arithmetic guarantees the pool covers every share (§7), so
-        // this is belt and braces rather than a reachable branch.
-        let amount = if amount > pool.remaining {
-            pool.remaining
         let paid_key = DataKey::MemberPaid(member_hash.clone());
         let early_claims = env.storage().instance().has(&DataKey::MemberEarlyClaims);
         let paid: i128 = if early_claims {
@@ -5459,7 +5461,10 @@ impl EscrowContract {
         };
         // Floored arithmetic guarantees the pool covers every share (§7), so
         // the cap at `remaining` is belt and braces, not a reachable branch.
-        let amount = (Self::share_of(funded, share_bps, commitment.total_share_bps) - paid)
+        // #381: under `RedistributeProRata` the departed shares are divided
+        // among the remaining members.
+        let divisor = Self::share_divisor(&env, &commitment);
+        let amount = (Self::share_of(funded, share_bps, divisor) - paid)
             .max(0)
             .min(pool.remaining);
         if !ended && amount == 0 {
@@ -5569,7 +5574,7 @@ impl EscrowContract {
     ///   been disclosed.
     pub fn sweep_unclaimed_member_shares(env: Env, limit: u32) -> Result<i128, Error> {
         let c = Self::load(&env)?;
-        if c.status != Status::Settled {
+        if !Self::status_is_terminal(&c.status) {
             return Err(Error::InvalidState);
         }
         let commitment: AllocationCommitment = env
@@ -5636,9 +5641,12 @@ impl EscrowContract {
             {
                 continue;
             }
+            let amount = (Self::share_of(funded, m.share_bps, divisor)
+                - Self::member_paid(&env, &m.member_hash))
+            .max(0);
             MemberShareSwept {
                 member_hash: m.member_hash,
-                amount: Self::share_of(funded, m.share_bps, divisor),
+                amount,
             }
             .publish(&env);
         }
@@ -5843,6 +5851,14 @@ impl EscrowContract {
                 pool = Some(open);
             }
         }
+        // #381, #384: under `RedistributeProRata` a departed member's share
+        // goes back to the others in full, which cannot include an advance
+        // share they have already been paid.
+        if policy == DepartedMemberPolicy::RedistributeProRata
+            && Self::member_paid(&env, &member_hash) > 0
+        {
+            return Err(Error::MemberAlreadyClaimed);
+        }
         let voluntary = match &consent {
             Some(mc) => {
                 let root = commitment
@@ -5884,8 +5900,10 @@ impl EscrowContract {
                 .instance()
                 .get(&DataKey::MemberPoolFunded)
                 .unwrap_or(open.remaining);
-            let amount =
-                Self::share_of(funded, share_bps, commitment.total_share_bps).min(open.remaining);
+            let amount = (Self::share_of(funded, share_bps, commitment.total_share_bps)
+                - Self::member_paid(&env, &member_hash))
+            .max(0)
+            .min(open.remaining);
             let recipient = record
                 .estate_wallet
                 .clone()
@@ -6016,7 +6034,6 @@ impl EscrowContract {
             if Self::is_departed(&env, &e.member_hash) {
                 continue;
             }
-            let amount = Self::share_of(funded, e.share_bps, divisor).min(pool.remaining);
             // An advance share the member already claimed is not paid twice.
             let paid: i128 = if early_claims {
                 env.storage()
@@ -6026,7 +6043,7 @@ impl EscrowContract {
             } else {
                 0
             };
-            let amount = (Self::share_of(funded, e.share_bps, commitment.total_share_bps) - paid)
+            let amount = (Self::share_of(funded, e.share_bps, divisor) - paid)
                 .max(0)
                 .min(pool.remaining);
             // Soroban never re-enters a contract already on the call stack,
@@ -7322,6 +7339,9 @@ impl EscrowContract {
         // Without one this returns `coop_payment` untouched — Rung 1, which is
         // every commitment that has not opted in.
         let coop_payment = Self::fund_member_pool(&env, &c, coop_payment, None);
+        // #381: departures recorded before settlement are resolved now that
+        // the pool holds everything it ever will.
+        let coop_payment = coop_payment + Self::resolve_departures(&env, &c);
 
         // Attempt the swap payout when requested and the coop is owed
         // something. On slippage breach or router failure, fall back to
@@ -10234,91 +10254,151 @@ impl EscrowContract {
         else {
             return payment;
         };
-        if coop_payment <= 0 || commitment.total_share_bps == 0 {
-            return coop_payment;
-        }
-        // Rung 2: the members' allocated share of the payment; the cooperative
-        // keeps the unallocated rest. Rung 3 (#378): the cooperative keeps
-        // only its agreed margin and the members split everything else by
-        // share (`member_share` divides by `total_share_bps`).
-        let terms = Self::payout_terms(env);
-        let pool = if terms.payout_rung == PayoutRung::DirectByDefault {
-            coop_payment - Self::bps_amount(coop_payment, terms.coop_margin_bps)
-        } else {
-            coop_payment * commitment.total_share_bps as i128 / 10_000
-        };
+        let part = Self::members_part(
+            &Self::payout_terms(env),
+            commitment.total_share_bps,
+            payment,
+        );
         // #381: when every member has departed under `RedistributeProRata`
         // there is nobody left to redistribute to; the cooperative is paid.
-        if pool <= 0 || Self::share_divisor(env, &commitment) == 0 {
-            return coop_payment;
+        if part <= 0 || Self::share_divisor(env, &commitment) == 0 {
+            return payment;
         }
-        // #382: the member claim window, when agreed; otherwise the tranche
-        // claim window every commitment used before it existed.
-        let window = if terms.member_claim_window_secs == 0 {
-            c.claim_window_secs
-        } else {
-            terms.member_claim_window_secs
+        // A share's claim window runs from the latest payment into the pool,
+        // and is extended again when the commitment ends (`set_status`).
+        let window_end = env
+            .ledger()
+            .timestamp()
+            .saturating_add(Self::member_claim_window(env, c));
+        let funded = env
+            .storage()
+            .instance()
+            .get::<_, i128>(&DataKey::MemberPoolFunded)
+            .unwrap_or(0)
+            .saturating_add(part);
+        let pool = match env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        {
+            Some(p) => MemberPool {
+                remaining: p.remaining + part,
+                claim_deadline: p.claim_deadline.max(window_end),
+                claimed_count: p.claimed_count,
+            },
+            None => MemberPool {
+                remaining: part,
+                claim_deadline: window_end,
+                claimed_count: 0,
+            },
         };
-        let claim_deadline = env.ledger().timestamp().saturating_add(window);
         env.storage()
             .instance()
-            .set(&DataKey::MemberPoolFunded, &pool);
-        MemberPoolFundedEvent {
-            amount: pool,
-            total_share_bps: commitment.total_share_bps,
-            claim_deadline,
+            .set(&DataKey::MemberPoolFunded, &funded);
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+        match tranche {
+            Some(tranche) => MemberAdvanceFunded {
+                tranche,
+                amount: part,
+                pool_funded: funded,
+            }
+            .publish(env),
+            None => MemberPoolFundedEvent {
+                amount: part,
+                total_share_bps: commitment.total_share_bps,
+                claim_deadline: pool.claim_deadline,
+            }
+            .publish(env),
         }
-        .publish(env);
-        let mut member_pool = MemberPool {
-            remaining: pool,
-            claim_deadline,
-            claimed_count: 0,
-        };
-        let to_cooperative = Self::resolve_departures(
-            env,
-            c,
-            &commitment,
-            terms.departed_member_policy,
-            pool,
-            &mut member_pool,
-        );
-        env.storage()
-            .instance()
-            .set(&DataKey::MemberPool, &member_pool);
-        coop_payment - pool + to_cooperative
+        payment - part
     }
 
-    /// Resolve every recorded departure as settlement funds the member pool
-    /// (#381). Returns what goes to the cooperative on top of its payment.
+    /// How long members have to claim once the commitment has ended (#382):
+    /// `member_claim_window_secs` when agreed, otherwise the tranche
+    /// `claim_window_secs` every commitment used before that term existed.
+    fn member_claim_window(env: &Env, c: &Commitment) -> u64 {
+        match Self::payout_terms(env).member_claim_window_secs {
+            0 => c.claim_window_secs,
+            secs => secs,
+        }
+    }
+
+    /// Tokens the contract holds for members (#384). They left the deal
+    /// when the advance or settlement that funded them was paid, so no
+    /// principal formula may count them.
+    fn member_pool_held(env: &Env) -> i128 {
+        env.storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+            .map_or(0, |p| p.remaining)
+    }
+
+    /// A commitment can end with members' shares still unclaimed, from an
+    /// advance claimed long before (#384). Give them a full claim window
+    /// from the end, not from the advance.
+    fn extend_member_claim_window(env: &Env, c: &Commitment) {
+        if let Some(mut pool) = env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        {
+            let window_end = env
+                .ledger()
+                .timestamp()
+                .saturating_add(Self::member_claim_window(env, c));
+            pool.claim_deadline = pool.claim_deadline.max(window_end);
+            env.storage().instance().set(&DataKey::MemberPool, &pool);
+        }
+    }
+
+    /// Resolve every departure recorded before settlement (#381), once
+    /// `settle` has paid the last of the season into the member pool. Returns
+    /// what goes to the cooperative on top of its settlement payment.
     ///
-    /// Each departed share is the member's floored share of the funded pool,
-    /// computed exactly as their claim would have been:
-    /// - `ToCooperative`: added to the cooperative's settlement leg;
+    /// Each departed share is what the member's final claim would have paid:
+    /// their floored share of everything funded (advances and settlement,
+    /// #384), less any advance share they claimed before leaving.
+    /// - `ToCooperative`: added to the cooperative's settlement payment;
     /// - `ToEstate`: transferred to the estate wallet. A transfer that fails
     ///   (no trustline) leaves the share in the pool, unresolved, so it is
-    ///   swept to the cooperative with the other unclaimed shares instead of
+    ///   swept to the cooperative with the unclaimed shares instead of
     ///   blocking settlement;
     /// - `RedistributeProRata`: left in the pool, where `share_divisor`
     ///   divides it among the remaining members.
-    fn resolve_departures(
-        env: &Env,
-        c: &Commitment,
-        commitment: &AllocationCommitment,
-        policy: DepartedMemberPolicy,
-        funded: i128,
-        pool: &mut MemberPool,
-    ) -> i128 {
+    fn resolve_departures(env: &Env, c: &Commitment) -> i128 {
         let departed = Self::departed_members(env);
         if departed.is_empty() {
             return 0;
         }
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return 0;
+        };
+        let Some(mut pool) = env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        else {
+            return 0;
+        };
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(0);
+        let policy = Self::payout_terms(env).departed_member_policy;
         let this = env.current_contract_address();
         let token = token::Client::new(env, &c.token);
         let mut to_cooperative = 0i128;
         let mut resolved = Vec::new(env);
         for mut d in departed.iter() {
-            let amount =
-                Self::share_of(funded, d.share_bps, commitment.total_share_bps).min(pool.remaining);
+            let amount = (Self::share_of(funded, d.share_bps, commitment.total_share_bps)
+                - Self::member_paid(env, &d.member_hash))
+            .max(0)
+            .min(pool.remaining);
             let recipient = match policy {
                 DepartedMemberPolicy::ToCooperative => {
                     to_cooperative += amount;
@@ -10352,10 +10432,32 @@ impl EscrowContract {
             .publish(env);
             resolved.push_back(d);
         }
+        // Every member departed under `RedistributeProRata`: nobody is left to
+        // redistribute to, so what advances put in the pool goes to the
+        // cooperative with its settlement payment.
+        if policy == DepartedMemberPolicy::RedistributeProRata
+            && Self::share_divisor(env, &commitment) == 0
+        {
+            to_cooperative += pool.remaining;
+            pool.remaining = 0;
+        }
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
         env.storage()
             .instance()
             .set(&DataKey::DepartedMembers, &resolved);
         to_cooperative
+    }
+
+    /// What a member has already been paid by claims made before the
+    /// commitment ended (#384): 0 unless an early claim was ever made.
+    fn member_paid(env: &Env, member_hash: &BytesN<32>) -> i128 {
+        if !env.storage().instance().has(&DataKey::MemberEarlyClaims) {
+            return 0;
+        }
+        env.storage()
+            .persistent()
+            .get(&DataKey::MemberPaid(member_hash.clone()))
+            .unwrap_or(0)
     }
 
     /// The members marked departed (#381); empty when there are none.
@@ -10440,6 +10542,11 @@ impl EscrowContract {
         }
         if env.storage().instance().has(&DataKey::DepartedMembers) {
             return Err(Error::AllocationHasDepartures);
+        }
+        // #384: once a member has been paid a share of an advance, the pool
+        // is divided by the list they were paid under.
+        if env.storage().instance().has(&DataKey::MemberEarlyClaims) {
+            return Err(Error::AmendmentAfterClaims);
         }
         Ok(())
     }
@@ -10535,83 +10642,6 @@ impl EscrowContract {
         }
         .publish(&env);
         Ok(amount)
-        let part = Self::members_part(
-            &Self::payout_terms(env),
-            commitment.total_share_bps,
-            payment,
-        );
-        if part <= 0 {
-            return payment;
-        }
-        // A share's claim window runs from the latest payment into the pool,
-        // and is extended again when the commitment ends (`set_status`).
-        let window_end = env.ledger().timestamp().saturating_add(c.claim_window_secs);
-        let funded = env
-            .storage()
-            .instance()
-            .get::<_, i128>(&DataKey::MemberPoolFunded)
-            .unwrap_or(0)
-            .saturating_add(part);
-        let pool = match env
-            .storage()
-            .instance()
-            .get::<_, MemberPool>(&DataKey::MemberPool)
-        {
-            Some(p) => MemberPool {
-                remaining: p.remaining + part,
-                claim_deadline: p.claim_deadline.max(window_end),
-                claimed_count: p.claimed_count,
-            },
-            None => MemberPool {
-                remaining: part,
-                claim_deadline: window_end,
-                claimed_count: 0,
-            },
-        };
-        env.storage()
-            .instance()
-            .set(&DataKey::MemberPoolFunded, &funded);
-        env.storage().instance().set(&DataKey::MemberPool, &pool);
-        match tranche {
-            Some(tranche) => MemberAdvanceFunded {
-                tranche,
-                amount: part,
-                pool_funded: funded,
-            }
-            .publish(env),
-            None => MemberPoolFundedEvent {
-                amount: part,
-                total_share_bps: commitment.total_share_bps,
-                claim_deadline: pool.claim_deadline,
-            }
-            .publish(env),
-        }
-        payment - part
-    }
-
-    /// Tokens the contract holds for members (#384). They left the deal
-    /// when the advance or settlement that funded them was paid, so no
-    /// principal formula may count them.
-    fn member_pool_held(env: &Env) -> i128 {
-        env.storage()
-            .instance()
-            .get::<_, MemberPool>(&DataKey::MemberPool)
-            .map_or(0, |p| p.remaining)
-    }
-
-    /// A commitment can end with members' shares still unclaimed, from an
-    /// advance claimed long before (#384). Give them a full claim window
-    /// from the end, not from the advance.
-    fn extend_member_claim_window(env: &Env, c: &Commitment) {
-        if let Some(mut pool) = env
-            .storage()
-            .instance()
-            .get::<_, MemberPool>(&DataKey::MemberPool)
-        {
-            let window_end = env.ledger().timestamp().saturating_add(c.claim_window_secs);
-            pool.claim_deadline = pool.claim_deadline.max(window_end);
-            env.storage().instance().set(&DataKey::MemberPool, &pool);
-        }
     }
 
     /// Whether a status is terminal: no further state-changing call is

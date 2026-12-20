@@ -23,11 +23,11 @@ anything that depends on one still existing.
 
 **The member lifecycle: joint amendments, departed members, the unclaimed
 share sweep and member-level events (#380–#383)** — builds on the member pool
-below; see [`docs/allocation-amendments.md`](./docs/allocation-amendments.md).
+and per-member advances below; see [`docs/allocation-amendments.md`](./docs/allocation-amendments.md).
 `amend_allocation(members, root)` (#380) re-divides the allocation by buyer
 **and** cooperative consent, never changing the total share
 (`AllocationTotalChanged`), from `Draft` through `Delivered` but never while
-`Disputed` or after settlement; behind a root it needs the new root, and with
+`Disputed`, after settlement, or once a member has claimed an advance share; behind a root it needs the new root, and with
 a registry it releases dropped members and registers new ones. Each amendment
 bumps `get_allocation_version` and emits `AllocationAmended`, so the history
 rebuilds from events alone. `CommitmentTerms` gains `departed_member_policy`
@@ -42,9 +42,10 @@ sweeps the unclaimed pool to the cooperative after the member window and
 emits one `MemberShareSwept` per unclaimed member, paged behind a cursor.
 New events `AllocationAmended`, `MemberDeparted`, `MemberShareRedirected`,
 `MemberShareSwept` (#383) are pinned in `events.snapshot` and costed in
-`tests/event_cost.rs`. Errors `124`–`134` appended; budget baseline re-blessed
+`tests/event_cost.rs`. Errors `134`–`144` appended; budget baseline re-blessed
 (+1–2% CPU and +112 instance bytes on Rung 2/3 calls, from the two new
 `PayoutTerms` fields).
+
 **Advances paid per member, a live entitlement view, and payout property and
 limit tests (#384–#387)** — builds on Rungs 2 and 3 below. With an allocation
 root, claiming an advance tranche (`claim_advance_1`/`_2`, `claim_advance`,

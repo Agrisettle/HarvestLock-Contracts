@@ -1626,7 +1626,7 @@
                                   "symbol": "resolved"
                                 },
                                 "val": {
-                                  "bool": false
+                                  "bool": true
                                 }
                               },
                               {
@@ -1676,7 +1676,7 @@
                                   "symbol": "resolved"
                                 },
                                 "val": {
-                                  "bool": false
+                                  "bool": true
                                 }
                               },
                               {
@@ -1726,7 +1726,7 @@
                                   "symbol": "resolved"
                                 },
                                 "val": {
-                                  "bool": false
+                                  "bool": true
                                 }
                               },
                               {
@@ -1760,6 +1760,55 @@
                       },
                       "val": {
                         "vec": []
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "MemberPool"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "claim_deadline"
+                            },
+                            "val": {
+                              "u64": "604800"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "claimed_count"
+                            },
+                            "val": {
+                              "u32": 3
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "remaining"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "MemberPoolFunded"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "i128": "299970"
                       }
                     },
                     {

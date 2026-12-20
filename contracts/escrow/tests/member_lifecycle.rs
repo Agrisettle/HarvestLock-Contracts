@@ -34,14 +34,17 @@ const TOTAL: i128 = 1_000_003;
 /// What `settle` owes the cooperative at full delivery: `TOTAL` less the two
 /// 15% advances (`150,000` each, floored).
 const SETTLEMENT: i128 = 700_003;
-/// Three members of 3,333 bps each: 9,999 bps allocated. The Rung 2 pool is
-/// floor(700,003 × 9,999 / 10,000) = 699,932; the cooperative keeps 71.
+/// Three members of 3,333 bps each: 9,999 bps allocated. Since #384 the
+/// advances fund the Rung 2 pool like the settlement: floor(700,003 × 9,999 /
+/// 10,000) = 699,932 from `settle` plus floor(150,000 × 9,999 / 10,000) =
+/// 149,985 from each advance, so 999,902. `settle` pays the cooperative the
+/// unallocated 71.
 const SHARE: u32 = 3_333;
-const POOL: i128 = 699_932;
+const POOL: i128 = 999_902;
 const UNALLOCATED: i128 = 71;
-/// Each member's share: floor(699,932 × 3,333 / 9,999) = 233,310.
-const EACH: i128 = 233_310;
-/// What flooring three shares leaves: 699,932 − 3 × 233,310.
+/// Each member's share: floor(999,902 × 3,333 / 9,999) = 333,300.
+const EACH: i128 = 333_300;
+/// What flooring three shares leaves: 999,902 − 3 × 333,300.
 const REMAINDER: i128 = 2;
 
 fn hash(env: &Env, n: u8) -> BytesN<32> {
@@ -393,13 +396,13 @@ fn settlement_pays_the_latest_version_and_old_proofs_stop_working() {
 
     // An old leaf no longer reconstructs the committed root.
     assert_eq!(claim(&w, &old[0], &old_proofs[0]), Err(Error::InvalidProof));
-    // floor(699,932 × share / 9,999) for 3,000 / 3,500 / 2,499 / 1,000.
-    let expected = [210_000i128, 245_000, 174_930, 70_000];
+    // floor(999,902 × share / 9,999) for 3,000 / 3,500 / 2,499 / 1,000.
+    let expected = [300_000i128, 350_000, 249_900, 100_000];
     for (i, l) in amended.iter().enumerate() {
         assert_eq!(claim(&w, l, &proofs[i]), Ok(expected[i]));
     }
     close_window(&w);
-    // 699,932 − 699,930.
+    // 999,902 − 999,900.
     assert_eq!(w.contract.sweep_member_pool(), 2);
     assert_eq!(w.token.balance(&w.contract.address), 0);
 }
@@ -471,7 +474,7 @@ fn to_cooperative_adds_the_departed_share_to_the_cooperatives_settlement() {
     assert_eq!(w.contract.sweep_member_pool(), REMAINDER);
     assert_eq!(
         w.token.balance(&w.cooperative) - coop_before,
-        SETTLEMENT - 2 * EACH
+        UNALLOCATED + EACH + REMAINDER
     );
 }
 
@@ -555,7 +558,7 @@ fn an_estate_that_cannot_receive_falls_back_to_the_sweep() {
 #[test]
 fn redistribute_pro_rata_divides_the_departed_share_among_the_rest() {
     let w = rung2(DepartedMemberPolicy::RedistributeProRata);
-    // 2,000 + 3,333 + 4,666 = 9,999 bps: the same pool of 699,932.
+    // 2,000 + 3,333 + 4,666 = 9,999 bps: the same pool of 999,902.
     let leaves = leaves_of(&w, &[2_000, 3_333, 4_666]);
     let proofs = commit(&w, &leaves);
     w.drive_to_delivered();
@@ -576,17 +579,17 @@ fn redistribute_pro_rata_divides_the_departed_share_among_the_rest() {
     assert_eq!(w.token.balance(&w.cooperative) - coop_before, UNALLOCATED);
     assert_eq!(w.contract.get_member_pool().unwrap().remaining, POOL);
     // Divided by the remaining 6,666 bps:
-    // floor(699,932 × 2,000 / 6,666) = floor(210,000.6) = 210,000;
-    // floor(699,932 × 4,666 / 6,666) = floor(489,931.9) = 489,931.
-    assert_eq!(w.contract.quote_share(&2_000), 210_000);
-    assert_eq!(claim(&w, &leaves[0], &proofs[0]), Ok(210_000));
-    assert_eq!(claim(&w, &leaves[2], &proofs[2]), Ok(489_931));
+    // floor(999,902 × 2,000 / 6,666) = floor(300,000.6) = 300,000;
+    // floor(999,902 × 4,666 / 6,666) = floor(699,901.4) = 699,901.
+    assert_eq!(w.contract.quote_share(&2_000), 300_000);
+    assert_eq!(claim(&w, &leaves[0], &proofs[0]), Ok(300_000));
+    assert_eq!(claim(&w, &leaves[2], &proofs[2]), Ok(699_901));
     assert_eq!(
         claim(&w, &leaves[1], &proofs[1]),
         Err(Error::MemberAlreadyDeparted)
     );
     close_window(&w);
-    // 699,932 − 699,931: rounding only, and disclosed as such.
+    // 999,902 − 999,901: rounding only, and disclosed as such.
     assert_eq!(w.contract.sweep_unclaimed_member_shares(&0), 1);
     assert!(emitted(
         &w,
@@ -610,12 +613,14 @@ fn redistribute_pro_rata_with_nobody_left_pays_the_cooperative() {
     }
     let coop_before = w.token.balance(&w.cooperative);
     w.contract.settle();
-    assert_eq!(w.token.balance(&w.cooperative) - coop_before, SETTLEMENT);
-    assert_eq!(w.contract.get_member_pool(), None);
+    // The whole settlement, plus the members' part of both advances
+    // (2 × 149,985) that was already in the pool.
     assert_eq!(
-        w.contract.try_sweep_unclaimed_member_shares(&0),
-        Err(Ok(Error::NothingToSweep))
+        w.token.balance(&w.cooperative) - coop_before,
+        SETTLEMENT + 299_970
     );
+    assert_eq!(w.contract.get_member_pool().unwrap().remaining, 0);
+    assert_eq!(w.token.balance(&w.contract.address), 0);
 }
 
 #[test]
@@ -712,8 +717,9 @@ fn push_shares_skips_a_departed_member() {
     w.drive_to_delivered();
     depart(&w, &leaves[0], None).unwrap();
     w.contract.settle();
-    // Rung 3, no margin: the pool is the whole 700,003, divided by the
-    // remaining 6,666 bps: floor(700,003 × 3,333 / 6,666) = 350,001.
+    // Rung 3, no margin: the pool is the whole 1,000,003 (both advances and
+    // the settlement), divided by the remaining 6,666 bps:
+    // floor(1,000,003 × 3,333 / 6,666) = 500,001.
     let mut page = Vec::new(&w.env);
     for (i, l) in leaves.iter().enumerate() {
         page.push_back(MemberShare {
@@ -725,8 +731,8 @@ fn push_shares_skips_a_departed_member() {
     }
     assert_eq!(w.contract.push_shares(&page), 2);
     assert_eq!(w.token.balance(&leaves[0].wallet), 0);
-    assert_eq!(w.token.balance(&leaves[1].wallet), 350_001);
-    assert_eq!(w.token.balance(&leaves[2].wallet), 350_001);
+    assert_eq!(w.token.balance(&leaves[1].wallet), 500_001);
+    assert_eq!(w.token.balance(&leaves[2].wallet), 500_001);
 }
 
 #[test]
@@ -1042,13 +1048,14 @@ fn the_sweep_names_every_unclaimed_member_once() {
 fn the_sweep_pages_through_a_large_allocation() {
     let w = rung2(DepartedMemberPolicy::ToCooperative);
     // 45 members of 222 bps: 9,990 bps. Pool floor(700,003 × 9,990 /
-    // 10,000) = 699,302; each floor(699,302 × 222 / 9,990) = 15,540.
+    // 10,000) = 699,302 plus 2 × floor(150,000 × 9,990 / 10,000) = 299,700,
+    // so 999,002; each floor(999,002 × 222 / 9,990) = 22,200.
     let leaves = leaves_of(&w, &[222; 45]);
     commit(&w, &leaves);
     w.drive_to_delivered();
     w.contract.settle();
     close_window(&w);
-    assert_eq!(w.contract.sweep_unclaimed_member_shares(&0), 699_302);
+    assert_eq!(w.contract.sweep_unclaimed_member_shares(&0), 999_002);
     assert_eq!(
         count_named(&w, "member_share_swept"),
         MAX_SWEEP_DISCLOSURES as usize
@@ -1060,7 +1067,7 @@ fn the_sweep_pages_through_a_large_allocation() {
         &w,
         MemberShareSwept {
             member_hash: leaves[26].member_hash.clone(),
-            amount: 15_540,
+            amount: 22_200,
         }
     ));
     assert_eq!(w.contract.sweep_unclaimed_member_shares(&500), 0);
@@ -1143,9 +1150,8 @@ mod conservation {
         #![proptest_config(ProptestConfig::with_cases(32))]
 
         /// #382: whichever members depart and whichever claim, under every
-        /// policy, settlement plus claims plus the sweep move exactly the
-        /// cooperative's settlement payment out of the escrow and leave
-        /// nothing behind.
+        /// policy, the advances, settlement, claims and the sweep move
+        /// exactly the whole deal out of the escrow and leave nothing behind.
         #[test]
         fn claims_departures_and_the_sweep_conserve_the_settlement(
             which in 0u8..3,
@@ -1158,6 +1164,7 @@ mod conservation {
             let proofs = commit(&w, &leaves);
             let estates: std::vec::Vec<Address> =
                 (0..3).map(|_| Address::generate(&w.env)).collect();
+            let coop_before = w.token.balance(&w.cooperative);
             w.drive_to_delivered();
             for i in 0..3 {
                 if departed[i] {
@@ -1166,7 +1173,6 @@ mod conservation {
                     depart(&w, &leaves[i], estate.as_ref()).unwrap();
                 }
             }
-            let coop_before = w.token.balance(&w.cooperative);
             w.contract.settle();
             for i in 0..3 {
                 if claimed[i] {
@@ -1185,8 +1191,121 @@ mod conservation {
             let to_members: i128 = leaves.iter().map(|l| w.token.balance(&l.wallet)).sum();
             let to_estates: i128 = estates.iter().map(|a| w.token.balance(a)).sum();
             let to_coop = w.token.balance(&w.cooperative) - coop_before;
-            prop_assert_eq!(to_members + to_estates + to_coop, SETTLEMENT);
+            // Advances and settlement together: the whole deal.
+            prop_assert_eq!(to_members + to_estates + to_coop, TOTAL);
             prop_assert_eq!(w.token.balance(&w.contract.address), 0);
         }
     }
+}
+
+// ===========================================================================
+// With advances paid per member (#384)
+// ===========================================================================
+
+/// Lock, open and claim the first advance: the members' part of it
+/// (floor(150,000 × 9,999 / 10,000) = 149,985) is now in the pool, and each
+/// member may claim floor(149,985 × 3,333 / 9,999) = 49,995 before settlement.
+fn first_advance_in_the_pool(w: &World) {
+    w.contract.lock();
+    w.contract.release_advance_1();
+    w.contract.claim_advance_1();
+}
+
+#[test]
+fn an_amendment_is_refused_once_a_member_has_claimed_an_advance_share() {
+    let w = rung2(DepartedMemberPolicy::ToCooperative);
+    let leaves = three(&w);
+    commit(&w, &leaves);
+    first_advance_in_the_pool(&w);
+    // Funded but unclaimed: the pool is still divided at claim time.
+    let amended = reweighted(&w);
+    let (root, _) = allocation_tree(&w.env, &amended);
+    assert_eq!(
+        w.contract
+            .amend_allocation(&list(&w.env, &amended), &Some(root)),
+        2
+    );
+    // Once anyone has been paid under a division, it is fixed.
+    let w = rung2(DepartedMemberPolicy::ToCooperative);
+    let leaves = three(&w);
+    let proofs = commit(&w, &leaves);
+    first_advance_in_the_pool(&w);
+    assert_eq!(claim(&w, &leaves[0], &proofs[0]), Ok(49_995));
+    let amended = reweighted(&w);
+    let (root, _) = allocation_tree(&w.env, &amended);
+    assert_eq!(
+        w.contract
+            .try_amend_allocation(&list(&w.env, &amended), &Some(root)),
+        Err(Ok(Error::AmendmentAfterClaims))
+    );
+}
+
+#[test]
+fn a_departed_member_cannot_claim_an_advance_share() {
+    let w = rung2(DepartedMemberPolicy::ToCooperative);
+    let leaves = three(&w);
+    let proofs = commit(&w, &leaves);
+    first_advance_in_the_pool(&w);
+    depart(&w, &leaves[1], None).unwrap();
+    assert_eq!(
+        claim(&w, &leaves[1], &proofs[1]),
+        Err(Error::MemberAlreadyDeparted)
+    );
+    assert_eq!(claim(&w, &leaves[0], &proofs[0]), Ok(49_995));
+}
+
+#[test]
+fn a_departure_pays_what_the_member_had_not_yet_claimed() {
+    let w = rung2(DepartedMemberPolicy::ToCooperative);
+    let leaves = three(&w);
+    let proofs = commit(&w, &leaves);
+    first_advance_in_the_pool(&w);
+    // Member 2 takes their share of the first advance, then leaves.
+    assert_eq!(claim(&w, &leaves[1], &proofs[1]), Ok(49_995));
+    depart(&w, &leaves[1], None).unwrap();
+    w.contract.mark_checkpoint();
+    w.contract.release_advance_2();
+    w.contract.claim_advance_2();
+    w.contract.ready_for_delivery();
+    w.contract.fund_remainder();
+    w.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
+    let coop_before = w.token.balance(&w.cooperative);
+    w.contract.settle();
+    // The rest of their share goes to the cooperative: 333,300 − 49,995.
+    assert!(emitted(
+        &w,
+        MemberShareRedirected {
+            member_hash: leaves[1].member_hash.clone(),
+            recipient: w.cooperative.clone(),
+            amount: EACH - 49_995,
+            policy: DepartedMemberPolicy::ToCooperative,
+        }
+    ));
+    assert_eq!(
+        w.token.balance(&w.cooperative) - coop_before,
+        UNALLOCATED + EACH - 49_995
+    );
+    assert_eq!(claim(&w, &leaves[0], &proofs[0]), Ok(EACH));
+    assert_eq!(claim(&w, &leaves[2], &proofs[2]), Ok(EACH));
+    close_window(&w);
+    assert_eq!(w.contract.sweep_member_pool(), REMAINDER);
+    assert_eq!(w.token.balance(&w.contract.address), 0);
+}
+
+#[test]
+fn pro_rata_cannot_redistribute_a_share_already_paid() {
+    let w = rung2(DepartedMemberPolicy::RedistributeProRata);
+    let leaves = three(&w);
+    let proofs = commit(&w, &leaves);
+    first_advance_in_the_pool(&w);
+    assert_eq!(claim(&w, &leaves[1], &proofs[1]), Ok(49_995));
+    assert_eq!(
+        depart(&w, &leaves[1], None),
+        Err(Error::MemberAlreadyClaimed)
+    );
+    // A member who has not claimed can still leave; the others' later
+    // claims are divided by the remaining 6,666 bps.
+    depart(&w, &leaves[2], None).unwrap();
+    // floor(149,985 × 3,333 / 6,666) = 74,992, less the 0 member 1 had.
+    assert_eq!(claim(&w, &leaves[0], &proofs[0]), Ok(74_992));
 }

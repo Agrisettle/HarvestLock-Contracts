@@ -206,12 +206,12 @@ Same harness, every scene at the largest allocation `set_allocation` records
 | `set_allocation` — the stored list (`set_allocation_200`) | 1,535,410 | 2 | 20,172 |
 | `set_allocation_root` — the root, on top of the list | 1,907,624 | 2 | 2,576 |
 | `settle`, Rung 1 (no root) | 700,842 | 3 | 2,552 |
-| `settle`, Rung 2 (`settle_member_pool`) | 1,374,160 | 1 | 2,760 |
-| `settle`, Rung 3 (`settle_direct`) | 1,601,554 | 3 | 3,212 |
-| `claim_share`, one member | 1,603,947 | 5 | 3,420 |
-| `push_shares`, one member | 1,724,697 | 4 | 3,352 |
-| `push_shares`, a full page of 20 (`push_shares_page`) | 12,636,853 | 42 | 10,268 |
-| `sweep_member_pool` | 2,187,017 | 3 | 3,056 |
+| `settle`, Rung 2 (`settle_member_pool`) | 1,448,016 | 1 | 2,760 |
+| `settle`, Rung 3 (`settle_direct`) | 1,673,633 | 3 | 3,212 |
+| `claim_share`, one member | 1,604,625 | 5 | 3,420 |
+| `push_shares`, one member | 1,728,688 | 4 | 3,352 |
+| `push_shares`, a full page of 20 (`push_shares_page`) | 12,640,844 | 42 | 10,268 |
+| `sweep_member_pool` | 2,186,434 | 3 | 3,056 |
 | `bind_member_wallet` | 1,116,828 | 3 | 368 |
 
 How to read it:
@@ -239,8 +239,8 @@ How to read it:
   (`AllocationRemainder`, #377): about 1.1M instructions over
   `get_member_pool` in the same scene, paid once per commitment.
 - **Scene overhead.** Calls that load the commitment in these 200-member
-  scenes start from about 1M instructions (`get_member_pool` 1,055,283)
-  against 171,615 for `has_claimed`, which loads nothing else; compare rows
+  scenes start from about 1M instructions (`get_member_pool` 1,056,115)
+  against 172,193 for `has_claimed`, which loads nothing else; compare rows
   with each other, not with the two-member scenes above.
 
 ### The member lifecycle (#380–#383)
@@ -249,10 +249,10 @@ Same 200-member scenes:
 
 | Call | CPU insns | Read entries | Write entries | Write bytes |
 | --- | ---: | ---: | ---: | ---: |
-| `amend_allocation` — a new 200-member list and root | 2,925,564 | 7 | 4 | 22,796 |
-| `mark_member_departed` — after settlement, paid at once | 2,383,461 | 11 | 6 | 3,752 |
-| `settle` with 20 departures under `RedistributeProRata` (`settle_with_departures`) | 2,331,829 | 5 | 1 | 7,052 |
-| `sweep_unclaimed_member_shares` — the transfer plus a page of 20 `MemberShareSwept` | 11,231,050 | 26 | 3 | 7,388 |
+| `amend_allocation` — a new 200-member list and root | 2,928,939 | 7 | 4 | 22,796 |
+| `mark_member_departed` — after settlement, paid at once | 2,386,559 | 11 | 6 | 3,752 |
+| `settle` with 20 departures under `RedistributeProRata` (`settle_with_departures`) | 2,565,965 | 5 | 1 | 7,052 |
+| `sweep_unclaimed_member_shares` — the transfer plus a page of 20 `MemberShareSwept` | 11,322,208 | 26 | 3 | 7,388 |
 
 - **An amendment rewrites the list**, so it costs what `set_allocation` does
   plus the root entry; it is a rare, two-signature call.

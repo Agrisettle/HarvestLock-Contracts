@@ -33,6 +33,12 @@ root)` is that amendment. It:
 - **is refused once any member has been marked departed**
   (`AllocationHasDepartures`), because a departure is recorded against the
   list as it stood;
+- **is refused once any member has claimed an advance share**
+  (`AmendmentAfterClaims`). Since #384 each advance the cooperative claims
+  funds the member pool and members may claim their share of it before
+  settlement; a member already paid under one division must not be paid
+  again under another. An advance in the pool that nobody has claimed yet
+  does not block an amendment — shares are computed at claim time;
 - **increments the allocation version** (`get_allocation_version`) and emits
   `AllocationAmended { version, member_count, total_share_bps, root }`.
 
@@ -78,24 +84,34 @@ the recorded allocation, never taken from the caller. At most
 `MAX_DEPARTED_MEMBERS` (20) departures, because settlement resolves all of
 them in one transaction.
 
-**When the share moves** is deterministic:
+**When the share moves** is deterministic. A departed member can claim no
+more from the moment they are marked, including advance shares (#384).
 
-- **Marked before settlement** — `settle` resolves every departure as it
-  funds the member pool. Each departed share is the member's floored share
-  of the funded pool, computed exactly as their claim would have been, so
-  rounding is the same as for everyone else. An estate wallet that cannot
+- **Marked before settlement** — `settle` resolves every departure once it
+  has paid the last of the season into the member pool. Each departed share
+  is what the member's final claim would have paid: their floored share of
+  everything funded (both advances and the settlement), less any advance
+  share they claimed before leaving, so rounding is the same as for everyone
+  else. An estate wallet that cannot
   receive (no trustline, deauthorized) does not block settlement: its share
   stays in the pool and is swept to the cooperative with the unclaimed
-  shares. Under `RedistributeProRata` with every member departed there is
-  nobody to redistribute to, and the cooperative is paid the whole
-  settlement.
-- **Marked after settlement** — an unclaimed member's share is paid at once
-  under `ToCooperative` / `ToEstate`. `RedistributeProRata` is refused
+  shares. Under `RedistributeProRata` a member who has already claimed an
+  advance share cannot be marked departed (`MemberAlreadyClaimed`): their
+  share could no longer go back to the others in full. With every member
+  departed there is nobody to redistribute to, and `settle` pays the
+  cooperative the whole settlement plus whatever the advances put in the
+  pool.
+- **Marked after settlement** — what an unclaimed member is still owed is
+  paid at once under `ToCooperative` / `ToEstate`. `RedistributeProRata` is refused
   (`RedistributionFixed`): the remaining members' shares were fixed when the
   pool was funded, and some may already have claimed.
 - **Rung 1** (no allocation root) — the departure is recorded and
   disclosed, nothing more: the cooperative is paid one lump sum and
   distributes off chain.
+- **A commitment that ends another way** (cancelled, defaulted, forfeited
+  with advance shares still in the pool, #384) — departures are not
+  resolved; the departed shares are swept to the cooperative with the
+  unclaimed ones and disclosed member by member.
 
 A departed member can neither claim (`MemberAlreadyDeparted`) nor be pushed a
 share. See [terminal-outcomes.md](./terminal-outcomes.md) §3.6 for the
@@ -111,9 +127,13 @@ exactly `claim_deadline` succeeds, and the sweep's earliest second is
 `claim_deadline + 1` — the same complementary pair as the tranche claim and
 reclaim guards (`tests/deadline_boundary.rs`).
 
-After the window, the permissionless `sweep_unclaimed_member_shares(limit)`
+Claims before the commitment ends are never refused (#384); the window
+only runs once it has ended. After the window, the permissionless
+`sweep_unclaimed_member_shares(limit)`
 pays the unclaimed total to the cooperative (the Rung 1 fallback) and emits
-one `MemberShareSwept { member_hash, amount }` per member who never claimed.
+one `MemberShareSwept { member_hash, amount }` per member who did not
+claim their full share — the amount is what they were still owed, net of
+any advance share they took.
 The transfer happens once, on the first call; the per-member disclosure is
 paged (at most `MAX_SWEEP_DISCLOSURES`, 20, per call) behind a stored cursor,
 so a 200-member allocation needs ten calls and each member is named exactly
