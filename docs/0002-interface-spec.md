@@ -44,7 +44,7 @@ Each method entry has the following fields:
     { "name": "price_index_config", "type": "Option<PriceIndexConfig>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig", "InvalidCoopMargin"],
+  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig", "InvalidCoopMargin", "InvalidMemberClaimWindow"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -1833,13 +1833,13 @@ The branch-by-branch walkthrough and worked numbers are in
     { "name": "proof", "type": "Vec<BytesN<32>>" }
   ],
   "returns": "Result<i128, Error>",
-  "errors": ["NotInitialized", "InvalidState", "AllocationRootNotSet", "InvalidProof", "MemberAlreadyClaimed", "NothingToClaim", "ClaimWindowClosed"],
+  "errors": ["NotInitialized", "InvalidState", "AllocationRootNotSet", "InvalidProof", "MemberAlreadyClaimed", "NothingToClaim", "MemberAlreadyDeparted", "ClaimWindowClosed"],
   "state_transition": null,
   "auth_requirement": "member_wallet"
 }
 ```
 
-*A member pulls their share (Rung 2, and underneath Rung 3). Requires `wallet`'s auth — the wallet in the leaf. Rebuilds the leaf and walks the sorted-pair proof to the committed root. Pays the member's floored share of everything funded so far, less what they have already been paid: before the commitment ends that is their share of the advances (#384), refused with `NothingToClaim` when nothing is new; once it has ended, the rest, once, inside the claim window. Emits `ShareClaimed`.*
+*A member pulls their share (Rung 2, and underneath Rung 3). Requires `wallet`'s auth — the wallet in the leaf. Rebuilds the leaf and walks the sorted-pair proof to the committed root. Pays the member's floored share of everything funded so far, less what they have already been paid: before the commitment ends that is their share of the advances (#384), refused with `NothingToClaim` when nothing is new; once it has ended, the rest, once, inside the claim window. A departed member is refused (`MemberAlreadyDeparted`, #381); under `RedistributeProRata` the share is divided by the remaining members' total. Emits `ShareClaimed` — the issue's `MemberShareClaimed` (#383).*
 
 ### 103. `sweep_member_pool`
 
@@ -1974,14 +1974,102 @@ The branch-by-branch walkthrough and worked numbers are in
 }
 ```
 
+*Permissionless, once the commitment is terminal: releases one page of its members from the registry (#391). Returns how many entries the page removed; re-running a page returns 0.*
+
+---
+
+### 111. `amend_allocation`
+
+```json
+{
+  "name": "amend_allocation",
+  "args": [
+    { "name": "members", "type": "Vec<AllocationMember>" },
+    { "name": "root", "type": "Option<BytesN<32>>" }
+  ],
+  "returns": "Result<u32, Error>",
+  "errors": ["NotInitialized", "InvalidState", "AllocationNotSet", "AllocationHasDepartures", "InvalidAllocation", "AllocationTooLarge", "AllocationTotalChanged", "AmendmentAfterClaims", "AmendmentRootRequired", "PayoutRungMismatch", "AllocationRootNotSet", "MemberAlreadyCommitted"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Joint amendment of the recorded allocation (#380). Requires both the buyer's and the cooperative's auth. `Draft` through `Delivered` — never after settlement, never while `Disputed`. The total share must not change (`AllocationTotalChanged`); behind an allocation root a new `root` is required, and none may be given without one. With a member registry, dropped members are released and added ones registered. Refused once a member is marked departed, or once any member has claimed an advance share (`AmendmentAfterClaims`, #384). Returns the new version; emits `AllocationAmended`. See `docs/allocation-amendments.md`.*
+
+### 112. `get_allocation_version`
+
+```json
+{
+  "name": "get_allocation_version",
+  "args": [],
+  "returns": "Result<u32, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view: `0` before `set_allocation`, `1` for the list it recorded, plus one per `amend_allocation` (#380).*
+
+### 113. `mark_member_departed`
+
+```json
+{
+  "name": "mark_member_departed",
+  "args": [
+    { "name": "member_hash", "type": "BytesN<32>" },
+    { "name": "estate_wallet", "type": "Option<Address>" },
+    { "name": "consent", "type": "Option<MemberConsent>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "AllocationNotSet", "MemberNotInAllocation", "MemberAlreadyDeparted", "TooManyDepartedMembers", "InvalidEstateWallet", "RedistributionFixed", "MemberAlreadyClaimed", "ClaimWindowClosed", "MemberConsentUnverifiable", "InvalidProof"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Records a departed or deceased member so their share follows the `departed_member_policy` agreed at `initialize` (#381). Requires the buyer's and the cooperative's auth, and — for a voluntary departure, given as `consent` — the auth of the wallet in the member's leaf, checked against the allocation root. `estate_wallet` is required under `ToEstate` and refused otherwise. Before settlement `settle` resolves the departure; after it, an unclaimed share is paid at once (`RedistributeProRata` is refused). At most `MAX_DEPARTED_MEMBERS` (20). `Draft` through `Settled`, never `Disputed`. Emits `MemberDeparted`, and `MemberShareRedirected` when it pays.*
+
+### 114. `get_departed_members`
+
+```json
+{
+  "name": "get_departed_members",
+  "args": [],
+  "returns": "Result<Vec<DepartedMember>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the members marked departed (#381), in order, each with whether settlement has resolved it.*
+
+### 115. `sweep_unclaimed_member_shares`
+
+```json
+{
+  "name": "sweep_unclaimed_member_shares",
+  "args": [
+    { "name": "limit", "type": "u32" }
+  ],
+  "returns": "Result<i128, Error>",
+  "errors": ["NotInitialized", "InvalidState", "AllocationRootNotSet", "NothingToSweep", "ClaimWindowOpen"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless, after the member claim window (#382): the first call pays the unclaimed pool to the cooperative exactly as `sweep_member_pool` does; every call then emits one `MemberShareSwept` per unclaimed member for the next `limit` members (at most `MAX_SWEEP_DISCLOSURES`, 20; `0` means that many), each member once. Returns the amount this call transferred.*
+
 ## Summary
 
-| Total Methods | 110 public methods |
+| Total Methods | 115 public methods |
 |---|---|
-| Auth-gated | 52 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
-| Permissionless | 58 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 31 methods declare a `state_transition`, 32 are read-only views |
-| Error variants | 128 distinct `Error` variants across all methods |
+| Auth-gated | 54 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 61 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 31 methods declare a `state_transition`, 34 are read-only views |
+| Error variants | 139 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
