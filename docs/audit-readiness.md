@@ -83,12 +83,12 @@ deferred work that an auditor should know about upfront.
 
 | # | Item | Status | Notes |
 |---|------|--------|-------|
-| 5.1 | Testnet deployment addresses recorded | **Not done** | No testnet contract addresses have been committed to `docs/`. Recommend adding a `docs/deployments.md` with network, contract address, deploy transaction hash, and deployer address for each deployment before the audit engagement begins. |
+| 5.1 | Testnet deployment addresses recorded | **Partial** | `docs/deployments.md` now exists with the network/address/deploy-tx/deployer schema and the audited build's reproducible WASM hash, and documents the check that a live contract's hash must match the audited hash. The address rows are still marked _pending deployment_ — no instance of this build has been deployed to a public network yet. Fill the rows the day a testnet deployment happens. |
 | 5.2 | Deployment runbook exists | **Done** | `docs/migration-runbook.md` covers the deploy and upgrade procedure. |
-| 5.3 | WASM hash pinning for audited build | **Not done** | The audited WASM binary's SHA-256 hash has not been committed alongside the source. Recommend computing `sha256sum target/wasm32-unknown-unknown/release/escrow.wasm` for the audited build and committing it to `docs/deployments.md`. |
+| 5.3 | WASM hash pinning for audited build | **Done** | `docs/deployments.md` records the audited build's SHA-256 (`4f1c1ed9…56a4`, 197 331 bytes) from `stellar contract build --locked` on the pinned `rustc 1.97.1` / `soroban-sdk 30.0.0` toolchain. The build embeds no host paths, so the hash is reproducible across machines; the `build-wasm` CI job rebuilds from a clean `target/` and fails on any mismatch. |
 | 5.4 | Constructor / initialization batching documented | **Done** | `docs/constructor-batching.md` covers how `initialize` and the initial `lock` can be batched in one transaction. |
 | 5.5 | Upgrade / migration strategy documented | **Done** | `docs/versioning.md` and `docs/migration-runbook.md` both exist. |
-| 5.6 | Audit-scope commit SHA pinned | **Not done** | The exact commit SHA and branch to audit has not been recorded in a `docs/deployments.md` or equivalent. Recommend doing this before handing the repo to auditors. |
+| 5.6 | Audit-scope commit SHA pinned | **Done** | `docs/audit-scope.md` is the auditor's entry point: it pins the revision (base parent `7e239fe`, audited revision = this PR's merge commit, to be re-recorded on merge), the toolchain, the in-scope files, and the known limitations; `docs/deployments.md` carries the matching WASM hash. |
 
 ---
 
@@ -100,11 +100,14 @@ deferred work that an auditor should know about upfront.
 | 2. Threat model | 8 | 0 | 0 |
 | 3. Test coverage | 6 | 2 | 0 |
 | 4. Known limitations | 8 | 0 | 0 |
-| 5. Deployment history | 3 | 0 | 3 |
-| **Total** | **35** | **2** | **3** |
+| 5. Deployment history | 5 | 1 | 0 |
+| **Total** | **37** | **3** | **0** |
 
 **Recommended actions before audit engagement begins:**
 
-1. Create `docs/deployments.md` with testnet contract addresses, deploy tx hashes, deployer addresses, and the audited build's WASM SHA-256.
-2. Pin the audit-scope commit SHA in `docs/deployments.md`.
+1. Deploy the audited build to testnet and fill the address / deploy-tx /
+   deployer rows in `docs/deployments.md` (row 5.1), confirming the deployed
+   WASM hash matches the audited hash recorded there.
+2. On merge, re-record the WASM SHA-256 and the exact merge commit SHA in
+   `docs/deployments.md` and `docs/audit-scope.md` (the audited revision).
 3. Open issues for each surviving mutant from `docs/mutation-testing.md` and confirm triage before handing to auditors.
