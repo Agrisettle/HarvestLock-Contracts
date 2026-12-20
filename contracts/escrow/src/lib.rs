@@ -595,6 +595,7 @@ pub enum Error {
     // confirmation window; strictly after it, only `reclaim_on_nondelivery`
     // is legal (#199).
     DeliveryDeadlinePassed = 43,
+
     /// The oracle conversion's numerator or decimal divisor cannot be
     /// represented as an `i128`; settlement must not trap on unusable oracle
     /// values.
@@ -1055,6 +1056,15 @@ pub enum DataKey {
     /// Rung 1 defaults (`Transparent`, no margin, no cooldown), so a
     /// commitment that agreed nothing new stores nothing new.
     PayoutTerms,
+    /// #400: Maps lot_id -> LotPledgeInfo for pledge tracking.
+    LotPledges,
+    /// #401: Optional lot reference (receipt contract + lot_id) pledged
+    /// with this commitment.
+    LotReference,
+    /// #402: Maps nonce -> attestation payload hash for replay protection.
+    AttestationNonces,
+    /// #403: Inspector addresses and threshold for k-of-n attestation.
+    InspectorAttestors,
     /// `MemberWallet` a member bound for Rung 3 pushes (#379). One
     /// persistent entry per bound member.
     MemberWallet(BytesN<32>),
