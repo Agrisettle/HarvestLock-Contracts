@@ -11645,9 +11645,9 @@ impl EscrowContract {
         let liquid = Self::liquid_principal(env, c, &ys);
         // Liquid principal is negative when tokens owed to members (#384) are
         // still supplied: withdraw enough to cover them as well as this leg.
-        if liquid < leg.amount {
-            Self::pool_withdraw(env, c, &cfg, &mut ys, leg.amount - liquid);
-        }
+        // Nothing is withdrawn when liquid funds already cover it, as
+        // `pool_withdraw` ignores an amount of zero or less.
+        Self::pool_withdraw(env, c, &cfg, &mut ys, leg.amount - liquid);
         let pay = leg.amount.min(Self::liquid_principal(env, c, &ys).max(0));
         if pay > 0 {
             token::Client::new(env, &c.token).transfer(

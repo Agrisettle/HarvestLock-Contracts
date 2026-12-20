@@ -370,6 +370,21 @@ fn an_advance_at_its_deadline_is_still_to_come() {
     assert_eq!(e.projected_settlement_max, Some(MEMBER_TOTAL + 2));
 }
 
+/// A second later the unclaimed advance has lapsed: it is no longer a
+/// payment still to come. The best case is now the other 850,003 paid to the
+/// cooperative's side, floor(849,917 / 3) = 283,305 for the member, plus a
+/// unit for the second tranche alone.
+#[test]
+fn an_advance_past_its_deadline_no_longer_counts() {
+    let (w, leaves, _) = setup(PayoutRung::MemberClaims);
+    w.contract.lock();
+    w.contract.release_advance_1();
+    w.set_time(w.contract.get_commitment().advance1_deadline + 1);
+    let e = view(&w, &leaves[0]);
+    assert_eq!(e.advance_received, 0);
+    assert_eq!(e.projected_settlement_max, Some(283_305 + 1));
+}
+
 #[test]
 fn an_unknown_member_or_a_missing_allocation_is_an_error_not_a_panic() {
     let (w, _, _) = setup(PayoutRung::MemberClaims);
