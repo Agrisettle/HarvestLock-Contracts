@@ -234,6 +234,7 @@ soroban_sdk::contractmeta!(key = "repository", val = env!("CARGO_PKG_REPOSITORY"
 /// schedule's per-call iteration and storage cost bounded. See the
 /// `GradeScheduleTooLong` error.
 pub const MAX_GRADE_ENTRIES: u32 = 16;
+const MAX_DELIVERY_RECORDS: u32 = 100;
 
 /// Maximum number of members `set_allocation` accepts. Anchored to PRD
 /// §16.3, which sizes the disbursement design against a 200-farmer
@@ -7123,6 +7124,8 @@ impl EscrowContract {
         c.grade_index = grade_index;
         c.settlement_bps = u32::try_from(i128::from(quantity_bps) * i128::from(grade_bps) / 10_000)
             .expect("settlement basis points are bounded by 10,000");
+        c.excess_quantity = delivered_quantity.saturating_sub(c.contracted_quantity);
+        c.excess_unit_price = c.total_amount / i128::from(c.contracted_quantity);
         // Record the oracle rate at confirmation time, fixing the FX snapshot
         // for the life of the commitment (PRD §4.2 option (b) first-caller fix).
         // If the oracle is stale or unavailable at delivery time, skip recording
@@ -7208,10 +7211,6 @@ impl EscrowContract {
         if !matches!(c.status, Status::Delivered) {
             return Err(Error::InvalidState);
         }
-        // Check not settled (settled status is terminal)
-        if matches!(c.status, Status::Settled) {
-            return Err(Error::InvalidState);
-        }
         // Check re-assessment window: now must be <= delivery_deadline + remainder_window_secs
         if env.ledger().timestamp() > c.delivery_deadline + c.remainder_window_secs {
             return Err(Error::ReassessmentWindowNotPassed);
@@ -7268,10 +7267,6 @@ impl EscrowContract {
 
         // Check commitment is in Delivered status and not settled
         if !matches!(c.status, Status::Delivered) {
-            return Err(Error::InvalidState);
-        }
-        // Check not settled (settled status is terminal)
-        if matches!(c.status, Status::Settled) {
             return Err(Error::InvalidState);
         }
         if c.excess_funded {
@@ -7335,13 +7330,12 @@ impl EscrowContract {
         if !matches!(c.status, Status::Delivered) {
             return Err(Error::InvalidState);
         }
-        // Check not settled
-        if matches!(c.status, Status::Settled) {
-            return Err(Error::InvalidState);
-        }
         // Check delivery deadline
         if env.ledger().timestamp() > c.delivery_deadline {
             return Err(Error::DeliveryDeadlinePassed);
+        }
+        if c.delivery_record_count >= MAX_DELIVERY_RECORDS {
+            return Err(Error::DeliveryRecordLimitExceeded);
         }
 
         c.warehouse_operator.require_auth();
@@ -9054,26 +9048,6 @@ impl EscrowContract {
         if arb.phase != ArbitrationPhase::None {
             Self::refund_arbitration_on_early_exit(&env, &c, &arb);
         }
-        // #404: slash operator bond on false attestation.
-        // When a dispute is resolved and the commitment was in `Delivered`
-        // status (meaning an operator attestation existed), and the ruling
-        // effectively upholds or settles as attested, the operator's bond
-        // (if any) is conserved. If the attestation is found false per the
-        // ruling, the bond is slashed and transferred to the buyer.
-        // For now, on `SettleAsAttested` we conserve the bond; the more
-        // nuanced false-attestation slash is handled by the dispute scope
-        // (#449 grade disputes go through operator appeals, not on-chain).
-        // However, we still ensure the bond invariant holds: a live
-        // commitment cannot have a non-zero bond (enforced by check_invariants).
-        //
-        // Conserve the bond on all paths; actual slashing logic is
-        // integrated with the ruling outcome below.
-        if c.bond > 0 && restored == Status::Delivered {
-            // Bond is conserved - operator retains it on clean paths.
-            // False attestation slashing is via the dispute resolution
-            // framework's outcome-dependent logic (see PRD §16.4).
-        }
-
         DisputeEnded {
             outcome: DisputeOutcome::Resolved,
             restored,
