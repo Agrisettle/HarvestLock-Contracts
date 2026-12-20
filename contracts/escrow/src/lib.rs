@@ -596,36 +596,6 @@ pub enum Error {
     // is legal (#199).
     DeliveryDeadlinePassed = 43,
 
-    /// #400: A lot can only be pledged once; this error is returned when
-    /// attempting to pledge an already-pledged lot.
-    LotAlreadyPledged = 210,
-
-    /// #400: A lot cannot be released until the escrow reports a terminal status.
-    LotNotTerminal = 211,
-
-    /// #401: The lot reference does not match the commitment's pledged lot
-    /// (wrong escrow, wrong operator, or lot not pledged).
-    InvalidLotReference = 212,
-
-    /// #401: The commitment is not in a state where `confirm_delivery` with
-    /// a lot reference is allowed.
-    LotNotPledged = 213,
-
-    /// #402: The attestation signature is invalid for the given payload.
-    InvalidAttestationSignature = 214,
-
-    /// #402: The attestation nonce has already been used (replay protection).
-    ReplayAttestation = 215,
-
-    /// #402: The attestation has expired.
-    ExpiredAttestation = 216,
-
-    /// #403: The threshold of inspectors has not been met for delivery confirmation.
-    InspectorThresholdNotMet = 217,
-
-    /// #403: The inspectors disagree beyond the allowed tolerance.
-    InspectorDisagreement = 218,
-
     /// The oracle conversion's numerator or decimal divisor cannot be
     /// represented as an `i128`; settlement must not trap on unusable oracle
     /// values.
@@ -933,6 +903,24 @@ pub enum Error {
     /// `get_member_entitlement` was asked about a member hash that is not
     /// in the recorded allocation (#385).
     MemberNotInAllocation = 133,
+    /// #400: A lot can only be pledged once.
+    LotAlreadyPledged = 134,
+    /// #400: A lot cannot be released until the escrow reports terminal status.
+    LotNotTerminal = 135,
+    /// #401: The lot reference does not match the pledged lot.
+    InvalidLotReference = 136,
+    /// #401: The commitment is not in a state that allows lot delivery.
+    LotNotPledged = 137,
+    /// #402: The attestation signature is invalid.
+    InvalidAttestationSignature = 138,
+    /// #402: The attestation nonce has already been used.
+    ReplayAttestation = 139,
+    /// #402: The attestation has expired.
+    ExpiredAttestation = 140,
+    /// #403: The inspector threshold has not been met.
+    InspectorThresholdNotMet = 141,
+    /// #403: The inspectors disagree beyond the allowed tolerance.
+    InspectorDisagreement = 142,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
