@@ -101,7 +101,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "61900"
+                        "u64": "96545"
                       }
                     },
                     {
@@ -110,6 +110,14 @@
                       },
                       "val": {
                         "u32": 1000
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
                       }
                     },
                     {
@@ -156,10 +164,22 @@
                     },
                     {
                       "key": {
+                        "symbol": "payout_rung"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "35716"
+                        "u64": "85515"
                       }
                     },
                     {
@@ -168,6 +188,14 @@
                       },
                       "val": {
                         "i128": "1000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -276,7 +304,7 @@
                       "key": {
                         "symbol": "secondary_stellar_asset"
                       },
-                      "val":"void"
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -468,7 +496,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 817422190274,
+    "timestamp": 175189254013,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -765,7 +793,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "817422133391"
+                              "u64": "175189169782"
                             }
                           },
                           {
@@ -797,7 +825,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "817422133391"
+                              "u64": "175189169782"
                             }
                           },
                           {
@@ -829,7 +857,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "3330"
+                              "u64": "96545"
                             }
                           },
                           {
@@ -852,16 +880,15 @@
                             "key": {
                               "symbol": "created_at"
                             },
-                            "vava:":
- 
-                            "u6u": "816784778225"
+                            "val": {
+                              "u64": "175189073237"
                             }
                           },
                           {
-                            "kek": {
-                              "sysymb": "delivered_quantity"
- 
-                           ,}                            "val": {
+                            "key": {
+                              "symbol": "delivered_quantity"
+                            },
+                            "val": {
                               "u32": 1000
                             }
                           },
@@ -870,7 +897,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "817422330061"
+                              "u64": "175189273237"
                             }
                           },
                           {
@@ -944,7 +971,7 @@
                           {
                             "key": {
                               "symbol": "fx_adjusted_total"
-                              },
+                            },
                             "val": {
                               "i128": "1500000"
                             }
@@ -955,7 +982,7 @@
                             },
                             "val": {
                               "bool": false
-                          }
+                            }
                           },
                           {
                             "key": {
@@ -970,7 +997,7 @@
                               "symbol": "fx_recorded_timestamp"
                             },
                             "val": {
-                              "u64": "817422161307"
+                              "u64": "175189168499"
                             }
                           },
                           {
@@ -994,7 +1021,7 @@
                               "symbol": "fx_shortfall_deadline"
                             },
                             "val": {
-                              "u64": "817422190273"
+                              "u64": "175189254014"
                             }
                           },
                           {
@@ -1083,7 +1110,7 @@
                               "symbol": "remainder_deadline"
                             },
                             "val": {
-                              "u64": "817422190273"
+                              "u64": "175189254014"
                             }
                           },
                           {
@@ -1099,7 +1126,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "28966"
+                              "u64": "85515"
                             }
                           },
                           {
@@ -1117,7 +1144,7 @@
                             "val": {
                               "vec": [
                                 {
-                                  "symbol": "Defaulted"
+                                  "symbol": "Delivered"
                                 }
                               ]
                             }
@@ -1135,86 +1162,64 @@
                               "symbol": "total_amount"
                             },
                             "val": {
-                              "i1i1": "1010000"
+                              "i128": "1000000"
                             }
                           },
                           {
-                             k"ke:":
- 
-                             s"symbo:":warehohouse_operator"
-                           ,},
-                           vav": {
- 
-                             a"addres:""CACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK"
-                             
- 
-                         
- 
-                       
- 
-                    }
-                    },
-                     
- 
-                     k"ke:":
- 
-                      "vev": [
-                          {
-                             s"symbo:":ExtraTranches"
- 
-                         
- 
-                       
- 
-                     ,},
-                     v"va:":
- 
-                       v"ve:":]
- 
-                    }
+                            "key": {
+                              "symbol": "warehouse_operator"
+                            },
+                            "val": {
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                            }
+                          }
+                        ]
+                      }
                     },
                     {
-                       k"ke:":
- 
-                       v"ve:":
- 
-                         
- 
-                           s"symbo:":OracleConfig"
- 
-                         
- 
-                       
- 
-                     ,},
-                     v"va:":
- 
-                      "mam": [
-                           
- 
-                          "kek": {
-                              "sysymb": "denominated_amount"
-                            },
-                             v"va:":
- 
-                             i"i12:":5"50000
- 
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ExtraTranches"
                           }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "OracleConfig"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "denominated_amount"
+                            },
+                            "val": {
+                              "i128": "500000"
+                            }
                           },
                           {
                             "key": {
-                                "symbol": "fx_cap"
+                              "symbol": "fx_cap"
                             },
                             "val": "void"
                           },
-                        {
+                          {
                             "key": {
                               "symbol": "fx_floor"
                             },
                             "val": "void"
                           },
                           {
-                            "k"key": {
+                            "key": {
                               "symbol": "max_age_secs"
                             },
                             "val": {
@@ -1244,7 +1249,7 @@
                             }
                           },
                           {
-                          "key": {
+                            "key": {
                               "symbol": "secondary_oracle"
                             },
                             "val": "void"
@@ -1368,7 +1373,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "1000000"
+                      "i128": "300000"
                     }
                   },
                   {
@@ -1381,7 +1386,8 @@
                   },
                   {
                     "key": {
-                      "symbol": "clawbacack                      },
+                      "symbol": "clawback"
+                    },
                     "val": {
                       "bool": false
                     }
@@ -1419,7 +1425,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "0"
+                      "i128": "700000"
                     }
                   },
                   {
@@ -1438,7 +1444,7 @@
                       "bool": false
                     }
                   }
-              ]
+                ]
               }
             }
           },
@@ -1469,8 +1475,8 @@
                             "key": {
                               "symbol": "decimal"
                             },
-                            "vav": {
-                              "u3u": 7
+                            "val": {
+                              "u32": 7
                             }
                           },
                           {
@@ -1479,26 +1485,21 @@
                             },
                             "val": {
                               "string": "aaa:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL7NV"
- 
-                           
- 
-                         ,},
-                         
- 
-                          "key": {
-                              "sysymb": "symbol"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "symbol"
                             },
-                            "vav": {
-                              "ststri": "aaa"
+                            "val": {
+                              "string": "aaa"
                             }
                           }
                         ]
                       }
-                     ,},
-                   
- 
-                     k"ke:":
-{
+                    },
+                    {
+                      "key": {
                         "vec": [
                           {
                             "symbol": "Admin"
@@ -1511,9 +1512,9 @@
                     },
                     {
                       "key": {
-                      "vev": [
+                        "vec": [
                           {
-                              "symbol": "AssetInfo"
+                            "symbol": "AssetInfo"
                           }
                         ]
                       },
@@ -1527,15 +1528,15 @@
                               {
                                 "key": {
                                   "symbol": "asset_code"
-                              },
-                                "vav": {
-                                   s"strin:":aaa\\0"
+                                },
+                                "val": {
+                                  "string": "aaa\\0"
                                 }
                               },
                               {
                                 "key": {
                                   "symbol": "issuer"
-                                 ,},
+                                },
                                 "val": {
                                   "bytes": "0000000000000000000000000000000000000000000000000000000000000005"
                                 }
@@ -1561,7 +1562,7 @@
             "contract_code": {
               "ext": "v0",
               "hash": "604717fe3f12ac67985d74bf337e8e0fd36a19e068e8315706bf06b8edac4d4a",
-            "code": "746573745f636f6e74726163745f666f725f636f6e74726163745f69645f434141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414f4c5a4d"
+              "code": "746573745f636f6e74726163745f666f725f636f6e74726163745f69645f434141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414f4c5a4d"
             }
           },
           "ext": "v0"
@@ -1584,107 +1585,5 @@
       }
     ]
   },
-  "events": [
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "status_changed"
-              },
-              {
-                "vec": [
-                  {
-                    "symbol": "Delivered"
-                  }
-                ]
-              },
-              {
-                "vec": [
-                  {
-                    "symbol": "Defaulted"
-                  }
-                ]
-              }
-            ],
-            "data": "void"
-          }
-        }
-      },
-      "failed_call": false
-    },
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "transfer"
-              },
-              {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
-              },
-              {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-              },
-              {
-                "string": "aaa:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL7NV"
-              }
-            ],
-            "data": {
-              "i128": "700000"
-            }
-          }
-        }
-      },
-      "failed_call": false
-    },
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "payout"
-              },
-              {
-                "symbol": : "exp_fx"
-              }
-            ],
-            "data": {
-              "map": [
-                {
-                  "key": {
-                    "symbol": "amount"
-                  },
-                  "val": {
-                    "i128": "700000"
-                  }
-                },
-                {
-                  "key": {
-                    "symbol": "to"
-                  },
-                  "val": {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      },
-      "failed_call": false
-    }
-  ]
+  "events": []
 }

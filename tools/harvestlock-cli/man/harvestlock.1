@@ -1,0 +1,320 @@
+.TH HARVESTLOCK 1 "December 2026" "harvestlock-cli 0.1.0" "HarvestLock Manual"
+.SH NAME
+harvestlock \- inspect and act on HarvestLock escrow commitments
+.SH SYNOPSIS
+.B harvestlock
+.I command
+.RI [ options ]
+.br
+.B harvestlock inspect
+.RI [ CONTRACT_ID ]
+.br
+.B harvestlock actions
+.RI [ CONTRACT_ID ]
+.br
+.B harvestlock timeline
+.RI [ CONTRACT_ID ]
+.br
+.B harvestlock build
+.I METHOD
+.B \-\-source
+.I G...
+.RB [ \-\-arg
+.IR NAME=VALUE ]...
+.br
+.B harvestlock sign
+.B \-\-signer
+.I SPEC
+.RI [ XDR ]
+.br
+.B harvestlock submit
+.RI [ XDR ]
+.SH DESCRIPTION
+.B harvestlock
+lets the parties to a HarvestLock commitment, and the operators and auditors
+who watch one, inspect it and act on it without a web application: what state
+is it in, what can I do now, and build, sign and submit that action.
+.PP
+The contract's interface is read from the WASM deployed at the contract ID, so
+the tool follows the deployed contract and a new entry point needs no new
+release. Read commands are simulated and cost nothing. Nothing is signed or
+sent except by
+.BR sign " and " submit .
+.PP
+Every command accepts
+.B \-\-json
+for machine-readable output on standard output. Notes and warnings always go to
+standard error, so standard output can be piped.
+.SH COMMANDS
+.TP
+.BR inspect " [" CONTRACT_ID ]
+Show the commitment as returned by
+.BR get_commitment_view :
+status, parties, terms, tranches, funding, delivery, exchange-rate state and
+dispute state. Timestamps are annotated with their ISO 8601 form.
+.TP
+.BR actions " [" CONTRACT_ID ]
+List the calls the commitment permits in its current state, from
+.BR available_actions :
+the function, who must authorize it (the buyer, the cooperative, the warehouse
+operator, several of them, or anyone), and the deadline that gates it, if any.
+A deadline is
+.I inclusive
+(legal until that time) or
+.I exclusive
+(legal only after it).
+.TP
+.BR timeline " [" CONTRACT_ID ]
+Print the commitment's events in ledger order, decoded with the contract's own
+spec. Soroban RPC keeps events for a limited window (about seven days on the
+public networks); use
+.B \-\-start\-ledger
+for an older deployment that is still retained, and an indexer for history
+beyond the window.
+.TP
+.BI build " METHOD"
+Encode the call, simulate it, add the resource footprint and fees, and print
+the unsigned transaction as base64 XDR. Before simulating, it checks
+.I METHOD
+against
+.B available_actions
+and warns on standard error if the state does not allow it (disable with
+.BR \-\-no\-check ).
+.TP
+.BR sign " [" XDR ]
+Sign a transaction read from the argument,
+.BR \-\-file ,
+or standard input. See
+.BR "SIGNING" .
+.TP
+.BR submit " [" XDR ]
+Send a signed transaction and wait for the result. Prints
+.B success
+with the hash and ledger, or exits 1 on rejection or failure.
+.SH OPTIONS
+.SS Network
+.TP
+.BR \-n ", " \-\-network " \fINAME\fP"
+.BR testnet " (default), " futurenet ", " mainnet ", " standalone
+(a local quickstart node), or any other name together with
+.B \-\-rpc\-url
+and
+.BR \-\-passphrase .
+Defaults come from
+.B HARVESTLOCK_NETWORK
+or
+.BR STELLAR_NETWORK .
+.TP
+.BI \-\-rpc\-url " URL"
+Soroban RPC endpoint. Required for
+.BR mainnet ,
+which has no public RPC run by the Stellar Development Foundation.
+.TP
+.BI \-\-passphrase " TEXT"
+Network passphrase, for a custom network.
+.TP
+.BR \-c ", " \-\-contract\-id " \fIID\fP"
+The commitment's contract. The first positional argument of
+.BR inspect ,
+.B actions
+and
+.B timeline
+does the same.
+.TP
+.B \-\-json
+Print JSON instead of text.
+.TP
+.BR \-h ", " \-\-help
+Print the usage summary and exit.
+.TP
+.BR \-V ", " \-\-version
+Print the version and exit.
+.SS build
+.TP
+.BI \-\-source " G..."
+The account that will submit the transaction.
+.TP
+.BI \-\-arg " NAME=VALUE"
+One argument, by the name in the contract's interface; repeatable. VALUE is
+parsed as JSON when it is valid JSON (numbers, booleans,
+.BR null ),
+and taken as text otherwise, which is what addresses and symbols are.
+.TP
+.BI \-\-args\-json " JSON"
+All arguments as one JSON object, for structs, vectors and amounts too large
+for a JSON number (write those as digit strings of 16 or more digits).
+.TP
+.BI \-\-fee " STROOPS"
+Base fee. Default 100; the resource fee is added from simulation.
+.TP
+.BI \-\-timeout " SECONDS"
+Transaction time bound. Default 300.
+.TP
+.BI \-\-out " FILE"
+Write the XDR to FILE instead of standard output.
+.TP
+.B \-\-no\-check
+Skip the available_actions check.
+.SS sign
+.TP
+.BI \-\-signer " SPEC"
+Required. See
+.BR SIGNING .
+.TP
+.BI \-\-file " FILE"
+Read the transaction from FILE.
+.TP
+.BI \-\-auth\-ledgers " N"
+How many ledgers past the latest one a signature on an authorization entry
+stays valid. Default 100 (about eight minutes).
+.TP
+.BI \-\-hd\-path " N"
+HD path index for a Ledger or seed phrase.
+.TP
+.BI \-\-stellar\-bin " PATH"
+The Stellar CLI used by
+.B key:
+and
+.BR ledger .
+Default
+.BR stellar ,
+or
+.BR STELLAR_BIN .
+.SS submit
+.TP
+.BI \-\-wait " SECONDS"
+How long to wait for confirmation. Default 30. If it elapses, the hash is
+printed and the exit status is 0: the transaction may still land.
+.SS timeline
+.TP
+.BI \-\-start\-ledger " N"
+First ledger to read. Default: the latest ledger minus
+.BR \-\-lookback ,
+clamped to what the RPC retains.
+.TP
+.BI \-\-lookback " N"
+How far back to read when no start ledger is given. Default 20000.
+.TP
+.BI \-\-limit " N"
+Events per RPC page. Default 100.
+.SH SIGNING
+A secret key is never accepted on the command line, where it would be kept in
+shell history and visible to other users in the process list.
+.TP
+.BI env: NAME
+The secret key (S...) is read from the environment variable NAME and used in
+this process.
+.TP
+.BI key: NAME
+An identity of the Stellar CLI, including one kept in the operating system's
+keychain. The transaction is handed to
+.B stellar tx sign \-\-sign\-with\-key
+NAME, and the key never enters this process.
+.TP
+.B ledger
+A Ledger device, through
+.BR "stellar tx sign \-\-sign\-with\-ledger" .
+.PP
+.B Several parties.
+Some actions need more than one signature; each entry of
+.B actions
+names the parties. After simulation the transaction holds one authorization
+entry for every party other than the source account. Each of those parties runs
+.B sign
+once, signing only their own entry, and the source account runs it last,
+signing the envelope, because the envelope signature covers the entries.
+A signature added to an entry after the envelope was signed invalidates the
+envelope signature; it is removed, with a warning. A key that is neither the
+source nor the party of an unsigned entry is refused.
+.SH ENVIRONMENT
+.TP
+.B HARVESTLOCK_NETWORK, STELLAR_NETWORK
+Default network name.
+.TP
+.B STELLAR_RPC_URL
+RPC endpoint, overriding the network's.
+.TP
+.B STELLAR_NETWORK_PASSPHRASE
+Network passphrase, overriding the network's.
+.TP
+.B HARVESTLOCK_CONTRACT_ID
+Default contract.
+.TP
+.B HARVESTLOCK_SOURCE
+Default
+.B \-\-source
+for
+.BR build .
+.TP
+.B STELLAR_BIN
+Default for
+.BR \-\-stellar\-bin .
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+The operation failed: the network rejected it, simulation failed, a contract
+could not be read, or a signer could not sign. Contract errors are named from
+the contract's own error enum.
+.TP
+.B 2
+Bad usage: an unknown command or option, a missing argument, or an invalid
+contract ID.
+.SH EXAMPLES
+Look at a commitment and what can be done to it:
+.PP
+.RS
+.nf
+harvestlock inspect CDZZ...PAN
+harvestlock actions CDZZ...PAN
+.fi
+.RE
+.PP
+The buyer locks the deposit:
+.PP
+.RS
+.nf
+export BUYER_SECRET=S...
+harvestlock build lock \-c CDZZ...PAN \-\-source G...BUYER \e
+  | harvestlock sign \-\-signer env:BUYER_SECRET \e
+  | harvestlock submit
+.fi
+.RE
+.PP
+An action that needs the buyer, the cooperative and the incoming buyer
+(\fBreassign_buyer\fR), signed by each in turn and the source last:
+.PP
+.RS
+.nf
+harvestlock build reassign_buyer \-c CDZZ...PAN \-\-source G...BUYER \e
+    \-\-arg new_buyer=G...NEW > tx.xdr
+harvestlock sign \-\-signer env:COOP_SECRET \-\-file tx.xdr > tx.coop
+harvestlock sign \-\-signer env:NEW_SECRET  \-\-file tx.coop > tx.new
+harvestlock sign \-\-signer env:BUYER_SECRET \-\-file tx.new | harvestlock submit
+.fi
+.RE
+.PP
+Sign with a key in the OS keychain, or on a Ledger:
+.PP
+.RS
+.nf
+harvestlock sign \-\-signer key:alice \-\-file tx.xdr
+harvestlock sign \-\-signer ledger   \-\-file tx.xdr
+.fi
+.RE
+.SH FILES
+None. The tool keeps no configuration and writes only where
+.B \-\-out
+says.
+.SH SEE ALSO
+.BR stellar (1),
+.I docs/events.md
+for the event shapes,
+.I docs/authorization-matrix.md
+for who must authorize what,
+.I tools/event-timeline
+and
+.I tools/ttl-keeper
+in the HarvestLock-Contracts repository.

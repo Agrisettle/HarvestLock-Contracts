@@ -104,6 +104,7 @@ const PUBLIC_METHODS: &[&str] = &[
     "get_allocation_root",
     "get_member_pool",
     "has_claimed",
+    "get_member_entitlement",
     "quote_share",
     "claim_share",
     "sweep_member_pool",
@@ -819,6 +820,7 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
     }
 
     // --- the member lifecycle (#380–#382), at 200 members -------------------
+    // --- advances paid per member (#384) and the entitlement view (#385) -----
     {
         let s = scene_with(false, PayoutRung::MemberClaims, 0);
         let (members, leaves) = members_200(&s.env);
@@ -893,6 +895,24 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         s.advance(WINDOW + 1);
         rec.measure(&s, "sweep_unclaimed_member_shares", || {
             s.contract.sweep_unclaimed_member_shares(&0)
+        let (root, proofs) = allocation_tree(&s.env, &leaves);
+        s.contract.set_allocation_root(&root);
+        s.contract.lock();
+        s.contract.release_advance_1();
+        rec.measure(&s, "claim_advance_1_member_pool", || {
+            s.contract.claim_advance_1()
+        });
+        let first = &leaves[0];
+        rec.measure(&s, "claim_share_before_settlement", || {
+            s.contract.claim_share(
+                &first.member_hash,
+                &first.share_bps,
+                &first.wallet,
+                &proofs[0],
+            )
+        });
+        rec.measure(&s, "get_member_entitlement", || {
+            s.contract.get_member_entitlement(&first.member_hash)
         });
     }
 

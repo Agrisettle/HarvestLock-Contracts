@@ -1,0 +1,22 @@
+[package]
+name = "harvestlock-household-account"
+version = "0.1.0"
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+# Test-only: signs the members' auth payloads. Already in Cargo.lock as a
+# direct dev-dependency of the escrow, so no new package is resolved.
+ed25519-dalek = "3.0.0"
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
+# The end-to-end suite claims real shares from a real Rung 2 commitment.
+harvestlock-escrow = { path = "../escrow", features = ["testutils"] }

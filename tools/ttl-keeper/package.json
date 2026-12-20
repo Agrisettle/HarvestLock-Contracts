@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "tsx --test ttl-keeper.test.ts"
+    "test": "tsx --test *.test.ts"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^17.4.0"

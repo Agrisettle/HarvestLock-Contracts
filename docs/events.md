@@ -447,11 +447,18 @@ shortfall refund).
 - The Rust type is `MemberPoolFundedEvent`, hence the topic. In Rung 2 `amount` is the allocated share of the payment; in Rung 3 it is the payment less the cooperative's margin (`transparency-ladder.md` §14). The rest of the payment goes to the cooperative in the same call as a `coop_pay` `payout`.
 - RPC filter (all): `topics: [["AAAADwAAABhtZW1iZXJfcG9vbF9mdW5kZWRfZXZlbnQ="]]`
 
+### `member_advance_funded`
+
+- Topics: `[symbol("member_advance_funded"), tranche: u32 @topic]`
+- Data: `{ amount: i128, pool_funded: i128 }`
+- Emitted when an advance tranche is claimed on a commitment with an allocation root (#384, `transparency-ladder.md` §7a): `amount` is the members' part of the tranche, kept in the contract for them to claim, and `pool_funded` the pool's running total. It comes just before the tranche's `tranche_claimed`, whose `amount` is still the whole tranche; the cooperative received the difference. An API issuing vouchers on observed claims sizes the cooperative's vouchers from that difference.
+- RPC filter (all): `topics: [["AAAADwAAABVtZW1iZXJfYWR2YW5jZV9mdW5kZWQAAAA="]]`
+
 ### `share_claimed`
 
 - Topics: `[symbol("share_claimed"), member_hash: BytesN<32> @topic, wallet: Address @topic]`
 - Data: `{ amount: i128, pool_remaining: i128 }`
-- `amount = floor(funded × share_bps / total_share_bps)`. `pool_remaining` lets an indexer reconcile without replaying every claim.
+- `amount = floor(funded × share_bps / total_share_bps)` less what the member was already paid by earlier claims of advance shares (#384). `pool_remaining` lets an indexer reconcile without replaying every claim.
 - RPC filter (all): `topics: [["AAAADwAAAA1zaGFyZV9jbGFpbWVkAAAA"]]`
 
 ### `share_pushed`

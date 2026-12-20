@@ -114,6 +114,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "delivery_window_secs"
                       },
                       "val": {
@@ -156,6 +164,18 @@
                     },
                     {
                       "key": {
+                        "symbol": "payout_rung"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
@@ -168,6 +188,14 @@
                       },
                       "val": {
                         "i128": "10000000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -222,9 +250,7 @@
                       "key": {
                         "symbol": "fx_cap"
                       },
-                      "val": {
-                        "i128": "187385799463"
-                      }
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -494,7 +520,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                     },
                     {
-                      "i128": "8738579946"
+                      "i128": "24627438011"
                     }
                   ]
                 }
@@ -581,7 +607,7 @@
                       "val": {
                         "vec": [
                           {
-                            "i128": "192893340570"
+                            "i128": "346274380112"
                           },
                           {
                             "u64": "0"
@@ -1024,7 +1050,7 @@
                               "symbol": "fx_adjusted_total"
                             },
                             "val": {
-                              "i128": "18738579946"
+                              "i128": "34627438011"
                             }
                           },
                           {
@@ -1040,7 +1066,7 @@
                               "symbol": "fx_recorded_price"
                             },
                             "val": {
-                              "i128": "192893340570"
+                              "i128": "346274380112"
                             }
                           },
                           {
@@ -1064,7 +1090,7 @@
                               "symbol": "fx_shortfall_amount"
                             },
                             "val": {
-                              "i128": "8738579946"
+                              "i128": "24627438011"
                             }
                           },
                           {
@@ -1261,9 +1287,7 @@
                             "key": {
                               "symbol": "fx_cap"
                             },
-                            "val": {
-                              "i128": "187385799463"
-                            }
+                            "val": "void"
                           },
                           {
                             "key": {
@@ -1374,7 +1398,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "981261420054"
+                      "i128": "965372561989"
                     }
                   },
                   {
@@ -1426,7 +1450,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "18738579946"
+                      "i128": "34627438011"
                     }
                   },
                   {

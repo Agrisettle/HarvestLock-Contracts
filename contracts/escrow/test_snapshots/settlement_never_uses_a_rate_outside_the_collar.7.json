@@ -114,6 +114,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "delivery_window_secs"
                       },
                       "val": {
@@ -156,6 +164,18 @@
                     },
                     {
                       "key": {
+                        "symbol": "payout_rung"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
@@ -168,6 +188,14 @@
                       },
                       "val": {
                         "i128": "10000000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -223,12 +251,16 @@
                         "symbol": "fx_cap"
                       },
                       "val": {
-                        "i128": "2113017        {
+                        "i128": "354235096300"
+                      }
+                    },
+                    {
                       "key": {
                         "symbol": "fx_floor"
                       },
                       "val": {
-                        "i128": "4056                    "val": "void"
+                        "i128": "159794178637"
+                      }
                     },
                     {
                       "key": {
@@ -280,8 +312,9 @@
                     },
                     {
                       "key": {
-                       "ssymbo"::"stellar_asset"
-                      },,                      "vva"": "void"
+                        "symbol": "stellar_asset"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -319,123 +352,179 @@
           },
           "sub_invocations": [
             {
-             "ffunctio"::{
-                "ccontract_f"::{
-                  "ccontract_addres"::"CCACMVW2KK4H5FZDFF2AUCAKQTEJMZZWJUIZF23XMRVYQBSXYLHZ6BKW",,                  "ffunction_nam"::"transfer",,                  "aarg"::[
+              "function": {
+                "contract_fn": {
+                  "contract_address": "CACMVW2KK4H5FZDFF2AUCAKQTEJMZZWJUIZF23XMRVYQBSXYLHZ6BKWN",
+                  "function_name": "transfer",
+                  "args": [
                     {
-                      "aaddres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT"
-                    },,                    {
-                      "aaddres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ"
-                    },,                    {
-                      "ii12"::"3300000000"
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                    },
+                    {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                    },
+                    {
+                      "i128": "3000000000"
                     }
                   ]
                 }
-              },,              "ssub_invocation"::[]
+              },
+              "sub_invocations": []
             }
           ]
         }
       ]
-    ],,    [],,    [[
+    ],
+    [],
+    [
       [
-        CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3",,        {
-          "ffunctio"::{
-            "ccontract_f"::{
-              "ccontract_addres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ",,              "ffunction_nam"::"claim_advance_1",,              "aarg"::[]
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+              "function_name": "claim_advance_1",
+              "args": []
             }
-          },,          "ssub_invocation"::[]
+          },
+          "sub_invocations": []
         }
       ]
-    ],,    [
+    ],
+    [
       [
-        "CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA",,        {
-          "ffunctio"::{
-            "ccontract_f"::{
-              "ccontract_addres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ",,              "ffunction_nam"::"mark_checkpoint",,              "aarg"::[]
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+              "function_name": "mark_checkpoint",
+              "args": []
             }
-          },,          "ssub_invocation"::[]
+          },
+          "sub_invocations": []
         }
       ]
-    ],,    [],,    [
+    ],
+    [],
+    [
       [
-        "CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3",,        {
-          "ffunctio"::{
-            "ccontract_f"::{
-              "ccontract_addres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ",,              "ffunction_nam"::"claim_advance_2",,              "aarg"::[]
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+              "function_name": "claim_advance_2",
+              "args": []
             }
-          },,          "ssub_invocation"::[]
+          },
+          "sub_invocations": []
         }
       ]
-    ],,    [
+    ],
+    [
       [
-        "CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3",,        {
-          "ffunctio"::{
-            "ccontract_f"::{
-              "ccontract_addres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ",,              "ffunction_nam"::"ready_for_delivery",,              "aarg"::[]
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+              "function_name": "ready_for_delivery",
+              "args": []
             }
-          },,          "ssub_invocation"::[]
+          },
+          "sub_invocations": []
         }
       ]
-    ],,    [
+    ],
+    [
       [
-        "CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT",,        {
-          "ffunctio"::{
-            "ccontract_f"::{
-              "ccontract_addres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ",,              "ffunction_nam"::"fund_remainder",,              "aarg"::[]
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+              "function_name": "fund_remainder",
+              "args": []
             }
-          },,          "ssub_invocation"::[
+          },
+          "sub_invocations": [
             {
-              "ffunctio"::{
-                "ccontract_f"::{
-                  "ccontract_addres"::"CCACMVW2KK4H5FZDFF2AUCAKQTEJMZZWJUIZF23XMRVYQBSXYLHZ6BKW",,                  "ffunction_nam"::"transfer",,                  "aarg"::[
+              "function": {
+                "contract_fn": {
+                  "contract_address": "CACMVW2KK4H5FZDFF2AUCAKQTEJMZZWJUIZF23XMRVYQBSXYLHZ6BKWN",
+                  "function_name": "transfer",
+                  "args": [
                     {
-                      "aaddres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT"
-                    },,                    {
-                      "aaddres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ"
-                    },,                    {
-                      "ii12"::"7700000000"
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                    },
+                    {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                    },
+                    {
+                      "i128": "7000000000"
                     }
                   ]
                 }
-              },,              "ssub_invocation"::[]
+              },
+              "sub_invocations": []
             }
           ]
         }
       ]
-    ],,    [
+    ],
+    [
       [
-        "CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA",,        {
-          "ffunctio"::{
-            "ccontract_f"::{
-              "ccontract_addres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ",,              "ffunction_nam"::"confirm_delivery",,              "aarg"::[
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+              "function_name": "confirm_delivery",
+              "args": [
                 {
-                  "uu3"::1100
-                },,                {
-                  "uu3"::0
+                  "u32": 1000
+                },
+                {
+                  "u32": 0
                 }
               ]
             }
-          },,          "ssub_invocation"::[]
+          },
+          "sub_invocations": []
         }
       ]
-    ],,    [],,    [],,    [],,    [],,    [
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
       [
-        "CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT",,        {
-          "ffunctio"::{
-            "ccontract_f"::{
-              "ccontract_addres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ",,              "ffunction_nam"::"fund_fx_shortfall",,              "aarg"::[]
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+              "function_name": "fund_fx_shortfall",
+              "args": []
             }
-          },,          "ssub_invocation"::[
+          },
+          "sub_invocations": [
             {
-              "ffunctio"::{
-                "ccontract_f"::{
-                  "ccontract_addres"::"CCACMVW2KK4H5FZDFF2AUCAKQTEJMZZWJUIZF23XMRVYQBSXYLHZ6BKW",,                  "ffunction_nam"::"transfer",,                  "aarg"::[
+              "function": {
+                "contract_fn": {
+                  "contract_address": "CACMVW2KK4H5FZDFF2AUCAKQTEJMZZWJUIZF23XMRVYQBSXYLHZ6BKWN",
+                  "function_name": "transfer",
+                  "args": [
                     {
-                      "aaddres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT"
-                    },,                    {
-                      "aaddres"::"CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZ"
-                    },,                    {
-                      "i128": "26117948727"
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                    },
+                    {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                    },
+                    {
+                      "i128": "25423509630"
                     }
                   ]
                 }
@@ -522,7 +611,7 @@
                       "val": {
                         "vec": [
                           {
-                            "i128": "361179487279"
+                            "i128": "355983851106"
                           },
                           {
                             "u64": "0"
@@ -785,7 +874,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "uu6"::"660480"
+                              "u64": "604800"
                             }
                           },
                           {
@@ -965,7 +1054,7 @@
                               "symbol": "fx_adjusted_total"
                             },
                             "val": {
-                              "i128": "36117948727"
+                              "i128": "35423509630"
                             }
                           },
                           {
@@ -981,7 +1070,7 @@
                               "symbol": "fx_recorded_price"
                             },
                             "val": {
-                              "i128": "361179487279"
+                              "i128": "355983851106"
                             }
                           },
                           {
@@ -1005,7 +1094,7 @@
                               "symbol": "fx_shortfall_amount"
                             },
                             "val": {
-                              "i128": "26117948727"
+                              "i128": "25423509630"
                             }
                           },
                           {
@@ -1202,14 +1291,16 @@
                             "key": {
                               "symbol": "fx_cap"
                             },
-                            "val": "void"
+                            "val": {
+                              "i128": "354235096300"
+                            }
                           },
                           {
                             "key": {
                               "symbol": "fx_floor"
                             },
                             "val": {
-                              "i128": "40569568865"
+                              "i128": "159794178637"
                             }
                           },
                           {
@@ -1315,7 +1406,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "963882051273"
+                      "i128": "964576490370"
                     }
                   },
                   {
@@ -1367,7 +1458,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "36117948727"
+                      "i128": "35423509630"
                     }
                   },
                   {
@@ -1580,5 +1671,4 @@
     ]
   },
   "events": []
-}
 }
