@@ -3,7 +3,8 @@ use harvestlock_escrow::{
 };
 use soroban_sdk::xdr::{Limits, ScVal, WriteXdr};
 use soroban_sdk::{
-    testutils::Ledger as _, Address, BytesN, Env, IntoVal, String, Symbol, TryFromVal, Val, Vec as SdkVec,
+    testutils::Ledger as _, Address, BytesN, Env, IntoVal, String, Symbol, TryFromVal, Val,
+    Vec as SdkVec,
 };
 
 use std::fs;

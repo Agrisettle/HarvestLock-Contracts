@@ -752,10 +752,7 @@ fn warehouse_operator_completes_the_lifecycle() {
 
     assert_eq!(s.contract.get_status(), Status::Settled);
     assert_eq!(s.token.balance(&s.buyer.account), 0);
-    assert_eq!(
-        s.token.balance(&s.cooperative.account),
-        TOTAL_AMOUNT
-    );
+    assert_eq!(s.token.balance(&s.cooperative.account), TOTAL_AMOUNT);
 }
 
 /// The cooperative's single-party `set_allocation`: one of two required
