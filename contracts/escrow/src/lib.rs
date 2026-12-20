@@ -955,6 +955,10 @@ pub enum Error {
     EscrowTokenUnauthorized = 147,
     /// A payout recipient is not authorised on the settlement token (#494).
     RecipientTokenUnauthorized = 148,
+    /// `set_receipt_registry` was called after a registry was already agreed.
+    ReceiptRegistryAlreadySet = 149,
+    /// `lock` was called without the required capacity booking (#412).
+    ReceiptRegistryBookingRequired = 150,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1052,6 +1056,9 @@ pub enum DataKey {
     /// commitment makes no cross-contract uniqueness check — Rung 1
     /// behaviour, unchanged.
     MemberRegistry,
+    /// Optional receipt/capacity registry (`Address`), agreed once in Draft.
+    /// When present, `lock` requires a capacity booking keyed to this escrow.
+    ReceiptRegistry,
     /// Optional `AllocationCommitment` (Rung 2, #388). Absence means this
     /// commitment settles Rung 1: one lump sum to the cooperative.
     AllocationRoot,
@@ -2221,6 +2228,15 @@ trait MemberRegistry {
     fn register_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>);
     fn release_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>) -> u32;
     fn grant_override(env: Env, commitment: Address, member_hash: BytesN<32>, other: Address);
+}
+
+/// Receipt registry capacity lookup used by `lock` (#412).
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "ReceiptRegistryClient")]
+trait ReceiptRegistry {
+    fn has_capacity_booking(env: Env, escrow: Address, quantity: u64, season: u32) -> bool;
+    fn get_cooperative(env: Env) -> Address;
+    fn get_warehouse_operator(env: Env) -> Address;
 }
 
 /// Largest number of members this contract pushes to the registry in one
@@ -4232,6 +4248,9 @@ enum Method {
     /// #391: agree the member-uniqueness registry. `Draft` only, like every
     /// other configuration the two parties settle before funds move.
     SetMemberRegistry,
+    /// #412: agree the capacity registry that binds this escrow to a depot
+    /// booking. Draft only, before any funds are locked.
+    SetReceiptRegistry,
     /// #388: commit to the member wallet list (Rung 2). `Draft` only, for the
     /// same reason `set_allocation` is.
     SetAllocationRoot,
@@ -4322,6 +4341,7 @@ impl Method {
             | Method::ConfigureArbiterPanel
             | Method::ConfigureYield
             | Method::SetMemberRegistry
+            | Method::SetReceiptRegistry
             | Method::SetAllocationRoot
             | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
@@ -6384,6 +6404,47 @@ impl EscrowContract {
         Ok(env.storage().instance().get(&DataKey::MemberRegistry))
     }
 
+    /// Agree the receipt registry this commitment uses for its depot capacity
+    /// booking (#412). The booking is keyed by this escrow address and must
+    /// exist before `lock` can move funds.
+    ///
+    /// `Draft` only, buyer authorization, and immutable once set. The booking
+    /// itself requires the warehouse operator's independent authorization.
+    pub fn set_receipt_registry(env: Env, registry: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetReceiptRegistry)?;
+        if env.storage().instance().has(&DataKey::ReceiptRegistry) {
+            return Err(Error::ReceiptRegistryAlreadySet);
+        }
+        c.buyer.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::ReceiptRegistry, &registry);
+        Ok(())
+    }
+
+    /// The configured receipt registry, if any (#412).
+    ///
+    /// No auth required — read-only registry configuration.
+    pub fn get_receipt_registry(env: Env) -> Result<Option<Address>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::ReceiptRegistry))
+    }
+
+    /// The cooperative that signed the commitment (#412).
+    ///
+    /// No auth required — read-only party data.
+    pub fn get_cooperative(env: Env) -> Result<Address, Error> {
+        Ok(Self::load(&env)?.cooperative)
+    }
+
+    /// The warehouse operator named by the commitment (#412).
+    ///
+    /// No auth required — read-only party data.
+    pub fn get_warehouse_operator(env: Env) -> Result<Address, Error> {
+        Ok(Self::load(&env)?.warehouse_operator)
+    }
+
     /// Consent, on this commitment's behalf, to one member being counted by
     /// both this commitment and `other` at once (#391).
     ///
@@ -6531,6 +6592,19 @@ impl EscrowContract {
         Self::require_kyb_attestation(&env, &c, &c.buyer)?;
         Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
+        if let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::ReceiptRegistry)
+        {
+            let this = env.current_contract_address();
+            if ReceiptRegistryClient::new(&env, &registry)
+                .try_has_capacity_booking(&this, &c.contracted_quantity.into(), &c.meta.season)
+                .map_or(true, |result| !result.unwrap_or(false))
+            {
+                return Err(Error::ReceiptRegistryBookingRequired);
+            }
+        }
 
         // Snapshot the price-index base at lock time (#455). A stale or
         // missing quote leaves the base unset, so settlement falls back to

@@ -83,21 +83,25 @@ tracked in HANDOFF.md's "next steps," matching
 in the main repo (this repo doesn't keep its own separate roadmap —
 one plan, one place, to avoid the two drifting apart).
 
+An optional `contracts/receipt-registry` contract records warehouse lots,
+published depot/season capacity, escrow bookings, and cooperative pledges.
+Opted-in escrows check their booking and pledged quantity before `lock`.
+This enforces conservation only inside this registry; it cannot prevent
+cross-system pledges or prove physical inventory. See
+[`docs/receipts-threat-model.md`](./docs/receipts-threat-model.md).
+
 ## Building and testing
 
 ```bash
-cd contracts/escrow
-cargo test              # runs on host target, no Stellar CLI needed
-stellar contract build  # produces the deployable .wasm (needs stellar-cli)
+cargo test --workspace --locked # includes escrow, receipt registry, and model tests
+stellar contract build --package harvestlock-escrow # needs stellar-cli
 ```
 
-CI (`.github/workflows/test.yml`) runs both on every push and PR: `cargo
-test` on the host target, and a separate `stellar contract build` job
-that also installs `stellar-cli` from source (which needs the system
-`libdbus-1-dev`/`libudev-dev` dev headers — already handled in the
-workflow; see its comments if that job ever breaks again on a fresh
-runner image). A red badge above means something on `main` is actually
-broken.
+CI runs the escrow suite, receipt-registry unit/property and integration
+tests, source/interface guards, and deployable WASM builds on pushes and
+pull requests. The receipt-registry workflow also runs the lifecycle against
+a local Stellar quickstart network; a separate nightly workflow increases
+the randomized state-machine case count.
 
 ### NGN testnet E2E
 
@@ -118,6 +122,15 @@ The test oracle contract publishes `price = 100000000000000` at 14 decimals,
 so `denominated_amount = 100000000` resolves to the same 10 NGN value as the
 settlement token. [`transcripts/e2e-testnet-ngn.json`](./transcripts/e2e-testnet-ngn.json)
 records the real testnet transaction hashes and balances from the run.
+
+### Receipt-registry lifecycle E2E
+
+The receipt-registry scenario runs intake → capacity booking → lot pledge →
+escrow lock → delivery → settlement → terminal cleanup against a local
+standalone network. CI runs it with a Stellar quickstart service and uploads
+the resulting transaction transcript as the `receipt-registry-lifecycle`
+workflow artifact. See [`docs/e2e-transcript.md`](./docs/e2e-transcript.md)
+for the command and transcript shape.
 
 ### Calling the escrow from another contract
 
