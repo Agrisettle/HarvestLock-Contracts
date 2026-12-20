@@ -949,6 +949,10 @@ pub enum Error {
     EscrowTokenUnauthorized = 147,
     /// A payout recipient is not authorised on the settlement token (#494).
     RecipientTokenUnauthorized = 148,
+    /// `confirm_delivery_with_evidence` received a [`DeliveryEvidence`] out of
+    /// bounds: `moisture_bp` over 10_000, `aflatoxin_ppb` over 1_000_000_000,
+    /// or an all-zero `evidence_hash` (#411).
+    InvalidDeliveryEvidence = 149,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1097,6 +1101,12 @@ pub enum DataKey {
     /// `u32`: how far `sweep_unclaimed_member_shares` has disclosed the
     /// allocation, as an index into it (#382).
     SweepCursor,
+    /// `DeliveryEvidence` the operator committed with
+    /// `confirm_delivery_with_evidence` (#411). Absent when delivery was
+    /// confirmed without evidence, so a commitment that records none stores
+    /// nothing new. Written once, at the `ReadyForDelivery → Delivered`
+    /// transition, and never rewritten.
+    DeliveryEvidence,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -3020,7 +3030,11 @@ impl Commitment {
 /// without them reads as `ToCooperative` and `0` (the member pool closes
 /// with `claim_window_secs`), exactly how a version-4 commitment behaves.
 /// Every existing field keeps its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 5;
+/// **Version 6 (#411)**: adds `evidence: Option<DeliveryEvidence>` to
+/// `CommitmentDelivery`. It is `None` until delivery is confirmed, and stays
+/// `None` when the operator confirmed with plain `confirm_delivery`. Every
+/// existing field keeps its name and meaning.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 6;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -3183,6 +3197,50 @@ pub struct CommitmentDelivery {
     pub delivered_quantity: u32,
     pub grade_index: u32,
     pub settlement_bps: u32,
+    /// The quality evidence committed with the attestation (#411); `None`
+    /// before delivery and after a plain `confirm_delivery`.
+    pub evidence: Option<DeliveryEvidence>,
+}
+
+/// Highest moisture reading `DeliveryEvidence` accepts: 10_000 basis points
+/// is 100% of the sample's mass.
+pub const MAX_MOISTURE_BP: u32 = 10_000;
+
+/// Highest aflatoxin reading `DeliveryEvidence` accepts: 1_000_000_000 parts
+/// per billion is the whole sample. Anything above it cannot be a reading.
+pub const MAX_AFLATOXIN_PPB: u32 = 1_000_000_000;
+
+/// Quality readings and a document hash the warehouse operator commits with
+/// the delivery attestation (#411).
+///
+/// Grade disputes are about evidence. Recording the key readings and a hash
+/// of the lab sheet on chain at delivery puts the facts on record before
+/// anyone has a reason to remember them differently. The contract checks
+/// only that each value is physically possible; it does not grade the crop
+/// from them — `grade_index` stays the operator's attestation.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeliveryEvidence {
+    /// Moisture content in basis points of sample mass (`0..=10_000`).
+    pub moisture_bp: u32,
+    /// Aflatoxin test result in parts per billion (`0..=1_000_000_000`).
+    pub aflatoxin_ppb: u32,
+    /// SHA-256 of the lab sheet or other supporting documents, kept off
+    /// chain. Must not be all zeros, which reads as "no document".
+    pub evidence_hash: BytesN<32>,
+}
+
+impl DeliveryEvidence {
+    /// Rejects readings no sample can produce and the all-zero hash.
+    fn validate(&self) -> Result<(), Error> {
+        if self.moisture_bp > MAX_MOISTURE_BP
+            || self.aflatoxin_ppb > MAX_AFLATOXIN_PPB
+            || self.evidence_hash.to_array() == [0u8; 32]
+        {
+            return Err(Error::InvalidDeliveryEvidence);
+        }
+        Ok(())
+    }
 }
 
 /// PRD §4.2 option (b)'s FX-resolution state. All fields are zero/false for a
@@ -3248,8 +3306,9 @@ impl CommitmentView {
     /// Projects the storage struct into the read model: every `Commitment`
     /// field appears exactly once, unchanged. The one extra field,
     /// `fx.configured`, is not storage state of its own — it reports whether
-    /// the `DataKey::OracleConfig` entry exists. The view is a reshaping, not
-    /// a second source of truth. Kept private: the only supported construction
+    /// the `DataKey::OracleConfig` entry exists, and `delivery.evidence`
+    /// comes from the `DataKey::DeliveryEvidence` entry (#411). The view is a
+    /// reshaping, not a second source of truth. Kept private: the only supported construction
     /// path is the contract's own `get_commitment_view`, so no client can
     /// build a view that disagrees with stored state.
     fn from_commitment(
@@ -3258,6 +3317,7 @@ impl CommitmentView {
         oracle_configured: bool,
         extra_tranches: &Vec<ExtraTranche>,
         payout: &PayoutTerms,
+        evidence: Option<DeliveryEvidence>,
     ) -> Self {
         Self {
             schema_version: COMMITMENT_VIEW_SCHEMA_VERSION,
@@ -3333,6 +3393,7 @@ impl CommitmentView {
                 delivered_quantity: c.delivered_quantity,
                 grade_index: c.grade_index,
                 settlement_bps: c.settlement_bps,
+                evidence,
             },
             fx: CommitmentFx {
                 configured: oracle_configured,
@@ -3811,7 +3872,9 @@ pub struct SwapFellBackToToken {
 /// The three fields together are the trust anchor for every downstream
 /// calculation: `settlement_bps` is derived from `delivered_quantity` ×
 /// `grade_price_bps[grade_index]` / `contracted_quantity`, computed once and
-/// never re-derived. Per-member hashes stay out of this event — see
+/// never re-derived. `evidence` (#411) carries the quality readings and
+/// document hash when the operator confirmed with
+/// `confirm_delivery_with_evidence`. Per-member hashes stay out of this event — see
 /// `docs/allocation-salt-analysis.md` for why member identity belongs
 /// off-chain.
 #[contractevent]
@@ -3821,6 +3884,9 @@ pub struct DeliveryConfirmed {
     pub grade_index: u32,
     pub delivered_quantity: u32,
     pub settlement_bps: u32,
+    /// The quality evidence committed with the attestation (#411); `None`
+    /// when delivery was confirmed with plain `confirm_delivery`.
+    pub evidence: Option<DeliveryEvidence>,
 }
 
 /// The one call the escrow makes on a parametric cover (`contracts/cover`,
@@ -7122,6 +7188,55 @@ impl EscrowContract {
         delivered_quantity: u32,
         grade_index: u32,
     ) -> Result<(), Error> {
+        Self::confirm_delivery_impl(&env, delivered_quantity, grade_index, None)
+    }
+
+    /// Warehouse operator attests delivery and commits quality evidence with
+    /// it (#411).
+    ///
+    /// Identical to [`Self::confirm_delivery`] — same auth, preconditions,
+    /// deadline, settlement math and state changes — plus `evidence`: the
+    /// moisture reading, the aflatoxin result and the hash of the supporting
+    /// documents. The evidence is stored once, returned in
+    /// `get_commitment_view`'s `delivery.evidence`, and carried in the
+    /// `DeliveryConfirmed` event, so a later grade dispute argues over facts
+    /// already on record.
+    ///
+    /// The evidence is checked before `require_auth`, like `grade_index`, so
+    /// an out-of-bounds reading fails without spending the operator's
+    /// signature.
+    ///
+    /// **Auth**: warehouse operator (`warehouse_operator.require_auth()`).
+    /// **Precondition**: commitment must be in `ReadyForDelivery` and remainder already funded.
+    /// **State changes**: transitions to `Delivered`; records `delivered_quantity`, `grade_index`,
+    /// `settlement_bps` and the evidence.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `ReadyForDelivery`.
+    /// - [`Error::RemainderNotFunded`] — buyer has not yet funded the remainder.
+    /// - [`Error::DeliveryDeadlinePassed`] — `delivery_deadline` has strictly passed.
+    /// - [`Error::InvalidGradeIndex`] — `grade_index` is out of bounds for `grade_price_bps`.
+    /// - [`Error::InvalidDeliveryEvidence`] — `moisture_bp` over 10_000,
+    ///   `aflatoxin_ppb` over 1_000_000_000, or an all-zero `evidence_hash`.
+    pub fn confirm_delivery_with_evidence(
+        env: Env,
+        delivered_quantity: u32,
+        grade_index: u32,
+        evidence: DeliveryEvidence,
+    ) -> Result<(), Error> {
+        Self::confirm_delivery_impl(&env, delivered_quantity, grade_index, Some(evidence))
+    }
+
+    /// Shared body of `confirm_delivery` and `confirm_delivery_with_evidence`.
+    fn confirm_delivery_impl(
+        env: &Env,
+        delivered_quantity: u32,
+        grade_index: u32,
+        evidence: Option<DeliveryEvidence>,
+    ) -> Result<(), Error> {
+        let env = env.clone();
         let mut c = Self::load(&env)?;
         Self::can_confirm_delivery(&c)?;
         // Deadline guard: the operator's attestation window ends at
@@ -7133,6 +7248,9 @@ impl EscrowContract {
         let Some(grade_bps) = c.grade_price_bps.get(grade_index) else {
             return Err(Error::InvalidGradeIndex);
         };
+        if let Some(e) = &evidence {
+            e.validate()?;
+        }
         c.warehouse_operator.require_auth();
 
         let quantity_bps = u32::try_from(
@@ -7185,10 +7303,14 @@ impl EscrowContract {
         };
         Self::set_status(&env, &mut c, Status::Delivered);
         Self::save(&env, &c);
+        if let Some(e) = &evidence {
+            env.storage().instance().set(&DataKey::DeliveryEvidence, e);
+        }
         DeliveryConfirmed {
             grade_index,
             delivered_quantity,
             settlement_bps: c.settlement_bps,
+            evidence,
         }
         .publish(&env);
         if let Some((amount, deadline)) = floor_topup_event {
@@ -9835,6 +9957,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_confirm_delivery(&c),
+            "confirm_delivery_with_evidence",
+            AuthParty::WarehouseOperator,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_fund_floor_topup(&c, now),
             "fund_floor_topup",
             AuthParty::Buyer,
@@ -10181,6 +10311,7 @@ impl EscrowContract {
             oracle_configured,
             &extra,
             &Self::payout_terms(&env),
+            env.storage().instance().get(&DataKey::DeliveryEvidence),
         ))
     }
 
