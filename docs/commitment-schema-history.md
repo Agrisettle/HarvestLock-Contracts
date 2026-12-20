@@ -625,7 +625,57 @@ fields (Soroban decodes a missing non-`Option` key as an error, §0 rule 2).
 `consent_multi_commitment`, `release_members` (#388–#391); `push_shares`,
 `bind_member_wallet`, `get_member_wallet` (#378, #379).
 
-## 16. Maintaining this file
+## 16. Next unreleased — the member lifecycle (#380–#383), view schema 5
+
+**WASM:** not uploaded yet. Adds to §15's shape; the next upload records its
+hash and version label here and in CHANGELOG.
+
+**`Commitment` — unchanged** (34 fields).
+
+**`CommitmentTerms` (the `initialize` argument and `CommitmentView.terms`) —
+2 fields added (#381, #382):**
+
+| field | type | meaning |
+| --- | --- | --- |
+| `departed_member_policy` | `DepartedMemberPolicy` | where a departed member's share goes, fixed at `initialize` |
+| `member_claim_window_secs` | `u64` | how long members may claim once the pool is funded; `0` = `claim_window_secs`; at most 90 days |
+
+`DepartedMemberPolicy` is a unit enum (`ScVec([Symbol])` on the wire):
+`ToCooperative`, `ToEstate`, `RedistributeProRata`. `PayoutTerms` gains the
+same two fields, and is now also stored when either differs from its
+default.
+
+**Read view:** `CommitmentView` schema version bumped `4` → `5`. A commitment
+initialized without the new terms reads `ToCooperative`, `0` — exactly how a
+version-4 commitment behaves. An `initialize` caller built against the
+version-4 `CommitmentTerms` must add the two fields (§0 rule 2). The factory's
+mirror `CommitmentTerms` and `DepartedMemberPolicy` change in step.
+
+**New stored entries (not `Commitment` fields):**
+
+| key | storage | type | written by |
+| --- | --- | --- | --- |
+| `DataKey::AllocationVersion` | instance | `u32` | `amend_allocation` (#380); absent = version 1 |
+| `DataKey::DepartedMembers` | instance | `Vec<DepartedMember { member_hash, share_bps, estate_wallet, voluntary, departed_at, resolved }>` | `mark_member_departed`, `settle` (#381); at most 20 |
+| `DataKey::SweepCursor` | instance | `u32` | `sweep_unclaimed_member_shares` (#382) |
+
+**Error — 11 added** (after main's `MemberNotInAllocation=133`, which
+`mark_member_departed` reuses): `AllocationTotalChanged=134`,
+`AllocationHasDepartures=135`, `MemberAlreadyDeparted=136`,
+`InvalidEstateWallet=137`, `MemberConsentUnverifiable=138`,
+`InvalidMemberClaimWindow=139`, `RedistributionFixed=140`,
+`AmendmentRootRequired=141`, `TooManyDepartedMembers=142`,
+`NothingToSweep=143`, `AmendmentAfterClaims=144`.
+
+**Events added (4):** `allocation_amended` (#380), `member_departed`,
+`member_share_redirected` (#381), `member_share_swept` (#382) — see
+[events.md](./events.md).
+
+**Functions added (5):** `amend_allocation`, `get_allocation_version`
+(#380); `mark_member_departed`, `get_departed_members` (#381);
+`sweep_unclaimed_member_shares` (#382).
+
+## 17. Maintaining this file
 
 A new deployment that changes any of these five shapes needs a section here in
 the same PR that adds its CHANGELOG entry: the added fields with types, the new
