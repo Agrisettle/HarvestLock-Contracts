@@ -938,6 +938,12 @@ pub enum Error {
     /// member pool (#380, #384): their payment was a share of the old
     /// division, so re-dividing now could pay the pool out twice.
     AmendmentAfterClaims = 144,
+    GradeIndexOutOfBounds = 145,
+    ReassessmentWindowNotPassed = 146,
+    ExcessAlreadyFunded = 147,
+    ExcessWindowNotPassed = 148,
+    DeliveryRecordLimitExceeded = 149,
+    ContractedQuantityExceeded = 150,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -7214,7 +7220,9 @@ impl EscrowContract {
         c.warehouse_operator.require_auth();
 
         // Validate grade index
-        let grade_bps = c.grade_price_bps.get(new_grade_index)
+        let grade_bps = c
+            .grade_price_bps
+            .get(new_grade_index)
             .ok_or(Error::GradeIndexOutOfBounds)?;
 
         // Compute new settlement_bps based on delivered_quantity and new grade
@@ -7224,10 +7232,9 @@ impl EscrowContract {
         )
         .expect("quantity basis points are bounded by 10,000");
 
-        let new_settlement_bps = u32::try_from(
-            i128::from(quantity_bps) * i128::from(grade_bps) / 10_000
-        )
-        .expect("settlement basis points are bounded by 10,000");
+        let new_settlement_bps =
+            u32::try_from(i128::from(quantity_bps) * i128::from(grade_bps) / 10_000)
+                .expect("settlement basis points are bounded by 10,000");
 
         c.grade_index = new_grade_index;
         c.settlement_bps = new_settlement_bps;
@@ -7256,10 +7263,7 @@ impl EscrowContract {
     /// - [`Error::Settled`] — commitment is already `Settled`.
     /// - [`Error::ExcessAlreadyFunded`] — excess was already funded.
     /// - [`Error::ExcessWindowNotPassed`] — outside the funding window.
-    pub fn accept_excess(
-        env: Env,
-        excess_quantity: u32,
-    ) -> Result<(), Error> {
+    pub fn accept_excess(env: Env, excess_quantity: u32) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
 
         // Check commitment is in Delivered status and not settled
@@ -7342,7 +7346,9 @@ impl EscrowContract {
 
         c.warehouse_operator.require_auth();
 
-        let grade_bps = c.grade_price_bps.get(grade_index)
+        let grade_bps = c
+            .grade_price_bps
+            .get(grade_index)
             .ok_or(Error::GradeIndexOutOfBounds)?;
 
         // Compute quantity_bps for this record
@@ -7356,7 +7362,9 @@ impl EscrowContract {
         let grade_contribution = i128::from(quantity_bps) * i128::from(grade_bps) / 10_000;
 
         // Update totals (capped at contracted quantity)
-        let new_total_delivered = c.total_delivered_quantity.saturating_add(delivered_quantity);
+        let new_total_delivered = c
+            .total_delivered_quantity
+            .saturating_add(delivered_quantity);
         if new_total_delivered > c.contracted_quantity {
             return Err(Error::ContractedQuantityExceeded);
         }
@@ -7412,10 +7420,7 @@ impl EscrowContract {
     ///
     /// Marks the excess as released when the window has passed. If `caller`
     /// is `Some`, pays `caller_bounty_bps` of the swept balance to `caller`.
-    fn do_expire_excess_window(
-        env: &Env,
-        caller: Option<Address>,
-    ) -> Result<(), Error> {
+    fn do_expire_excess_window(env: &Env, caller: Option<Address>) -> Result<(), Error> {
         let mut c = Self::load(env)?;
 
         // Check commitment is in Delivered status and not settled

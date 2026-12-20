@@ -2062,14 +2062,103 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless, after the member claim window (#382): the first call pays the unclaimed pool to the cooperative exactly as `sweep_member_pool` does; every call then emits one `MemberShareSwept` per unclaimed member for the next `limit` members (at most `MAX_SWEEP_DISCLOSURES`, 20; `0` means that many), each member once. Returns the amount this call transferred.*
 
+### 116. `accept_excess`
+
+```json
+{
+  "name": "accept_excess",
+  "args": [
+    { "name": "excess_quantity", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "ExcessAlreadyFunded", "ExcessWindowNotPassed"],
+  "state_transition": { "from": "Delivered", "to": "Delivered" },
+  "auth_requirement": "buyer"
+}
+```
+
+*Buyer accepts and funds the excess quantity at the contract unit price (#406). Records that the buyer has accepted the excess quantity and funded it at the contract unit price (excess_unit_price per unit). After this call, the excess is considered funded and settle will include it. Auth: buyer.*
+
+### 117. `add_delivery_record`
+
+```json
+{
+  "name": "add_delivery_record",
+  "args": [
+    { "name": "delivered_quantity", "type": "u32" },
+    { "name": "grade_index", "type": "u32" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "DeliveryRecordLimitExceeded", "ContractedQuantityExceeded"],
+  "state_transition": { "from": "Delivered", "to": "Delivered" },
+  "auth_requirement": "warehouse_operator"
+}
+```
+
+*Installment delivery records: add a new delivery record (#407). Records a new delivery with delivered_quantity and grade_index. The total delivered quantity is capped at contracted_quantity. Each record contributes to the weighted grade price computation at settle time. Auth: warehouse operator.*
+
+### 118. `expire_excess_window`
+
+```json
+{
+  "name": "expire_excess_window",
+  "args": [
+    { "name": "env", "type": "Env" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ExcessAlreadyFunded", "ExcessWindowNotPassed"],
+  "state_transition": { "from": "Delivered", "to": "Delivered" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless expiry of the excess funding window (#406). Marks the excess as released (no longer fundable) when the window has passed without the buyer accepting. After this, excess_funded remains false and the excess quantity is effectively released back to the market. Permissionless — no auth required.*
+
+### 119. `expire_excess_with_bounty`
+
+```json
+{
+  "name": "expire_excess_with_bounty",
+  "args": [
+    { "name": "env", "type": "Env" },
+    { "name": "caller", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ExcessAlreadyFunded", "ExcessWindowNotPassed", "InvalidBountyRecipient"],
+  "state_transition": { "from": "Delivered", "to": "Delivered" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless expiry of the excess funding window with optional caller bounty (#453). Same guard and effect as `expire_excess_window`, plus pays caller_bounty_bps of the swept balance to caller when caller_bounty_bps > 0. Zero-bounty behavior is identical to expire_excess_window. Permissionless — no auth required.*
+
+### 120. `reassess_grade`
+
+```json
+{
+  "name": "reassess_grade",
+  "args": [
+    { "name": "env", "type": "Env" },
+    { "name": "new_grade_index", "type": "u32" },
+    { "name": "evidence_hash", "type": "BytesN<32>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "ReassessmentWindowNotPassed", "GradeIndexOutOfBounds"],
+  "state_transition": { "from": "Delivered", "to": "Delivered" },
+  "auth_requirement": "warehouse_operator"
+}
+```
+
+*Re-assess the grade of a delivered commitment (#405). Updates grade_index and grade_loss_bearer per the terms. Settlement thereafter applies the loss per the grade_loss_bearer field. Auth: warehouse operator.*
+
 ## Summary
 
-| Total Methods | 115 public methods |
+| Total Methods | 120 public methods |
 |---|---|
-| Auth-gated | 54 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
-| Permissionless | 61 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 31 methods declare a `state_transition`, 34 are read-only views |
-| Error variants | 139 distinct `Error` variants across all methods |
+| Auth-gated | 57 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 63 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 36 methods declare a `state_transition`, 34 are read-only views |
+| Error variants | 145 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

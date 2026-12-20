@@ -133,7 +133,6 @@ fn terms(env: &Env) -> CommitmentTerms {
         delivery_window_secs: DELIVERY_WINDOW,
         contracted_quantity: CONTRACTED_QUANTITY,
         grade_price_bps: Vec::from_array(env, GRADE_SCHEDULE_16),
-        grade_loss_bearer: 4,
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,

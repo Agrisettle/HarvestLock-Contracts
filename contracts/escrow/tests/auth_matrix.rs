@@ -870,7 +870,6 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
         },
-            grade_loss_bearer: 4,
         &None,
     );
     assert_exact_signers(
