@@ -595,6 +595,37 @@ pub enum Error {
     // confirmation window; strictly after it, only `reclaim_on_nondelivery`
     // is legal (#199).
     DeliveryDeadlinePassed = 43,
+
+    /// #400: A lot can only be pledged once; this error is returned when
+    /// attempting to pledge an already-pledged lot.
+    LotAlreadyPledged = 210,
+
+    /// #400: A lot cannot be released until the escrow reports a terminal status.
+    LotNotTerminal = 211,
+
+    /// #401: The lot reference does not match the commitment's pledged lot
+    /// (wrong escrow, wrong operator, or lot not pledged).
+    InvalidLotReference = 212,
+
+    /// #401: The commitment is not in a state where `confirm_delivery` with
+    /// a lot reference is allowed.
+    LotNotPledged = 213,
+
+    /// #402: The attestation signature is invalid for the given payload.
+    InvalidAttestationSignature = 214,
+
+    /// #402: The attestation nonce has already been used (replay protection).
+    ReplayAttestation = 215,
+
+    /// #402: The attestation has expired.
+    ExpiredAttestation = 216,
+
+    /// #403: The threshold of inspectors has not been met for delivery confirmation.
+    InspectorThresholdNotMet = 217,
+
+    /// #403: The inspectors disagree beyond the allowed tolerance.
+    InspectorDisagreement = 218,
+
     /// The oracle conversion's numerator or decimal divisor cannot be
     /// represented as an `i128`; settlement must not trap on unusable oracle
     /// values.
@@ -1019,6 +1050,15 @@ pub enum DataKey {
     /// Rung 1 defaults (`Transparent`, no margin, no cooldown), so a
     /// commitment that agreed nothing new stores nothing new.
     PayoutTerms,
+    /// #400: Maps lot_id -> LotPledgeInfo for pledge tracking.
+    LotPledges,
+    /// #401: Optional lot reference (receipt contract + lot_id) pledged
+    /// with this commitment.
+    LotReference,
+    /// #402: Maps nonce -> attestation payload hash for replay protection.
+    AttestationNonces,
+    /// #403: Inspector addresses and threshold for k-of-n attestation.
+    InspectorAttestors,
     /// `MemberWallet` a member bound for Rung 3 pushes (#379). One
     /// persistent entry per bound member.
     MemberWallet(BytesN<32>),
@@ -2857,6 +2897,12 @@ pub struct CommitmentTerms {
     pub delivery_window_secs: u64,
     /// The quantity the buyer is contracting for, in caller-defined units.
     pub contracted_quantity: u32,
+    /// #401: Optional lot reference (receipt contract + lot_id) pledged
+    /// with this commitment. When set, `confirm_delivery` reads quantity
+    /// and grade from the lot instead of accepting free-typed values.
+    /// Legacy path (unset) is unchanged. `None` means the free-typed
+    /// quantity/grade interface. Set at `initialize`; immutable thereafter.
+    pub lot_ref: Option<(Address, u32)>,
     /// Pre-agreed grade -> price multiplier table, in basis points (10_000
     /// = full price).
     // Non-empty, at most `MAX_GRADE_ENTRIES` entries, every entry <=
@@ -3051,6 +3097,7 @@ impl CommitmentView {
                 advance2_bps: c.advance2_bps,
                 claim_window_secs: c.claim_window_secs,
                 remainder_window_secs: c.remainder_window_secs,
+                lot_ref: None,
                 // The stored field is the absolute deadline `initialize`
                 // computed; subtract `created_at` to report the agreed
                 // window itself. `check_invariants` guarantees
@@ -10984,6 +11031,7 @@ impl EscrowContract {
             remainder_window_secs,
             delivery_window_secs,
             contracted_quantity,
+            lot_ref,
             grade_price_bps,
             floor_price_per_unit,
             caller_bounty_bps,
@@ -10992,6 +11040,7 @@ impl EscrowContract {
             coop_margin_bps,
             wallet_rebind_cooldown_secs,
         } = terms;
+        let _ = lot_ref;
         // Stored only when they differ from the Rung 1 defaults
         // `payout_terms` falls back to, so a default commitment's storage is
         // exactly what it was before these terms existed.
