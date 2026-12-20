@@ -1,0 +1,23 @@
+# Commitments the scheduled TTL keeper (.github/workflows/ttl-keeper.yml) keeps
+# alive on testnet. One contract ID per line; blank lines and # comments are
+# ignored. Add a commitment here when it is deployed, and remove it when it is
+# no longer needed: an ID in this file is one the keeper pays to extend.
+#
+# Only escrow commitments belong here. A token or oracle contract is a
+# different kind of entry and is reported as "not a Wasm contract" or left to
+# its owner.
+#
+# Verified live on testnet when this list was last edited (see HANDOFF.md):
+
+# Deployment 12
+CAB6NIVIIGZ47WM3Y3DFMFJCDAXPRMWBTNJBL74JC2LMC4CDBPBR4TI2
+
+# e2e transcript (transcripts/e2e-testnet-20261124T102220Z.json)
+CBF4LWV2NHI5I64OVKAVLEF6O3D2SEFV4NZ4MS74QQTUF2R5S7F4CI3N  # happy path
+CCCLSWRWCEYI27XZCOZXCRN4DQ7RJR666WU7GWELLQ5JUEPVWRRY2RWA  # buyer default
+CDUSNWRP4VTFTIRU6RK3YOXBVUIFDAIK5CMJ42TCHQS4Z4PYEERLIJG7  # seller non-delivery
+
+# Walk-throughs recorded in HANDOFF.md / docs/gas-costs.md
+CBTFFKL24HYNUUG4K26FBB3B47T5KROWR3FTMBH4SST5NA3NCT5IFATV
+CDG2V5HIJ5KJS6D3QK4VI4NRCRVUZYHHZQWYSONULUKQYJMOPFDBWAQ7
+CDKP2KUIDUJ4MS3G4GDS372BK3HMRZZEMJGM4C5GULTGAISI2FFGZAXK

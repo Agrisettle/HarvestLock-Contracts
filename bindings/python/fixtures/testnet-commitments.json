@@ -1,0 +1,309 @@
+{
+ "commitments": [
+  {
+   "actions": [
+    {
+     "auth": "WarehouseOperator",
+     "deadline": "None",
+     "function": "mark_checkpoint"
+    },
+    {
+     "auth": "Buyer",
+     "deadline": {
+      "Exclusive": {
+       "exclusive": 1795521107
+      }
+     },
+     "function": "reclaim_on_nondelivery"
+    },
+    {
+     "auth": "Anyone",
+     "deadline": {
+      "Exclusive": {
+       "exclusive": 1795524707
+      }
+     },
+     "function": "expire_delivery_window"
+    },
+    {
+     "auth": "BuyerAndCooperative",
+     "deadline": "None",
+     "function": "cancel"
+    },
+    {
+     "auth": "BuyerCooperativeAndNewBuyer",
+     "deadline": "None",
+     "function": "reassign_buyer"
+    },
+    {
+     "auth": "AnyNamedParty",
+     "deadline": "None",
+     "function": "flag_dispute"
+    }
+   ],
+   "contract_id": "CAB6NIVIIGZ47WM3Y3DFMFJCDAXPRMWBTNJBL74JC2LMC4CDBPBR4TI2",
+   "view": {
+    "created_at": 1795434707,
+    "delivery": {
+     "delivered_quantity": 0,
+     "grade_index": 0,
+     "settlement_bps": 0
+    },
+    "dispute": {
+     "deadline": 0,
+     "pre_status": "Draft"
+    },
+    "funding": {
+     "remainder_deadline": 0,
+     "remainder_funded": false
+    },
+    "fx": {
+     "adjusted_total": 0,
+     "configured": false,
+     "quote_stale": false,
+     "resolved": false,
+     "shortfall_amount": 0,
+     "shortfall_deadline": 0,
+     "shortfall_funded": false
+    },
+    "parties": {
+     "buyer": "GDOIZBN5SS7QBB2AVJHYMVY47CJK63NB6NHIAN43EZYRU2DSCMI7LFKU",
+     "cooperative": "GD7MTFWUYJA3G7PTRRPH6PWHNEBUGBUFDZGWM2W4UXEQ75YQBNP7DSVI",
+     "token": "CAFC34O2KANLBWHYIPDT6MHPOETAEM7VXYSLHASJRUHEWUDMHNJW6SDL",
+     "warehouse_operator": "GBBKT33Z7WTESLXZXBUZ2F74W5SCITXXWQTYPOYP4HOQQUZ7EHDR2XZX"
+    },
+    "schema_version": 1,
+    "status": "Advance1Released",
+    "terms": {
+     "advance1_bps": 1500,
+     "advance2_bps": 2000,
+     "claim_window_secs": 3600,
+     "contracted_quantity": 1000,
+     "delivery_deadline": 1795521107,
+     "grade_price_bps": [
+      10000,
+      9000,
+      7500
+     ],
+     "remainder_window_secs": 3600,
+     "total_amount": 100000000
+    },
+    "tranches": {
+     "advance1": {
+      "claimed": true,
+      "deadline": 1795438317,
+      "expired": false
+     },
+     "advance2": {
+      "claimed": false,
+      "deadline": 0,
+      "expired": false
+     }
+    }
+   }
+  },
+  {
+   "actions": [],
+   "contract_id": "CBF4LWV2NHI5I64OVKAVLEF6O3D2SEFV4NZ4MS74QQTUF2R5S7F4CI3N",
+   "view": {
+    "created_at": 1795515812,
+    "delivery": {
+     "delivered_quantity": 1000,
+     "grade_index": 0,
+     "settlement_bps": 10000
+    },
+    "dispute": {
+     "deadline": 0,
+     "pre_status": "Draft"
+    },
+    "funding": {
+     "remainder_deadline": 1795516242,
+     "remainder_funded": true
+    },
+    "fx": {
+     "adjusted_total": 0,
+     "configured": false,
+     "quote_stale": false,
+     "resolved": false,
+     "shortfall_amount": 0,
+     "shortfall_deadline": 0,
+     "shortfall_funded": false
+    },
+    "parties": {
+     "buyer": "GD2LJAGC3ABWAWF3TZ3WRTYJARI6T3N2CCMWVB3NCYU34V6CRAVHIOUG",
+     "cooperative": "GD5QIL3G2LGU4SXM57LZOQ7QPSUAHNU5WMPNN2T62DQ4HRN3XT4KKCMX",
+     "token": "CAFC34O2KANLBWHYIPDT6MHPOETAEM7VXYSLHASJRUHEWUDMHNJW6SDL",
+     "warehouse_operator": "GCREIWCPOV2MM37KVAOWFQXP2EI5HY7562EU7FG2HYAC42CXBKORBVPT"
+    },
+    "schema_version": 1,
+    "status": "Settled",
+    "terms": {
+     "advance1_bps": 1500,
+     "advance2_bps": 2000,
+     "claim_window_secs": 300,
+     "contracted_quantity": 1000,
+     "delivery_deadline": 1795516412,
+     "grade_price_bps": [
+      10000,
+      9000,
+      7500
+     ],
+     "remainder_window_secs": 300,
+     "total_amount": 100000000
+    },
+    "tranches": {
+     "advance1": {
+      "claimed": true,
+      "deadline": 1795516147,
+      "expired": false
+     },
+     "advance2": {
+      "claimed": true,
+      "deadline": 1795516207,
+      "expired": false
+     }
+    }
+   }
+  },
+  {
+   "actions": [
+    {
+     "auth": "Buyer",
+     "deadline": {
+      "Exclusive": {
+       "exclusive": 1795516407
+      }
+     },
+     "function": "reclaim_advance_2"
+    }
+   ],
+   "contract_id": "CCCLSWRWCEYI27XZCOZXCRN4DQ7RJR666WU7GWELLQ5JUEPVWRRY2RWA",
+   "view": {
+    "created_at": 1795516032,
+    "delivery": {
+     "delivered_quantity": 0,
+     "grade_index": 0,
+     "settlement_bps": 0
+    },
+    "dispute": {
+     "deadline": 0,
+     "pre_status": "Draft"
+    },
+    "funding": {
+     "remainder_deadline": 1795516142,
+     "remainder_funded": false
+    },
+    "fx": {
+     "adjusted_total": 0,
+     "configured": false,
+     "quote_stale": false,
+     "resolved": false,
+     "shortfall_amount": 0,
+     "shortfall_deadline": 0,
+     "shortfall_funded": false
+    },
+    "parties": {
+     "buyer": "GD2LJAGC3ABWAWF3TZ3WRTYJARI6T3N2CCMWVB3NCYU34V6CRAVHIOUG",
+     "cooperative": "GD5QIL3G2LGU4SXM57LZOQ7QPSUAHNU5WMPNN2T62DQ4HRN3XT4KKCMX",
+     "token": "CAFC34O2KANLBWHYIPDT6MHPOETAEM7VXYSLHASJRUHEWUDMHNJW6SDL",
+     "warehouse_operator": "GCREIWCPOV2MM37KVAOWFQXP2EI5HY7562EU7FG2HYAC42CXBKORBVPT"
+    },
+    "schema_version": 1,
+    "status": "Defaulted",
+    "terms": {
+     "advance1_bps": 1000,
+     "advance2_bps": 2000,
+     "claim_window_secs": 300,
+     "contracted_quantity": 1000,
+     "delivery_deadline": 1795516632,
+     "grade_price_bps": [
+      10000,
+      9000,
+      7500
+     ],
+     "remainder_window_secs": 15,
+     "total_amount": 100000000
+    },
+    "tranches": {
+     "advance1": {
+      "claimed": true,
+      "deadline": 1795516362,
+      "expired": false
+     },
+     "advance2": {
+      "claimed": false,
+      "deadline": 1795516407,
+      "expired": false
+     }
+    }
+   }
+  },
+  {
+   "actions": [],
+   "contract_id": "CDUSNWRP4VTFTIRU6RK3YOXBVUIFDAIK5CMJ42TCHQS4Z4PYEERLIJG7",
+   "view": {
+    "created_at": 1795516192,
+    "delivery": {
+     "delivered_quantity": 0,
+     "grade_index": 0,
+     "settlement_bps": 0
+    },
+    "dispute": {
+     "deadline": 0,
+     "pre_status": "Draft"
+    },
+    "funding": {
+     "remainder_deadline": 0,
+     "remainder_funded": false
+    },
+    "fx": {
+     "adjusted_total": 0,
+     "configured": false,
+     "quote_stale": false,
+     "resolved": false,
+     "shortfall_amount": 0,
+     "shortfall_deadline": 0,
+     "shortfall_funded": false
+    },
+    "parties": {
+     "buyer": "GD2LJAGC3ABWAWF3TZ3WRTYJARI6T3N2CCMWVB3NCYU34V6CRAVHIOUG",
+     "cooperative": "GD5QIL3G2LGU4SXM57LZOQ7QPSUAHNU5WMPNN2T62DQ4HRN3XT4KKCMX",
+     "token": "CAFC34O2KANLBWHYIPDT6MHPOETAEM7VXYSLHASJRUHEWUDMHNJW6SDL",
+     "warehouse_operator": "GCREIWCPOV2MM37KVAOWFQXP2EI5HY7562EU7FG2HYAC42CXBKORBVPT"
+    },
+    "schema_version": 1,
+    "status": "Forfeited",
+    "terms": {
+     "advance1_bps": 1500,
+     "advance2_bps": 1500,
+     "claim_window_secs": 300,
+     "contracted_quantity": 1000,
+     "delivery_deadline": 1795516207,
+     "grade_price_bps": [
+      10000,
+      9000,
+      7500
+     ],
+     "remainder_window_secs": 300,
+     "total_amount": 100000000
+    },
+    "tranches": {
+     "advance1": {
+      "claimed": false,
+      "deadline": 0,
+      "expired": false
+     },
+     "advance2": {
+      "claimed": false,
+      "deadline": 0,
+      "expired": false
+     }
+    }
+   }
+  }
+ ],
+ "latest_ledger": 6319430,
+ "network": "testnet",
+ "recorded_at": "2026-12-18T19:06:59+00:00",
+ "rpc_url": "https://soroban-testnet.stellar.org"
+}
