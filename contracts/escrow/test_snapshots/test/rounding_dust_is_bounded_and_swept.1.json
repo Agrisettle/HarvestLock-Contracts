@@ -1531,7 +1531,7 @@
                         ]
                       },
                       "val": {
-                        "i128": "650000"
+                        "i128": "1000000"
                       }
                     },
                     {
@@ -1709,58 +1709,6 @@
                     "symbol": "Balance"
                   },
                   {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "map": [
-                  {
-                    "key": {
-                      "symbol": "amount"
-                    },
-                    "val": {
-                      "i128": "350000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "authorized"
-                    },
-                    "val": {
-                      "bool": true
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "clawback"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 518400
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "Balance"
-                  },
-                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                   }
                 ]
@@ -1825,7 +1773,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "216645"
+                      "i128": "333300"
                     }
                   },
                   {
@@ -1877,7 +1825,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "216645"
+                      "i128": "333300"
                     }
                   },
                   {
@@ -1929,7 +1877,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "216710"
+                      "i128": "333400"
                     }
                   },
                   {

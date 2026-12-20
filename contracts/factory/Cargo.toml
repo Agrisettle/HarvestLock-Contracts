@@ -10,6 +10,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 doctest = false
 
+[features]
+programme-budget-tests = []
+
 [dependencies]
 soroban-sdk = "30.0.0"
 

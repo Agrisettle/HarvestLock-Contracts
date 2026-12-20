@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
@@ -21,11 +22,47 @@ function load(name) {
   return JSON.parse(readFileSync(resolve(FIXTURE_DIR, name), "utf8"));
 }
 
+function loadKeyValues(name) {
+  return Object.fromEntries(
+    readFileSync(resolve(FIXTURE_DIR, name), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("=", 2)),
+  );
+}
+
 const BUYER = "GD5RFZ4IADL7KS3J2AMCXNUDT3G7V7U4KMTX54UWXO7J3MTICWBS2LSI";
 const COOPERATIVE = "GA6BHLUH7BC65ZOBZ2OPAXGTNVM7ZFPTACJ5I6FTEZ2P7FCAKUJFD3SC";
 const WAREHOUSE = "GA3FPIF3JAI5AH2PHBYO3AI4QXOJEA5NP6Q7N7QLIX2YFWDUR7SXLWQ3";
 const TOKEN = "CAVWBS5USXL5WRIB2HBGKBEABQZ6AT6YH7P4JO452WWEMWPWER5T6RDF";
 const ORACLE_CONTRACT = "CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W";
+
+test("CommitmentTerms XDR and terms hash match the Rust golden fixture", () => {
+  const fixture = loadKeyValues("commitment_terms_hash.txt");
+  const terms = {
+    total_amount: 1000000n,
+    advance1_bps: 1500,
+    advance2_bps: 2000,
+    claim_window_secs: 604800n,
+    remainder_window_secs: 604800n,
+    delivery_window_secs: 10368000n,
+    contracted_quantity: 1000,
+    grade_price_bps: [10000, 9000, 7500],
+    floor_price_per_unit: 0n,
+    caller_bounty_bps: 0,
+    draft_expiry_secs: 0n,
+    payout_rung: { tag: "Transparent" },
+    coop_margin_bps: 0,
+    wallet_rebind_cooldown_secs: 0n,
+  };
+  const termsType = spec.getFunc("initialize").inputs()[4].type();
+  const xdr = spec.nativeToScVal(terms, termsType).toXDR("raw");
+  assert.equal(Buffer.from(xdr).toString("hex"), fixture.terms_xdr_hex);
+  assert.equal(
+    createHash("sha256").update(xdr).digest("hex"),
+    fixture.terms_hash_hex,
+  );
+});
 
 test("initialize args (with oracle_config) round-trip byte equality", () => {
   const rust = load("initialize_with_oracle.json");
@@ -43,6 +80,18 @@ test("initialize args (with oracle_config) round-trip byte equality", () => {
       delivery_window_secs: 10368000n,
       contracted_quantity: 1000,
       grade_price_bps: [10000, 9000, 7500],
+      floor_price_per_unit: 0n,
+      caller_bounty_bps: 0,
+      draft_expiry_secs: 0n,
+      payout_rung: { tag: "Transparent" },
+      coop_margin_bps: 0,
+      wallet_rebind_cooldown_secs: 0n,
+    },
+    meta: {
+      crop: "MAIZE",
+      region: "KADUNA",
+      season: 2026,
+      agreement_hash: Buffer.alloc(32, 7),
     },
     oracle_config: {
       oracle_contract: ORACLE_CONTRACT,
@@ -50,6 +99,7 @@ test("initialize args (with oracle_config) round-trip byte equality", () => {
       max_age_secs: 300n,
       denominated_amount: 500000n,
     },
+    price_index_config: null,
   };
   const tsScVals = spec.funcArgsToScVals("initialize", args);
   const tsB64 = tsScVals.map((v) => v.toXDR("base64"));
@@ -90,8 +140,21 @@ test("initialize args (without oracle_config) round-trip byte equality", () => {
       delivery_window_secs: 10368000n,
       contracted_quantity: 1000,
       grade_price_bps: [10000, 9000, 7500],
+      floor_price_per_unit: 0n,
+      caller_bounty_bps: 0,
+      draft_expiry_secs: 0n,
+      payout_rung: { tag: "Transparent" },
+      coop_margin_bps: 0,
+      wallet_rebind_cooldown_secs: 0n,
+    },
+    meta: {
+      crop: "MAIZE",
+      region: "KADUNA",
+      season: 2026,
+      agreement_hash: Buffer.alloc(32, 7),
     },
     oracle_config: null,
+    price_index_config: null,
   };
   const tsScVals = spec.funcArgsToScVals("initialize", args);
   const tsB64 = tsScVals.map((v) => v.toXDR("base64"));
@@ -132,8 +195,14 @@ test("Commitment mid-lifecycle round-trip byte equality", () => {
     total_amount: 100000000n,
     advance1_bps: 1500,
     advance2_bps: 1500,
+    caller_bounty_bps: 0,
     claim_window_secs: 604800n,
     remainder_window_secs: 604800n,
+    draft_deadline: 0n,
+    floor_price_per_unit: 0n,
+    floor_topup_amount: 0n,
+    floor_topup_deadline: 0n,
+    floor_topup_funded: false,
     status: { tag: "Delivered" },
     created_at: 1700000000n,
     delivery_deadline: 1700000000n + 10368000n,
@@ -147,6 +216,13 @@ test("Commitment mid-lifecycle round-trip byte equality", () => {
     remainder_funded: true,
     contracted_quantity: 1000,
     grade_price_bps: [10000, 9000, 7500],
+    meta: {
+      crop: "MAIZE",
+      region: "KADUNA",
+      season: 2026,
+      agreement_hash: Buffer.alloc(32, 7),
+    },
+    previous_escrow: null,
     delivered_quantity: 950,
     grade_index: 1,
     settlement_bps: 9000,

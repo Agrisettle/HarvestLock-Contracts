@@ -1974,13 +1974,62 @@ The branch-by-branch walkthrough and worked numbers are in
 }
 ```
 
+### 111. `initialize_managed`
+
+```json
+{
+  "name": "initialize_managed",
+  "args": [
+    { "name": "buyer", "type": "Address" },
+    { "name": "cooperative", "type": "Address" },
+    { "name": "warehouse_operator", "type": "Address" },
+    { "name": "token", "type": "Address" },
+    { "name": "terms", "type": "CommitmentTerms" },
+    { "name": "meta", "type": "CommitmentMeta" },
+    { "name": "oracle_config", "type": "Option<OracleConfig>" },
+    { "name": "price_index_config", "type": "Option<PriceIndexConfig>" },
+    { "name": "accounting_factory", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig", "InvalidCoopMargin"],
+  "state_transition": { "from": "Uninitialized", "to": "Draft" },
+  "auth_requirement": "buyer"
+}
+```
+
+*Factory-managed initialization stores the accounting factory so terminal transitions release live quantity and exposure reservations. Requires buyer auth.*
+
+### 112. `initialize_rollover_managed`
+
+```json
+{
+  "name": "initialize_rollover_managed",
+  "args": [
+    { "name": "previous_escrow", "type": "Address" },
+    { "name": "buyer", "type": "Address" },
+    { "name": "cooperative", "type": "Address" },
+    { "name": "warehouse_operator", "type": "Address" },
+    { "name": "token", "type": "Address" },
+    { "name": "terms", "type": "CommitmentTerms" },
+    { "name": "oracle_config", "type": "Option<OracleConfig>" },
+    { "name": "accounting_factory", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["AlreadyInitialized", "ZeroAmount", "AmountTooLarge", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "PredecessorNotSettled", "RolloverPartyMismatch"],
+  "state_transition": { "from": "Uninitialized", "to": "Draft" },
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Factory-managed rollover initialization stores the accounting factory for terminal reservation release. Requires buyer and cooperative auth.*
+
 ## Summary
 
-| Total Methods | 110 public methods |
+| Total Methods | 112 public methods |
 |---|---|
-| Auth-gated | 52 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Auth-gated | 54 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
 | Permissionless | 58 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 31 methods declare a `state_transition`, 32 are read-only views |
+| State transitions | 33 methods declare a `state_transition`, 32 are read-only views |
 | Error variants | 128 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*

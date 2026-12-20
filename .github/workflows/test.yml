@@ -471,6 +471,9 @@ jobs:
           fi
           echo "WASM build is reproducible (hash=$HASH_1)"
 
+      - name: Measure maximum safe factory programme size
+        run: cargo test --locked -p harvestlock-factory --features programme-budget-tests programme_ -- --nocapture
+
   # Regression safety nets one layer up from `cargo test`: both guard a
   # class of problem no single hand-written test is positioned to catch
   # once the offending PR is already merged.
