@@ -16,8 +16,8 @@ tag or a branch name (`docs/versioning.md` §1). The toolchain is pinned in
 | --- | --- |
 | Contract | `harvestlock-escrow` |
 | Artifact | `target/wasm32v1-none/release/harvestlock_escrow.wasm` |
-| **SHA-256** | `4f1c1ed9dae665ed6f7e50635fe6dd0eeb18bb8317bc4e9064bffa4cc5ed56a4` |
-| Size | 197 331 bytes |
+| **SHA-256** | recorded by the `build-wasm` CI job on the audited commit — the escrow source on `main` is still advancing, so the canonical value is captured at merge, not pinned here (the build is reproducible: see below) |
+| Size | reported alongside the hash by the same job |
 | `rustc` | 1.97.1 (pinned, `rust-toolchain.toml`) |
 | `stellar-cli` | 30.1.0 |
 | `soroban-sdk` | 30.0.0 (pinned in `Cargo.lock`) |
@@ -42,10 +42,9 @@ identical on any machine running the pinned toolchain. The `build-wasm` job in
 
 ### Factory
 
-`stellar contract build` also produces `harvestlock_factory.wasm` (13 163 bytes
-optimized) from `contracts/factory`, SHA-256
-`151d54600f1e58c4a93f0a10de3d9aa9f545282abf8905c7fe7b8ec4c0558721`.
-The factory is in audit scope (`audit-scope.md`) but is not yet deployed.
+`stellar contract build` also produces `harvestlock_factory.wasm` from
+`contracts/factory`; its hash is recorded by the same CI job. The factory is in
+audit scope (`audit-scope.md`) but is not yet deployed.
 
 ## On-chain deployments
 
@@ -56,7 +55,7 @@ that a live contract runs exactly the audited bytes.
 
 | Network | Contract | Contract address | Deploy tx | Deployer | WASM SHA-256 |
 | --- | --- | --- | --- | --- | --- |
-| Testnet | escrow | _pending deployment_ | _pending_ | _pending_ | `4f1c1ed9…56a4` |
+| Testnet | escrow | _pending deployment_ | _pending_ | _pending_ | _recorded on deployment_ |
 | Testnet | factory | _pending deployment_ | _pending_ | _pending_ | _pending_ |
 | Mainnet | escrow | _not deployed_ | — | — | — |
 | Mainnet | factory | _not deployed_ | — | — | — |
