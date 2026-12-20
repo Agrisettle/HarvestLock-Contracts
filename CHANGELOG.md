@@ -21,6 +21,32 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Advances paid per member, a live entitlement view, and payout property and
+limit tests (#384–#387)** — builds on Rungs 2 and 3 below. With an allocation
+root, claiming an advance tranche (`claim_advance_1`/`_2`, `claim_advance`,
+`claim_all_open_tranches`) now splits it like the settlement: the cooperative
+is paid its part and the members' part stays in the contract, announced by the
+new `member_advance_funded` event ahead of the unchanged `tranche_claimed`.
+The member pool is one running total, so a member's entitlement is their
+floored share of everything funded. `claim_share` works from the first advance
+on, paying what is new each time (`NothingToClaim` when nothing is), and the
+first claim after the commitment ends is final; `push_shares` pays only the
+rest. Tokens held for members are excluded from every principal formula, and a
+commitment that ends unsettled after an advance gives its members a full claim
+window from the end; `sweep_member_pool` works in any ended status. New view
+`get_member_entitlement(member_hash)` returns a member's share, advance
+received, projected range and what they have been paid, from the contract's
+own arithmetic, in every status (`MemberNotInAllocation` for an unknown
+member). `member_share` no longer overflows near `MAX_TOTAL_AMOUNT`. New
+errors 132–133. **Behaviour change at Rungs 2/3:** the cooperative's advance
+receipts shrink to its part, and every member's total grows by their share of
+the advances. Rung 1 is unchanged. New tests: `member_advances`,
+`member_entitlement`, the `member_payout_conservation` property test (fixed
+seed in CI, a nightly high-iteration run in `member-payouts-nightly.yml`) and
+`member_payout_limits`, which fails above 80% of any per-transaction limit.
+Details: [`docs/transparency-ladder.md`](./docs/transparency-ladder.md) §7a,
+[`docs/gas-costs.md`](./docs/gas-costs.md).
+
 **Transparency Ladder Rung 3, the rung as a term, and the rounding disclosure
 (#376–#379)** — builds on the Rung 2 pool below. `CommitmentTerms` gains
 `payout_rung` (`Transparent` | `MemberClaims` | `DirectByDefault`),
