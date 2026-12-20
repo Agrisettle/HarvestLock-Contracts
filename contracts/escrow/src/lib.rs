@@ -2897,12 +2897,6 @@ pub struct CommitmentTerms {
     pub delivery_window_secs: u64,
     /// The quantity the buyer is contracting for, in caller-defined units.
     pub contracted_quantity: u32,
-    /// #401: Optional lot reference (receipt contract + lot_id) pledged
-    /// with this commitment. When set, `confirm_delivery` reads quantity
-    /// and grade from the lot instead of accepting free-typed values.
-    /// Legacy path (unset) is unchanged. `None` means the free-typed
-    /// quantity/grade interface. Set at `initialize`; immutable thereafter.
-    pub lot_ref: Option<(Address, u32)>,
     /// Pre-agreed grade -> price multiplier table, in basis points (10_000
     /// = full price).
     // Non-empty, at most `MAX_GRADE_ENTRIES` entries, every entry <=
@@ -3097,7 +3091,6 @@ impl CommitmentView {
                 advance2_bps: c.advance2_bps,
                 claim_window_secs: c.claim_window_secs,
                 remainder_window_secs: c.remainder_window_secs,
-                lot_ref: None,
                 // The stored field is the absolute deadline `initialize`
                 // computed; subtract `created_at` to report the agreed
                 // window itself. `check_invariants` guarantees
@@ -11031,7 +11024,6 @@ impl EscrowContract {
             remainder_window_secs,
             delivery_window_secs,
             contracted_quantity,
-            lot_ref,
             grade_price_bps,
             floor_price_per_unit,
             caller_bounty_bps,
@@ -11040,7 +11032,6 @@ impl EscrowContract {
             coop_margin_bps,
             wallet_rebind_cooldown_secs,
         } = terms;
-        let _ = lot_ref;
         // Stored only when they differ from the Rung 1 defaults
         // `payout_terms` falls back to, so a default commitment's storage is
         // exactly what it was before these terms existed.
