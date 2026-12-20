@@ -132,7 +132,7 @@ silently an ABI change for every indexer. `get_commitment_view` returns
   version-3 fields keep their meanings. Version `5` is #381/#382: adds
   `terms.departed_member_policy` and `terms.member_claim_window_secs`;
   version-4 fields keep their meanings. Version `6` is #411: adds
-  `delivery.evidence` (`Option<DeliveryEvidence>`), `None` unless the
+  `delivery.evidence` (`EvidenceRecord`), `NotRecorded` unless the
   operator confirmed with `confirm_delivery_with_evidence`; version-5 fields
   keep their meanings;
 - semantic sub-structs — `parties`, `terms`, `tranches`, `funding`,
