@@ -204,15 +204,15 @@ Same harness, every scene at the largest allocation `set_allocation` records
 | Call | CPU insns | Write entries | Write bytes |
 | --- | ---: | ---: | ---: |
 | `set_allocation` — the stored list (`set_allocation_200`) | 1,535,410 | 2 | 20,172 |
-| `set_allocation_root` — the root, on top of the list | 1,890,082 | 2 | 2,464 |
+| `set_allocation_root` — the root, on top of the list | 1,907,624 | 2 | 2,576 |
 | `settle`, Rung 1 (no root) | 700,842 | 3 | 2,552 |
-| `settle`, Rung 2 (`settle_member_pool`) | 1,345,565 | 1 | 2,648 |
-| `settle`, Rung 3 (`settle_direct`) | 1,572,959 | 3 | 3,100 |
-| `claim_share`, one member | 1,575,709 | 5 | 3,308 |
-| `push_shares`, one member | 1,695,489 | 4 | 3,240 |
-| `push_shares`, a full page of 20 (`push_shares_page`) | 12,520,055 | 42 | 10,156 |
-| `sweep_member_pool` | 2,156,333 | 3 | 2,944 |
-| `bind_member_wallet` | 1,103,784 | 3 | 368 |
+| `settle`, Rung 2 (`settle_member_pool`) | 1,448,016 | 1 | 2,760 |
+| `settle`, Rung 3 (`settle_direct`) | 1,673,633 | 3 | 3,212 |
+| `claim_share`, one member | 1,604,625 | 5 | 3,420 |
+| `push_shares`, one member | 1,728,688 | 4 | 3,352 |
+| `push_shares`, a full page of 20 (`push_shares_page`) | 12,640,844 | 42 | 10,268 |
+| `sweep_member_pool` | 2,186,434 | 3 | 3,056 |
+| `bind_member_wallet` | 1,116,828 | 3 | 368 |
 
 How to read it:
 
@@ -239,9 +239,49 @@ How to read it:
   (`AllocationRemainder`, #377): about 1.1M instructions over
   `get_member_pool` in the same scene, paid once per commitment.
 - **Scene overhead.** Calls that load the commitment in these 200-member
-  scenes start from about 1M instructions (`get_member_pool` 1,043,209)
-  against 166,032 for `has_claimed`, which loads nothing else; compare rows
+  scenes start from about 1M instructions (`get_member_pool` 1,056,115)
+  against 172,193 for `has_claimed`, which loads nothing else; compare rows
   with each other, not with the two-member scenes above.
+
+### The member lifecycle (#380–#383)
+
+Same 200-member scenes:
+
+| Call | CPU insns | Read entries | Write entries | Write bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `amend_allocation` — a new 200-member list and root | 2,928,939 | 7 | 4 | 22,796 |
+| `mark_member_departed` — after settlement, paid at once | 2,386,559 | 11 | 6 | 3,752 |
+| `settle` with 20 departures under `RedistributeProRata` (`settle_with_departures`) | 2,565,965 | 5 | 1 | 7,052 |
+| `sweep_unclaimed_member_shares` — the transfer plus a page of 20 `MemberShareSwept` | 11,322,208 | 26 | 3 | 7,388 |
+
+- **An amendment rewrites the list**, so it costs what `set_allocation` does
+  plus the root entry; it is a rare, two-signature call.
+- **Departures are bounded at 20** (`MAX_DEPARTED_MEMBERS`) because `settle`
+  resolves all of them, each at most a transfer and an event; at 20 that is
+  well inside the per-transaction limits, and settlement stays the call that
+  always lands.
+- **A sweep page reads 20 claimed markers** and emits 20 events of 168 bytes
+  each (3,360 bytes, a fifth of the 16,384-byte event budget), which is why
+  `MAX_SWEEP_DISCLOSURES` is 20 and a 200-member allocation is disclosed in
+  ten calls.
+- **The two new terms cost every Rung 2/3 call about 1–2% CPU** and 112
+  bytes of instance writes: `PayoutTerms` carries `departed_member_policy`
+  and `member_claim_window_secs`, and the instance entry is loaded and
+  re-rented by every call. A Rung 1 commitment with default terms stores no
+  `PayoutTerms` and pays nothing extra.
+
+Event sizes (`tests/event_cost.rs`, `member_event_costs_are_measured_and_bounded`;
+each bounded at 320 bytes so a future field cannot quietly grow it):
+
+| Event | Bytes |
+| --- | ---: |
+| `ShareClaimed` (the issue's `MemberShareClaimed`) | 248 |
+| `SharePushed` (the issue's `MemberPaid`) | 200 |
+| `ShareToCooperative` | 168 |
+| `MemberShareRedirected` | 256 |
+| `MemberShareSwept` | 168 |
+| `MemberDeparted` | 228 |
+| `AllocationAmended` | 212 |
 
 Proof verification against the root is also checked off chain at 1,000
 members (`tests/member_payouts.rs`, `tests/allocation_merkle_fixtures.rs`).

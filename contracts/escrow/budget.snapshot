@@ -15,7 +15,7 @@
 # env.cost_estimate().resources() for the same single measured call. These are
 # host-model figures for native Rust execution under the test env (hermetic,
 # no network), not testnet fee quotes — see docs/gas-costs.md.
-initialize cpu=236309 mem=126868 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2128
+initialize cpu=237279 mem=126868 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2128
 get_oracle_config cpu=313331 mem=157091 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 oracle_rate cpu=320352 mem=168160 read_entries=4 write_entries=0 read_bytes=0 write_bytes=0
 replace_oracle_config cpu=481638 mem=216132 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2724
@@ -23,22 +23,28 @@ set_allocation cpu=316522 mem=155157 read_entries=5 write_entries=2 read_bytes=0
 get_allocation cpu=270827 mem=141665 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 set_allocation_200 cpu=1535410 mem=1094271 read_entries=5 write_entries=2 read_bytes=0 write_bytes=20172
 get_allocation_200 cpu=1591685 mem=1044347 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-set_allocation_root cpu=1890082 mem=1101745 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2464
-get_allocation_root cpu=1009795 mem=988159 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-settle_member_pool cpu=1394645 mem=1096642 read_entries=5 write_entries=1 read_bytes=0 write_bytes=2648
-get_member_pool cpu=1044041 mem=1005779 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-quote_share cpu=1048587 mem=1005628 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-claim_share cpu=1576387 mem=1157261 read_entries=9 write_entries=5 read_bytes=92 write_bytes=3308
-has_claimed cpu=166610 mem=142993 read_entries=2 write_entries=0 read_bytes=0 write_bytes=0
-sweep_member_pool cpu=2155750 mem=1192853 read_entries=6 write_entries=3 read_bytes=92 write_bytes=2944
-bind_member_wallet cpu=1103784 mem=1026843 read_entries=8 write_entries=3 read_bytes=0 write_bytes=368
-get_member_wallet cpu=160123 mem=132281 read_entries=2 write_entries=0 read_bytes=0 write_bytes=0
-settle_direct cpu=1620262 mem=1169824 read_entries=6 write_entries=3 read_bytes=0 write_bytes=3100
-push_shares cpu=1699480 mem=1216018 read_entries=8 write_entries=4 read_bytes=92 write_bytes=3240
-push_shares_page cpu=12524046 mem=3857732 read_entries=65 write_entries=42 read_bytes=92 write_bytes=10156
-claim_advance_1_member_pool cpu=1250069 mem=1050613 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2728
-claim_share_before_settlement cpu=1603106 mem=1161570 read_entries=10 write_entries=5 read_bytes=92 write_bytes=3372
-get_member_entitlement cpu=2059614 mem=1122983 read_entries=5 write_entries=0 read_bytes=0 write_bytes=0
+set_allocation_root cpu=1907624 mem=1108864 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2576
+get_allocation_root cpu=1021869 mem=994072 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+settle_member_pool cpu=1448016 mem=1105446 read_entries=5 write_entries=1 read_bytes=0 write_bytes=2760
+get_member_pool cpu=1056115 mem=1011692 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+quote_share cpu=1067717 mem=1011752 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+claim_share cpu=1604625 mem=1164886 read_entries=9 write_entries=5 read_bytes=92 write_bytes=3420
+has_claimed cpu=172193 mem=147804 read_entries=2 write_entries=0 read_bytes=0 write_bytes=0
+sweep_member_pool cpu=2186434 mem=1200394 read_entries=6 write_entries=3 read_bytes=92 write_bytes=3056
+bind_member_wallet cpu=1116828 mem=1032756 read_entries=8 write_entries=3 read_bytes=0 write_bytes=368
+get_member_wallet cpu=165706 mem=137092 read_entries=2 write_entries=0 read_bytes=0 write_bytes=0
+settle_direct cpu=1673633 mem=1178628 read_entries=6 write_entries=3 read_bytes=0 write_bytes=3212
+push_shares cpu=1728688 mem=1223643 read_entries=8 write_entries=4 read_bytes=92 write_bytes=3352
+push_shares_page cpu=12640844 mem=3870962 read_entries=65 write_entries=42 read_bytes=92 write_bytes=10268
+claim_advance_1_member_pool cpu=1281723 mem=1058154 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2840
+claim_share_before_settlement cpu=1631344 mem=1169195 read_entries=10 write_entries=5 read_bytes=92 write_bytes=3484
+get_member_entitlement cpu=2082856 mem=1129710 read_entries=5 write_entries=0 read_bytes=0 write_bytes=0
+amend_allocation cpu=2928939 mem=1364130 read_entries=7 write_entries=4 read_bytes=0 write_bytes=22796
+get_allocation_version cpu=1029698 mem=997731 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+mark_member_departed cpu=2386559 mem=1263188 read_entries=11 write_entries=6 read_bytes=92 write_bytes=3752
+get_departed_members cpu=1087319 mem=1028748 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+settle_with_departures cpu=2565965 mem=1482815 read_entries=5 write_entries=1 read_bytes=0 write_bytes=7052
+sweep_unclaimed_member_shares cpu=11322208 mem=2041032 read_entries=26 write_entries=3 read_bytes=92 write_bytes=7388
 lock cpu=604551 mem=245098 read_entries=8 write_entries=4 read_bytes=92 write_bytes=2576
 expire_draft cpu=389433 mem=159280 read_entries=3 write_entries=1 read_bytes=0 write_bytes=2060
 release_advance_1 cpu=377747 mem=158488 read_entries=3 write_entries=1 read_bytes=0 write_bytes=2064
@@ -61,7 +67,7 @@ expire_delivery_with_bounty cpu=644349 mem=240622 read_entries=6 write_entries=3
 confirm_delivery cpu=427238 mem=175068 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2180
 fund_floor_topup cpu=629156 mem=248515 read_entries=8 write_entries=4 read_bytes=0 write_bytes=2628
 expire_floor_topup_window cpu=871044 mem=293797 read_entries=7 write_entries=4 read_bytes=92 write_bytes=2780
-settle cpu=706360 mem=250534 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2552
+settle cpu=710354 mem=250829 read_entries=6 write_entries=3 read_bytes=0 write_bytes=2552
 resolve_fx_shortfall cpu=611152 mem=264016 read_entries=6 write_entries=1 read_bytes=0 write_bytes=2580
 refresh_fx_quote_status cpu=491631 mem=212450 read_entries=4 write_entries=1 read_bytes=0 write_bytes=2580
 fund_fx_shortfall cpu=694247 mem=284488 read_entries=8 write_entries=4 read_bytes=0 write_bytes=3100
@@ -90,7 +96,7 @@ commit_panel_vote cpu=623688 mem=289350 read_entries=5 write_entries=2 read_byte
 reveal_panel_vote cpu=789519 mem=349637 read_entries=5 write_entries=2 read_bytes=0 write_bytes=4648
 get_panel_state cpu=528675 mem=278455 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 tally_panel cpu=1109589 mem=327301 read_entries=6 write_entries=3 read_bytes=0 write_bytes=3012
-initialize_rollover cpu=614370 mem=285297 read_entries=10 write_entries=3 read_bytes=0 write_bytes=2236
+initialize_rollover cpu=621023 mem=285796 read_entries=10 write_entries=3 read_bytes=0 write_bytes=2236
 add_evidence cpu=393571 mem=185764 read_entries=5 write_entries=2 read_bytes=0 write_bytes=2504
 get_dispute_evidence cpu=288228 mem=149955 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 resolve_dispute cpu=477985 mem=193507 read_entries=9 write_entries=4 read_bytes=0 write_bytes=2272
@@ -112,6 +118,6 @@ get_receivable cpu=263489 mem=137817 read_entries=3 write_entries=0 read_bytes=0
 revoke_receivable cpu=383816 mem=175696 read_entries=7 write_entries=3 read_bytes=0 write_bytes=2200
 get_status cpu=238702 mem=126805 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 get_commitment cpu=303737 mem=132850 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-available_actions cpu=339515 mem=137947 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-get_commitment_view cpu=316788 mem=134182 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+available_actions cpu=345356 mem=138463 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+get_commitment_view cpu=322471 mem=134681 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 get_receivable_view cpu=269324 mem=129609 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
