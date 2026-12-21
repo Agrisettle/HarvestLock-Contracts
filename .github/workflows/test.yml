@@ -454,6 +454,15 @@ jobs:
         working-directory: .
         run: stellar contract build --locked
 
+      # docs/interface-spec.json and the generated tables / args / returns in
+      # docs/0002-interface-spec.md come from this WASM's contract spec; fails
+      # on any drift (#488). Fix with `bash .github/scripts/check_interface_spec_generated.sh --update`.
+      - name: Check generated interface spec for drift
+        working-directory: .
+        env:
+          WASM: target/wasm32v1-none/release/harvestlock_escrow.wasm
+        run: bash .github/scripts/check_interface_spec_generated.sh
+
       - name: Verify WASM build reproducibility
         working-directory: .
         run: |

@@ -21,6 +21,8 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Generated interface spec with a CI drift check (#488)** — `docs/interface-spec.json` (methods, argument and return types, events, errors, types) is now generated from the built WASM's contract spec by `.github/scripts/interface_spec.py`, which also rewrites the method index, event and error tables and each method block's `args`/`returns` in `docs/0002-interface-spec.md`. The `build-wasm` job fails on drift. First run corrected two hand-written entries that had drifted: `configure_arbiter`'s argument type and `get_escalation_config`'s return type (`EscalationConfig`, not `ArbiterConfig`). Documentation and CI only; no contract change.
+
 **The member lifecycle: joint amendments, departed members, the unclaimed
 share sweep and member-level events (#380–#383)** — builds on the member pool
 and per-member advances below; see [`docs/allocation-amendments.md`](./docs/allocation-amendments.md).
