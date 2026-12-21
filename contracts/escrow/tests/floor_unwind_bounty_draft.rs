@@ -65,6 +65,7 @@ fn setup(
         wallet_rebind_cooldown_secs: 0,
         departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
         member_claim_window_secs: 0,
+        kyb_attestor: None,
     };
     contract.initialize(
         &buyer,
@@ -119,6 +120,7 @@ fn initialize_validates_floor_price_and_caller_bounty_boundaries() {
         wallet_rebind_cooldown_secs: 0,
         departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
         member_claim_window_secs: 0,
+        kyb_attestor: None,
     };
 
     // Negative floor rejected.
@@ -420,6 +422,7 @@ fn floor_price_topup_on_confirm_claim_reclaim_and_fx() {
         wallet_rebind_cooldown_secs: 0,
         departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
         member_claim_window_secs: 0,
+        kyb_attestor: None,
     };
     let oc = OracleConfig {
         oracle_contract: oracle_id,

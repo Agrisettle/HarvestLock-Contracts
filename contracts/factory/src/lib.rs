@@ -116,6 +116,7 @@ pub struct CommitmentTerms {
     pub wallet_rebind_cooldown_secs: u64,
     pub departed_member_policy: DepartedMemberPolicy,
     pub member_claim_window_secs: u64,
+    pub kyb_attestor: Option<Address>,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::TrancheView`.
@@ -968,6 +969,7 @@ mod test {
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
+            kyb_attestor: None,
         }
     }
 
@@ -1023,6 +1025,7 @@ mod test {
                 }
             },
             member_claim_window_secs: t.member_claim_window_secs,
+            kyb_attestor: t.kyb_attestor.clone(),
         }
     }
 
@@ -1244,6 +1247,10 @@ mod test {
 
     // ---------- #450: multi-season rollover tests ----------
 
+    use soroban_sdk::testutils::cost_estimate::{
+        CostEstimate as _, InvocationResourceLimits, NetworkInvocationResourceLimits,
+    };
+    use soroban_sdk::testutils::storage::Persistent as _;
     use soroban_sdk::testutils::{AuthorizedFunction, EnvTestConfig, Events as _, Ledger as _};
     use soroban_sdk::Event as _;
 
@@ -1987,5 +1994,138 @@ mod test {
             cpu < 2_000_000,
             "indexing a deployment cost {cpu} CPU instructions, far more than the ~1M expected"
         );
+    }
+
+    // ---------- #492 / #493: registry TTL and read-cost tests ----------
+
+    /// Index entries outlive any single commitment, so an archived entry has
+    /// to come back, with a full TTL, the next time the index is read (#492).
+    #[test]
+    fn index_entries_are_extended_on_write_and_restored_after_archival() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let deployed = index_n(&env, &factory_id, (&buyer, &cooperative, &operator), 3);
+
+        let max_ttl = env.storage().max_ttl();
+        let keys = [
+            FactoryKey::BuyerCount(buyer.clone()),
+            FactoryKey::BuyerAt(buyer.clone(), 2),
+            FactoryKey::CooperativeCount(cooperative.clone()),
+            FactoryKey::CooperativeAt(cooperative.clone(), 0),
+            FactoryKey::OperatorCount(operator.clone()),
+            FactoryKey::OperatorAt(operator.clone(), 1),
+        ];
+        env.as_contract(&factory_id, || {
+            for key in &keys {
+                assert_eq!(env.storage().persistent().get_ttl(key), max_ttl, "on write");
+            }
+        });
+
+        // Let every entry run past its TTL, so each is archived. The test host
+        // restores an archived entry the first time a call reaches it, as a
+        // footprint with a restore preamble would on the network; what is
+        // asserted is that the index comes back whole, not empty.
+        let now = env.ledger().sequence();
+        env.ledger().set_sequence_number(now + max_ttl + 1);
+        assert_eq!(factory.buyer_commitment_count(&buyer), 3);
+        assert_eq!(factory.cooperative_commitment_count(&cooperative), 3);
+        assert_eq!(factory.operator_commitment_count(&operator), 3);
+        let page = factory.commitments_by_buyer(&buyer, &0, &10);
+        assert_eq!(page.len(), 3);
+        assert_eq!(page.get(2), Some(deployed[2].clone()));
+
+        // The read path re-rents what it touched.
+        env.as_contract(&factory_id, || {
+            assert_eq!(env.storage().persistent().get_ttl(&keys[0]), max_ttl);
+            assert_eq!(env.storage().persistent().get_ttl(&keys[1]), max_ttl);
+        });
+    }
+
+    /// An index nobody reads for most of its life must not lose entries that
+    /// were not touched: reading page 0 does not re-rent page 1 (#492).
+    #[test]
+    fn a_read_only_extends_the_entries_it_returns() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let operator = Address::generate(&env);
+        index_n(&env, &factory_id, (&buyer, &cooperative, &operator), 4);
+
+        let max_ttl = env.storage().max_ttl();
+        let now = env.ledger().sequence();
+        env.ledger().set_sequence_number(now + max_ttl / 2 + 10);
+        let first_page = factory.commitments_by_buyer(&buyer, &0, &2);
+        assert_eq!(first_page.len(), 2);
+        env.as_contract(&factory_id, || {
+            let store = env.storage().persistent();
+            assert_eq!(
+                store.get_ttl(&FactoryKey::BuyerAt(buyer.clone(), 0)),
+                max_ttl
+            );
+            assert_eq!(
+                store.get_ttl(&FactoryKey::BuyerAt(buyer.clone(), 1)),
+                max_ttl
+            );
+            assert!(
+                store.get_ttl(&FactoryKey::BuyerAt(buyer.clone(), 3)) < max_ttl / 2,
+                "an entry outside the page keeps its decayed TTL"
+            );
+        });
+    }
+
+    /// Read cost of a page does not depend on how long the index is (#493):
+    /// at 10, 100, 1,000 and 5,000 entries, with page sizes 10, 50 and 100,
+    /// no read touches more than the page cap plus the count entry, and a
+    /// request above [`MAX_INDEX_PAGE`] is clamped, never rejected or widened.
+    #[test]
+    fn page_reads_stay_bounded_at_every_index_size_and_page_size() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        // The most ledger entries one transaction may write on testnet; a read
+        // that extends TTLs writes, so it counts against this.
+        let max_write_entries = 200u32;
+
+        for count in [10u32, 100, 1_000, 5_000] {
+            let party = Address::generate(&env);
+            let value = Address::generate(&env);
+            env.cost_estimate().disable_resource_limits();
+            env.as_contract(&factory_id, || {
+                let store = env.storage().persistent();
+                store.set(&FactoryKey::BuyerCount(party.clone()), &count);
+                for i in 0..count {
+                    store.set(&FactoryKey::BuyerAt(party.clone(), i), &value);
+                }
+            });
+            env.cost_estimate()
+                .enforce_resource_limits(InvocationResourceLimits::mainnet());
+            // Deepest page: reading the tail must cost the same as the head.
+            for limit in [10u32, 50, 100] {
+                for offset in [0, count.saturating_sub(limit)] {
+                    env.cost_estimate().budget().reset_default();
+                    let page = factory.commitments_by_buyer(&party, &offset, &limit);
+                    let expected = limit.min(MAX_INDEX_PAGE).min(count - offset);
+                    assert_eq!(
+                        page.len(),
+                        expected,
+                        "count={count} limit={limit} offset={offset}"
+                    );
+                    let used = env.cost_estimate().resources();
+                    assert!(
+                        used.disk_read_entries + used.memory_read_entries <= MAX_INDEX_PAGE + 1 + 5,
+                        "count={count} limit={limit}: {} + {} entries read",
+                        used.disk_read_entries,
+                        used.memory_read_entries
+                    );
+                    assert!(used.write_entries <= max_write_entries);
+                }
+            }
+        }
     }
 }

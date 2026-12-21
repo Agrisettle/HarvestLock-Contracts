@@ -201,6 +201,7 @@ fn scene(advance1_bps: u32, advance2_bps: u32, claim_window_secs: u64) -> Scene 
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &None,

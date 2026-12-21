@@ -300,6 +300,15 @@ whose issuer has `AUTH_REVOCABLE` / `AUTH_CLAWBACK_ENABLED` set:
   the pinned case), and the clawed-back tokens are simply burned. That is
   an economic loss, not a stuck state.
 
+The escrow now checks SAC authorization before moving value and fails early
+with `Error::EscrowTokenUnauthorized` when its own address is frozen, or
+`Error::RecipientTokenUnauthorized` when a payout recipient is frozen (#494).
+The permissionless `get_token_authorization` view reports `token`, whether the
+token exposes SAC `authorized` (`available`), and the escrow address's
+`escrow_authorized` state, so operators can tell a freeze from other failures.
+These checks turn the token-layer failure into a clear contract error and
+prevent partial state changes; they cannot lift the freeze.
+
 No contract change can prevent any of this; the issuer's powers are a
 property of the chosen settlement asset. A pilot should treat them as a
 counterparty-selection and monitoring item, not a code guarantee. See

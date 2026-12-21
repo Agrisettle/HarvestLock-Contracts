@@ -72,6 +72,14 @@ As documented in [`docs/threat-model.md`](./threat-model.md) (§Actor Table & Th
   external issuer possesses protocol-level power over non-escrowed account balances.
   Parties entering into a commitment must verify the issuer's flags and trust assumptions
   prior to signing `initialize`.
+- **Pre-payout authorization checks (#494)**: For a Stellar Asset Contract token that
+  exposes `authorized(address)`, value-moving paths check the escrow address and the
+  payout recipient before changing state. A frozen escrow returns
+  `Error::EscrowTokenUnauthorized`; a frozen recipient returns
+  `Error::RecipientTokenUnauthorized`. Non-SAC tokens without `authorized` skip the
+  check. Use the permissionless `get_token_authorization` view to inspect the escrow
+  address's token, whether `authorized` is available, and its current authorization
+  state before retrying.
 
 ---
 
