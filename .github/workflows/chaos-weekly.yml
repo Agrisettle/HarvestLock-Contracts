@@ -55,7 +55,7 @@ jobs:
             | tee chaos-report.md
 
       - name: Upload chaos report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: chaos-report
           path: chaos-report.md
