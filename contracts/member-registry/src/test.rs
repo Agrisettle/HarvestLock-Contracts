@@ -77,6 +77,9 @@ fn escrow(w: &World) -> (Address, EscrowContractClient<'static>) {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &harvestlock_escrow::CommitmentMeta {
             crop: Symbol::new(&w.env, "MAIZE"),
@@ -624,9 +627,30 @@ fn members_are_releasable_on_every_terminal_path() {
                 "{target:?}: member {n} should be free"
             );
         }
+
         // Re-running the page is harmless.
         assert_eq!(a.contract.release_members(&0, &10), 0);
     }
+}
+
+#[test]
+fn report_terminal_accepts_terminal_escrows_and_rejects_live_ones() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (registry_id, a, _) = two_commitments(&env);
+    let registry = MemberRegistryContractClient::new(&env, &registry_id);
+
+    registry.register_escrow(&a.contract.address);
+    assert_eq!(
+        registry.try_report_terminal(&a.contract.address, &Status::Draft),
+        Err(Ok(RegistryError::HolderStillLive))
+    );
+
+    drive_to_terminal(&a, EscrowStatus::Settled);
+    assert_eq!(
+        registry.report_terminal(&a.contract.address, &Status::Settled),
+        ()
+    );
 }
 
 /// A missed release is not a stuck member: the registry treats a slot held by
@@ -709,4 +733,52 @@ fn release_terminal_is_permissionless_cleanup_after_settlement() {
     assert_eq!(registry.holder_of(&hash(&env, 1)), None);
     // Re-running is harmless.
     assert_eq!(registry.release_terminal(&a.contract.address, &page), 0);
+}
+
+/// #380: a joint amendment moves the registrations with the list — members it
+/// drops are released, members it adds are registered with the same
+/// uniqueness check as `set_allocation`, and a refused amendment changes
+/// nothing in either contract.
+#[test]
+fn an_amendment_moves_registrations_with_the_list() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (registry_id, a, b) = two_commitments(&env);
+    let registry = MemberRegistryContractClient::new(&env, &registry_id);
+    a.contract.set_member_registry(&registry_id);
+    b.contract.set_member_registry(&registry_id);
+    a.contract.set_allocation(&allocation(&env, &[1, 2]));
+    b.contract.set_allocation(&allocation(&env, &[3]));
+
+    // Member 3 is counted by `b`: the amendment is refused whole.
+    assert_eq!(
+        a.contract
+            .try_amend_allocation(&allocation(&env, &[1, 3]), &None),
+        Err(Ok(EscrowError::MemberAlreadyCommitted))
+    );
+    assert_eq!(
+        registry.holder_of(&hash(&env, 2)),
+        Some(a.contract.address.clone())
+    );
+    assert_eq!(a.contract.get_allocation_version(), 1);
+
+    // Member 2 leaves the list and member 4 joins it.
+    assert_eq!(
+        a.contract
+            .amend_allocation(&allocation(&env, &[1, 4]), &None),
+        2
+    );
+    assert_eq!(
+        registry.holder_of(&hash(&env, 1)),
+        Some(a.contract.address.clone())
+    );
+    assert_eq!(registry.holder_of(&hash(&env, 2)), None);
+    assert_eq!(
+        registry.holder_of(&hash(&env, 4)),
+        Some(a.contract.address.clone())
+    );
+    // The released member is free for another commitment.
+    b.contract.amend_allocation(&allocation(&env, &[2]), &None);
+    assert_eq!(registry.holder_of(&hash(&env, 2)), Some(b.contract.address));
+    assert_eq!(registry.holder_of(&hash(&env, 3)), None);
 }

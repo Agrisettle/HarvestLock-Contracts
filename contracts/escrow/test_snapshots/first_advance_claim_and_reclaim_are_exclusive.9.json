@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "18565"
+                        "u64": "51263"
                       }
                     },
                     {
@@ -178,7 +178,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "45361"
+                        "u64": "36068"
                       }
                     },
                     {
@@ -287,7 +287,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 437426714437,
+    "timestamp": 911837946951,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -441,7 +441,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "437426714436"
+                              "u64": "911837946950"
                             }
                           },
                           {
@@ -505,7 +505,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "18565"
+                              "u64": "51263"
                             }
                           },
                           {
@@ -529,7 +529,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "437426692372"
+                              "u64": "911837860250"
                             }
                           },
                           {
@@ -545,7 +545,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "437426892372"
+                              "u64": "911838060250"
                             }
                           },
                           {
@@ -774,7 +774,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "45361"
+                              "u64": "36068"
                             }
                           },
                           {

@@ -89,6 +89,9 @@ fn collar_world(fx_floor: Option<i128>, fx_cap: Option<i128>) -> CollarWorld {
             payout_rung: harvestlock_escrow::PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -315,6 +318,9 @@ fn initialize_validates_the_collar() {
                 payout_rung: harvestlock_escrow::PayoutRung::Transparent,
                 coop_margin_bps: 0,
                 wallet_rebind_cooldown_secs: 0,
+                departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+                member_claim_window_secs: 0,
+                kyb_attestor: None,
             },
             &test_meta(&env),
             &Some(OracleConfig {

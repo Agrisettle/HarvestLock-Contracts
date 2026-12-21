@@ -102,6 +102,10 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `member_wallet_bound` | `AAAADwAAABNtZW1iZXJfd2FsbGV0X2JvdW5kAA==` |
 | `allocation_remainder` | `AAAADwAAABRhbGxvY2F0aW9uX3JlbWFpbmRlcg==` |
 | `member_pool_swept` | `AAAADwAAABFtZW1iZXJfcG9vbF9zd2VwdAAAAA==` |
+| `allocation_amended` | `AAAADwAAABJhbGxvY2F0aW9uX2FtZW5kZWQAAA==` |
+| `member_departed` | `AAAADwAAAA9tZW1iZXJfZGVwYXJ0ZWQA` |
+| `member_share_redirected` | `AAAADwAAABdtZW1iZXJfc2hhcmVfcmVkaXJlY3RlZAA=` |
+| `member_share_swept` | `AAAADwAAABJtZW1iZXJfc2hhcmVfc3dlcHQAAA==` |
 | `oracle_config_replaced` | `AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA=` |
 | `dispute_escalated` | `AAAADwAAABFkaXNwdXRlX2VzY2FsYXRlZAAAAA==` |
 | `dispute_ruled` | `AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA` |
@@ -172,7 +176,11 @@ indexed topic you want to narrow.
 | `share_to_cooperative` | `push_shares` | when a member with no wallet of their own is paid through the cooperative (#378) |
 | `member_wallet_bound` | `bind_member_wallet` | after a member's wallet is bound or re-bound for Rung 3 pushes (#379) |
 | `allocation_remainder` | `sweep_member_pool` | once, with the sweep: the rounding remainder and who received it (#377) |
-| `member_pool_swept` | `sweep_member_pool` | after the claim window, when what is left in the pool goes to the cooperative (#388) |
+| `member_pool_swept` | `sweep_member_pool`, `sweep_unclaimed_member_shares` | after the claim window, when what is left in the pool goes to the cooperative (#388) |
+| `allocation_amended` | `amend_allocation` | after a joint amendment is stored; `version` counts up from 2 (#380) |
+| `member_departed` | `mark_member_departed` | after a departure is recorded (#381) |
+| `member_share_redirected` | `settle`, `mark_member_departed` | when a departed member's share is resolved under the agreed policy (#381) |
+| `member_share_swept` | `sweep_unclaimed_member_shares` | once per member whose share went to the cooperative unclaimed, paged 20 per call (#382) |
 | `oracle_config_replaced` | `replace_oracle_config` | after the consented swap |
 | `yield_configured` | `configure_yield` | once in `Draft` (#429) |
 | `yield_distributed` | every terminal path of a yield-configured commitment; `retry_withdrawal` | after yield is paid per `YieldRecipient`, zeros included (#430) |
@@ -487,6 +495,46 @@ shortfall refund).
 - Data: `{ amount: i128, unclaimed_members: u32 }`
 - `amount` includes the rounding remainder reported by `allocation_remainder` in the same call.
 - RPC filter (all): `topics: [["AAAADwAAABFtZW1iZXJfcG9vbF9zd2VwdAAAAA=="]]`
+
+### Member-level events (#383)
+
+Every member-level payout has its own event keyed by the member's salted
+hash — never PII — so members and the API's SMS layer can tell exactly when
+and how much each member was paid. The issue's `MemberPaid` is `share_pushed`
+(`share_to_cooperative` for a member without a wallet) and its
+`MemberShareClaimed` is `share_claimed`; both shipped with the member pool
+before the issue named them and keep their names. Every shape below is
+pinned in `contracts/escrow/events.snapshot`; costs are in
+[gas-costs.md](./gas-costs.md). See
+[allocation-amendments.md](./allocation-amendments.md).
+
+### `allocation_amended`
+
+- Topics: `[symbol("allocation_amended"), version: u32 @topic]`
+- Data: `{ member_count: u32, total_share_bps: u32, root: Option<BytesN<32>> }`
+- `AllocationRecorded` is version 1; each amendment is the next version, without gaps, so the history rebuilds from events alone (`tests/event_sourcing.rs`). `total_share_bps` never changes. `root` is the new allocation root, absent (`Void`) on a commitment without one.
+- RPC filter (all): `topics: [["AAAADwAAABJhbGxvY2F0aW9uX2FtZW5kZWQAAA=="]]`
+
+### `member_departed`
+
+- Topics: `[symbol("member_departed"), member_hash: BytesN<32> @topic]`
+- Data: `{ share_bps: u32, voluntary: bool, policy: DepartedMemberPolicy }`
+- `voluntary` is true when the member's own wallet signed. `policy` is the term agreed at `initialize`.
+- RPC filter (all): `topics: [["AAAADwAAAA9tZW1iZXJfZGVwYXJ0ZWQA"]]`
+
+### `member_share_redirected`
+
+- Topics: `[symbol("member_share_redirected"), member_hash: BytesN<32> @topic, recipient: Address @topic]`
+- Data: `{ amount: i128, policy: DepartedMemberPolicy }`
+- `recipient` is the cooperative (`ToCooperative`), the estate wallet (`ToEstate`), or this contract (`RedistributeProRata`, the share stays in the pool for the remaining members). `amount` is the member's floored share of the funded pool. Not emitted for an estate that could not receive at settlement; that share is disclosed by `member_share_swept` instead.
+- RPC filter (all): `topics: [["AAAADwAAABdtZW1iZXJfc2hhcmVfcmVkaXJlY3RlZAA="]]`
+
+### `member_share_swept`
+
+- Topics: `[symbol("member_share_swept"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128 }`
+- One per member who never claimed, emitted by `sweep_unclaimed_member_shares` in pages behind a cursor, so each member appears exactly once. The amounts plus the `allocation_remainder` equal the swept total.
+- RPC filter (all): `topics: [["AAAADwAAABJtZW1iZXJfc2hhcmVfc3dlcHQAAA=="]]`
 
 ### `oracle_config_replaced`
 

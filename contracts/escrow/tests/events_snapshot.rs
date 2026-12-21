@@ -31,6 +31,10 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
+    AllocationAmended, DepartedMemberPolicy, MemberDeparted, MemberShareRedirected,
+    MemberShareSwept,
+};
+use harvestlock_escrow::{
     AllocationRecorded, AllocationRemainder, AllocationRootSet, ArbiterAccepted,
     ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded, BuyerApprovalSet, BuyerReassigned,
     CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta, CoverSet,
@@ -385,6 +389,65 @@ fn every_event_matches_the_committed_snapshot() {
             MemberPoolSwept {
                 amount: 2,
                 unclaimed_members: 0,
+            },
+        ),
+        // #380–#383: the member lifecycle events.
+        line(
+            &env,
+            &contract,
+            AllocationAmended {
+                version: 2,
+                member_count: 4,
+                total_share_bps: 9_999,
+                root: Some(BytesN::from_array(&env, &[0x33u8; 32])),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            AllocationAmended {
+                version: 3,
+                member_count: 3,
+                total_share_bps: 10_000,
+                root: None,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberDeparted {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                share_bps: 3_333,
+                voluntary: true,
+                policy: DepartedMemberPolicy::ToEstate,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareRedirected {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                recipient: new_party.clone(),
+                amount: 233_310,
+                policy: DepartedMemberPolicy::ToEstate,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareRedirected {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                recipient: new_party.clone(),
+                amount: 233_310,
+                policy: DepartedMemberPolicy::RedistributeProRata,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareSwept {
+                member_hash: BytesN::from_array(&env, &[0x33u8; 32]),
+                amount: 233_310,
             },
         ),
         line(

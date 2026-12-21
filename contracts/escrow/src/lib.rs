@@ -205,8 +205,8 @@ pub mod testutils;
 use reflector::{Asset as ReflectorAsset, PriceData, ReflectorPulseClient};
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
-    xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
+    symbol_short, token, xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
 // Build metadata embedded in the WASM's `contractmetav0` custom section (#246),
@@ -595,6 +595,7 @@ pub enum Error {
     // confirmation window; strictly after it, only `reclaim_on_nondelivery`
     // is legal (#199).
     DeliveryDeadlinePassed = 43,
+
     /// The oracle conversion's numerator or decimal divisor cannot be
     /// represented as an `i128`; settlement must not trap on unusable oracle
     /// values.
@@ -902,6 +903,52 @@ pub enum Error {
     /// `get_member_entitlement` was asked about a member hash that is not
     /// in the recorded allocation (#385).
     MemberNotInAllocation = 133,
+    /// `amend_allocation` would change the total cooperative share (#380).
+    /// An amendment may only re-divide the agreed share, never resize it.
+    AllocationTotalChanged = 134,
+    /// `amend_allocation` after a member was marked departed (#380, #381).
+    /// A departure is resolved against the list it was recorded on.
+    AllocationHasDepartures = 135,
+    /// The member is already marked departed, or a departed member tried to
+    /// claim or be pushed a share (#381).
+    MemberAlreadyDeparted = 136,
+    /// `mark_member_departed`'s `estate_wallet` is missing under `ToEstate`,
+    /// given under another policy, or is this contract or the cooperative
+    /// (#381).
+    InvalidEstateWallet = 137,
+    /// A voluntary departure on a commitment with no allocation root (#381):
+    /// without a root there is no committed wallet to check the member's
+    /// signature against.
+    MemberConsentUnverifiable = 138,
+    /// `member_claim_window_secs` is over `MAX_MEMBER_CLAIM_WINDOW_SECS`
+    /// (#382).
+    InvalidMemberClaimWindow = 139,
+    /// `mark_member_departed` after settlement under `RedistributeProRata`
+    /// (#381): every remaining member's share was fixed when the pool was
+    /// funded, so there is nothing left to redistribute into.
+    RedistributionFixed = 140,
+    /// `amend_allocation` on a commitment with an allocation root but no new
+    /// root (#380): the old root would commit to the old list.
+    AmendmentRootRequired = 141,
+    /// `MAX_DEPARTED_MEMBERS` members are already marked departed (#381).
+    TooManyDepartedMembers = 142,
+    /// `sweep_unclaimed_member_shares` found nothing left to sweep or
+    /// disclose (#382).
+    NothingToSweep = 143,
+    /// `amend_allocation` after a member has already claimed part of the
+    /// member pool (#380, #384): their payment was a share of the old
+    /// division, so re-dividing now could pay the pool out twice.
+    AmendmentAfterClaims = 144,
+    /// `lock`, `reassign_buyer` or `transfer_buyer` found no KYB attestation
+    /// for the buyer at the configured `kyb_attestor` (#491).
+    KybAttestationMissing = 145,
+    /// The buyer's KYB attestation at `kyb_attestor` has expired (#491).
+    KybAttestationExpired = 146,
+    /// The escrow contract address is not authorised on the settlement token
+    /// (issuer freeze or deauthorization, #494).
+    EscrowTokenUnauthorized = 147,
+    /// A payout recipient is not authorised on the settlement token (#494).
+    RecipientTokenUnauthorized = 148,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1019,6 +1066,15 @@ pub enum DataKey {
     /// Rung 1 defaults (`Transparent`, no margin, no cooldown), so a
     /// commitment that agreed nothing new stores nothing new.
     PayoutTerms,
+    /// #400: Maps lot_id -> LotPledgeInfo for pledge tracking.
+    LotPledges,
+    /// #401: Optional lot reference (receipt contract + lot_id) pledged
+    /// with this commitment.
+    LotReference,
+    /// #402: Maps nonce -> attestation payload hash for replay protection.
+    AttestationNonces,
+    /// #403: Inspector addresses and threshold for k-of-n attestation.
+    InspectorAttestors,
     /// `MemberWallet` a member bound for Rung 3 pushes (#379). One
     /// persistent entry per bound member.
     MemberWallet(BytesN<32>),
@@ -1032,6 +1088,15 @@ pub enum DataKey {
     /// claim or a push skips reading one: a commitment whose members only
     /// claim after `settle` pays exactly what it did before.
     MemberEarlyClaims,
+    /// `u32`: the allocation's version (#380). Absent means version 1 — the
+    /// list `set_allocation` recorded; each `amend_allocation` adds one.
+    AllocationVersion,
+    /// `Vec<DepartedMember>`: members marked departed (#381), at most
+    /// `MAX_DEPARTED_MEMBERS`. Absent until the first departure.
+    DepartedMembers,
+    /// `u32`: how far `sweep_unclaimed_member_shares` has disclosed the
+    /// allocation, as an index into it (#382).
+    SweepCursor,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -1362,6 +1427,22 @@ pub fn allocation_remainder(
 /// walk, one persistent write and one token transfer, so the cap keeps a page
 /// well inside the per-transaction entry and CPU limits (`docs/gas-costs.md`).
 pub const MAX_PUSH_SHARES: u32 = 20;
+
+/// Most members one commitment can mark departed (#381). Settlement resolves
+/// every departure in the same transaction that funds the member pool — up
+/// to one transfer and one event each — so the list is bounded like a
+/// `push_shares` page (`docs/allocation-amendments.md`).
+pub const MAX_DEPARTED_MEMBERS: u32 = 20;
+
+/// Longest member claim window a commitment may agree (#382): 90 days.
+/// Unclaimed shares keep the instance alive until they are swept, so the
+/// window is capped well inside the network's maximum entry TTL
+/// (`docs/storage-ttl.md`).
+pub const MAX_MEMBER_CLAIM_WINDOW_SECS: u64 = 90 * 24 * 60 * 60;
+
+/// Most members one `sweep_unclaimed_member_shares` call discloses (#382).
+/// Each is one persistent read of its claimed marker and one event.
+pub const MAX_SWEEP_DISCLOSURES: u32 = 20;
 
 /// How already-claimed advances are treated when a commitment is mutually
 /// cancelled via [`EscrowContract::cancel_with_unwind`] (PRD §7, #452).
@@ -2003,6 +2084,17 @@ pub struct PriceIndexConfig {
     pub band_bps: u32,
 }
 
+/// On-chain view of the escrow's own authorization state on its settlement
+/// token (#494). `available` is false when the token does not expose the
+/// Stellar Asset Contract `authorized` method.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenAuthorization {
+    pub token: Address,
+    pub available: bool,
+    pub escrow_authorized: bool,
+}
+
 /// A live rate read from the configured Reflector oracle, returned by
 /// `oracle_rate`. Mirrors Reflector's own `PriceData` shape (see
 /// `reflector.rs`) rather than reusing that type directly, since this is
@@ -2276,6 +2368,58 @@ pub struct PayoutTerms {
     pub coop_margin_bps: u32,
     /// See [`CommitmentTerms::wallet_rebind_cooldown_secs`].
     pub wallet_rebind_cooldown_secs: u64,
+    /// See [`CommitmentTerms::departed_member_policy`].
+    pub departed_member_policy: DepartedMemberPolicy,
+    /// See [`CommitmentTerms::member_claim_window_secs`].
+    pub member_claim_window_secs: u64,
+}
+
+/// Where a departed or deceased member's share goes (#381, PRD §16.3).
+/// Agreed at `initialize` and fixed from then on, so neither party can pick
+/// the outcome after a member has left.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepartedMemberPolicy {
+    /// The default: the share reverts to the cooperative, which owes the
+    /// member (or their family) off chain — the Rung 1 fallback.
+    ToCooperative,
+    /// The share is paid to the estate wallet named when the member was
+    /// marked departed.
+    ToEstate,
+    /// The share is divided among the remaining members by their shares.
+    RedistributeProRata,
+}
+
+/// A member marked departed with `mark_member_departed` (#381). Only the
+/// salted hash, never PII.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepartedMember {
+    /// The member's salted hash.
+    pub member_hash: BytesN<32>,
+    /// The member's share, from the recorded allocation.
+    pub share_bps: u32,
+    /// Where the share goes under `ToEstate`; `None` under the other policies.
+    pub estate_wallet: Option<Address>,
+    /// Whether the member signed their own departure.
+    pub voluntary: bool,
+    /// Ledger timestamp of the departure.
+    pub departed_at: u64,
+    /// Whether the departure has been resolved: the share paid out under
+    /// `ToCooperative`/`ToEstate`, or returned to the pool under
+    /// `RedistributeProRata`. `false` until the member pool is funded.
+    pub resolved: bool,
+}
+
+/// A member's own signature on their departure (#381): the wallet their leaf
+/// commits to and the leaf's proof against the allocation root.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberConsent {
+    /// The wallet in the member's leaf; it must authorize the call.
+    pub wallet: Address,
+    /// The leaf's bottom-up sibling path.
+    pub proof: Vec<BytesN<32>>,
 }
 
 /// A member's Rung 3 push opt-in (#379): the wallet that proved it is live
@@ -2359,6 +2503,69 @@ pub struct AllocationRemainder {
     pub amount: i128,
     /// Who received it: the cooperative.
     pub recipient: Address,
+}
+
+/// Emitted by `amend_allocation` (#380). With `AllocationRecorded` as
+/// version 1, the sequence of these events is the allocation's complete
+/// version history (`tests/event_sourcing.rs`).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllocationAmended {
+    /// The new version: 2 for the first amendment.
+    #[topic]
+    pub version: u32,
+    /// Members in the amended list.
+    pub member_count: u32,
+    /// Unchanged by construction: an amendment only re-divides the share.
+    pub total_share_bps: u32,
+    /// The new allocation root, when the commitment has one.
+    pub root: Option<BytesN<32>>,
+}
+
+/// Emitted by `mark_member_departed` (#381).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberDeparted {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// The member's share, from the recorded allocation.
+    pub share_bps: u32,
+    /// Whether the member signed their own departure.
+    pub voluntary: bool,
+    /// The policy agreed at `initialize` that decides where the share goes.
+    pub policy: DepartedMemberPolicy,
+}
+
+/// Emitted when a departed member's share is resolved under the agreed
+/// policy (#381, #383): paid to the cooperative or the estate wallet, or —
+/// under `RedistributeProRata` — returned to the pool for the remaining
+/// members, in which case `recipient` is this contract.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberShareRedirected {
+    /// The departed member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// Who received the share.
+    #[topic]
+    pub recipient: Address,
+    /// The member's share of the funded pool.
+    pub amount: i128,
+    /// The policy that decided the recipient.
+    pub policy: DepartedMemberPolicy,
+}
+
+/// Emitted by `sweep_unclaimed_member_shares` once per member whose share
+/// went to the cooperative unclaimed (#382, #383).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberShareSwept {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// The member's share of the funded pool, now owed by the cooperative.
+    pub amount: i128,
 }
 
 /// On-chain state for a single escrow commitment instance.
@@ -2660,6 +2867,9 @@ pub struct Commitment {
     /// which an unlocked `Draft` may be closed permissionlessly via
     /// `expire_draft` (#454). `0` means no draft expiry was configured.
     pub draft_deadline: u64,
+    /// Optional KYB attestation contract checked by `lock` and buyer
+    /// reassignment (#491). `None` keeps the legacy open-lock behaviour.
+    pub kyb_attestor: Option<Address>,
 }
 
 /// The invariants the state machine is allowed to rely on (#225), every one
@@ -2811,7 +3021,13 @@ impl Commitment {
 /// without them reads as `Transparent`, `0`, `0` — Rung 1, exactly how a
 /// version-3 commitment without an allocation root settles. Every existing
 /// field keeps its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 4;
+///
+/// **Version 5 (#381, #382)**: adds `departed_member_policy` and
+/// `member_claim_window_secs` to `CommitmentTerms`. A commitment created
+/// without them reads as `ToCooperative` and `0` (the member pool closes
+/// with `claim_window_secs`), exactly how a version-4 commitment behaves.
+/// Every existing field keeps its name and meaning.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 5;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -2890,6 +3106,15 @@ pub struct CommitmentTerms {
     /// Minimum time between two bindings of the same member's wallet (#379).
     /// `0` allows re-binding at any time, still only with both signatures.
     pub wallet_rebind_cooldown_secs: u64,
+    /// Where a departed member's share goes (#381). Fixed at `initialize`.
+    pub departed_member_policy: DepartedMemberPolicy,
+    /// How long members have to claim once settlement funds the member pool
+    /// (#382). `0` uses `claim_window_secs`, the window every commitment had
+    /// before this term existed. At most `MAX_MEMBER_CLAIM_WINDOW_SECS`.
+    pub member_claim_window_secs: u64,
+    /// Optional KYB attestation contract (#491). When `Some`, `lock` and
+    /// reassignment require a non-expired attestation for the buyer.
+    pub kyb_attestor: Option<Address>,
 }
 
 /// One advance tranche's claim state. `deadline == 0` means not opened yet.
@@ -3083,6 +3308,9 @@ impl CommitmentView {
                 payout_rung: payout.payout_rung,
                 coop_margin_bps: payout.coop_margin_bps,
                 wallet_rebind_cooldown_secs: payout.wallet_rebind_cooldown_secs,
+                departed_member_policy: payout.departed_member_policy,
+                member_claim_window_secs: payout.member_claim_window_secs,
+                kyb_attestor: c.kyb_attestor.clone(),
             },
             tranches: CommitmentTranches {
                 advance1: TrancheView {
@@ -4023,6 +4251,12 @@ enum Method {
     /// #379: bind a member's wallet for Rung 3 pushes. From `Draft` through
     /// `Settled`: a member may opt in to a push until the pool is swept.
     BindMemberWallet,
+    /// #380: joint amendment of the allocation. Until settlement, never
+    /// while `Disputed`: a dispute freezes the deal's terms.
+    AmendAllocation,
+    /// #381: record a departed member. Through `Settled`, so a member who
+    /// leaves before claiming is still resolved; never while `Disputed`.
+    MarkMemberDeparted,
     SetCover,
     Lock,
     ExpireDraft,
@@ -4104,7 +4338,8 @@ impl Method {
             | Method::SetAllocationRoot
             | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
-            Method::BindMemberWallet => Some(DRAFT_THROUGH_SETTLED),
+            Method::BindMemberWallet | Method::MarkMemberDeparted => Some(DRAFT_THROUGH_SETTLED),
+            Method::AmendAllocation => Some(DRAFT_THROUGH_DELIVERED),
             // #431: a pending payout must stay collectable whatever the
             // status — including every terminal one, where nothing else runs.
             Method::RetryWithdrawal => None,
@@ -4159,6 +4394,18 @@ impl Method {
             | Method::ForfeitArbiterBond => Some(&[Status::Disputed]),
         }
     }
+}
+
+#[allow(dead_code)]
+#[contractclient(name = "KybAttestationClient")]
+trait KybAttestation {
+    fn attestation_expiry(env: Env, account: Address) -> Option<u64>;
+}
+
+#[allow(dead_code)]
+#[contractclient(name = "SacAuthClient")]
+trait SacAuth {
+    fn authorized(env: Env, id: Address) -> bool;
 }
 
 #[contract]
@@ -4405,6 +4652,22 @@ impl EscrowContract {
     pub fn get_escalation_config(env: Env) -> Result<Option<EscalationConfig>, Error> {
         let _ = Self::load(&env)?;
         Ok(env.storage().instance().get(&DataKey::EscalationConfig))
+    }
+
+    /// Reports whether the escrow address itself is authorised on the
+    /// settlement token's Stellar Asset Contract (#494). `available` is
+    /// `false` for non-SAC tokens that do not expose SAC `authorized`.
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_token_authorization(env: Env) -> Result<TokenAuthorization, Error> {
+        let c = Self::load(&env)?;
+        let me = env.current_contract_address();
+        let result = Self::token_account_authorization(&env, &c.token, &me);
+        Ok(TokenAuthorization {
+            token: c.token,
+            available: result.is_some(),
+            escrow_authorized: result.unwrap_or(true),
+        })
     }
 
     /// The configured oracle, if `initialize` set one.
@@ -5081,7 +5344,12 @@ impl EscrowContract {
         // What the contract divides by: the root's copy once one is committed.
         let total_bps = root.as_ref().map_or(listed_bps, |r| r.total_share_bps);
         let terms = Self::payout_terms(&env);
-        let share = |funded: i128| Self::share_of(funded, share_bps, total_bps);
+        // #381: under `RedistributeProRata` the remaining members divide the
+        // departed shares, exactly as `claim_share` pays them.
+        let share_total = root
+            .as_ref()
+            .map_or(total_bps, |r| Self::share_divisor(&env, r));
+        let share = |funded: i128| Self::share_of(funded, share_bps, share_total);
         let part = |payment: i128| Self::members_part(&terms, total_bps, payment);
 
         // The members' part of every advance claimed so far: what the pool
@@ -5189,7 +5457,7 @@ impl EscrowContract {
         Ok(Self::share_of(
             funded,
             share_bps,
-            commitment.total_share_bps,
+            Self::share_divisor(&env, &commitment),
         ))
     }
 
@@ -5253,6 +5521,11 @@ impl EscrowContract {
         if env.storage().persistent().has(&claimed_key) {
             return Err(Error::MemberAlreadyClaimed);
         }
+        // #381: a departed member's share is resolved by the agreed policy,
+        // never claimed.
+        if Self::is_departed(&env, &member_hash) {
+            return Err(Error::MemberAlreadyDeparted);
+        }
         let mut pool: MemberPool = env
             .storage()
             .instance()
@@ -5278,7 +5551,10 @@ impl EscrowContract {
         };
         // Floored arithmetic guarantees the pool covers every share (§7), so
         // the cap at `remaining` is belt and braces, not a reachable branch.
-        let amount = (Self::share_of(funded, share_bps, commitment.total_share_bps) - paid)
+        // #381: under `RedistributeProRata` the departed shares are divided
+        // among the remaining members.
+        let divisor = Self::share_divisor(&env, &commitment);
+        let amount = (Self::share_of(funded, share_bps, divisor) - paid)
             .max(0)
             .min(pool.remaining);
         if !ended && amount == 0 {
@@ -5356,44 +5632,417 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::MemberPool)
             .ok_or(Error::ClaimWindowClosed)?;
-        if env.ledger().timestamp() <= pool.claim_deadline {
-            return Err(Error::ClaimWindowOpen);
+        Self::sweep_pool(&env, &c, &commitment, pool)
+    }
+
+    /// Sweep unclaimed member shares to the cooperative once the member claim
+    /// window has closed, naming every member whose share went unclaimed
+    /// (#382, `docs/allocation-amendments.md`).
+    ///
+    /// Permissionless, like `sweep_member_pool`: the recipient is fixed. The
+    /// first call after the window closes transfers the whole unclaimed pool
+    /// to the cooperative exactly as `sweep_member_pool` does (and does
+    /// nothing more if that already ran); every call then emits one
+    /// `MemberShareSwept` per unclaimed member for the next `limit` members
+    /// of the allocation, at most `MAX_SWEEP_DISCLOSURES`, `0` meaning that
+    /// many. A cursor in storage makes each member disclosed exactly once, so
+    /// a crank simply calls again until `NothingToSweep`.
+    ///
+    /// Members who claimed before the sweep are unaffected; a claim after it
+    /// fails with `ClaimWindowClosed`. Departed members already resolved by
+    /// their policy are not disclosed as swept.
+    ///
+    /// Returns the amount transferred by this call (0 for a disclosure-only
+    /// page).
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidState`] — not `Settled`.
+    /// - [`Error::AllocationRootNotSet`] — no member pool on this commitment.
+    /// - [`Error::ClaimWindowOpen`] — the member claim window is still open.
+    /// - [`Error::NothingToSweep`] — no pool was funded, or every member has
+    ///   been disclosed.
+    pub fn sweep_unclaimed_member_shares(env: Env, limit: u32) -> Result<i128, Error> {
+        let c = Self::load(&env)?;
+        if !Self::status_is_terminal(&c.status) {
+            return Err(Error::InvalidState);
         }
-        let amount = pool.remaining;
-        env.storage().instance().remove(&DataKey::MemberPool);
-        if amount > 0 {
-            token::Client::new(&env, &c.token).transfer(
-                &env.current_contract_address(),
-                &c.cooperative,
-                &amount,
-            );
-        }
-        // #377: the floored shares of every recorded member leave a remainder
-        // of less than one unit each. It is part of `amount`; disclosing it
-        // separately lets an auditor tell rounding from unclaimed shares.
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
         let funded: i128 = env
             .storage()
             .instance()
             .get(&DataKey::MemberPoolFunded)
-            .unwrap_or(0);
+            .ok_or(Error::NothingToSweep)?;
+        let swept = match env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        {
+            Some(pool) => Self::sweep_pool(&env, &c, &commitment, pool)?,
+            None => 0,
+        };
         let members: Vec<AllocationMember> = env
             .storage()
             .persistent()
             .get(&DataKey::Allocation)
             .unwrap_or(Vec::new(&env));
-        let remainder =
-            allocation_remainder(funded, &members, commitment.total_share_bps).min(amount);
-        AllocationRemainder {
-            amount: remainder,
-            recipient: c.cooperative.clone(),
+        let cursor: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SweepCursor)
+            .unwrap_or(0);
+        if cursor >= members.len() {
+            if swept > 0 {
+                return Ok(swept);
+            }
+            return Err(Error::NothingToSweep);
+        }
+        let page = if limit == 0 || limit > MAX_SWEEP_DISCLOSURES {
+            MAX_SWEEP_DISCLOSURES
+        } else {
+            limit
+        };
+        let end = members.len().min(cursor.saturating_add(page));
+        let divisor = Self::share_divisor(&env, &commitment);
+        let departed = Self::departed_members(&env);
+        let pro_rata = Self::payout_terms(&env).departed_member_policy
+            == DepartedMemberPolicy::RedistributeProRata;
+        env.storage().instance().set(&DataKey::SweepCursor, &end);
+        let mut i = cursor;
+        while i < end {
+            let m = members.get_unchecked(i);
+            i += 1;
+            if let Some(d) = departed.iter().find(|d| d.member_hash == m.member_hash) {
+                // Resolved by the policy, or redistributed: not this
+                // member's share to disclose. An estate transfer that failed
+                // at settlement left the share in the pool, so it is swept.
+                if d.resolved || pro_rata {
+                    continue;
+                }
+            }
+            if env
+                .storage()
+                .persistent()
+                .has(&DataKey::MemberClaimed(m.member_hash.clone()))
+            {
+                continue;
+            }
+            let amount = (Self::share_of(funded, m.share_bps, divisor)
+                - Self::member_paid(&env, &m.member_hash))
+            .max(0);
+            MemberShareSwept {
+                member_hash: m.member_hash,
+                amount,
+            }
+            .publish(&env);
+        }
+        Ok(swept)
+    }
+
+    /// Amend the recorded allocation by joint consent (#380, PRD "Member
+    /// list disputed": "immutable post-lock-in except by joint amendment").
+    ///
+    /// Replaces the member list — and, on a commitment with an allocation
+    /// root, the root — with a corrected one. Requires **both** the buyer's
+    /// and the cooperative's auth: the buyer agreed to the old division, so
+    /// neither party may re-divide it alone. The total share must stay the
+    /// same (`AllocationTotalChanged`): an amendment re-divides the
+    /// cooperative's share, it never resizes it. Accepted from `Draft`
+    /// through `Delivered` — never after settlement, and never while
+    /// `Disputed`, when the dispute itself is the route
+    /// (`docs/allocation-amendments.md` explains when to amend and when to
+    /// dispute). Refused once a member has been marked departed, since the
+    /// departure was recorded against the current list.
+    ///
+    /// With a member registry configured, members dropped by the amendment
+    /// are released and new ones registered, with the same uniqueness check
+    /// as `set_allocation`.
+    ///
+    /// `root` must be given when the commitment has an allocation root
+    /// (`AmendmentRootRequired`) and must be `None` when it has none.
+    ///
+    /// Each amendment increments the allocation version (`set_allocation`'s
+    /// list is version 1) and emits `AllocationAmended`. Returns the new
+    /// version.
+    pub fn amend_allocation(
+        env: Env,
+        members: Vec<AllocationMember>,
+        root: Option<BytesN<32>>,
+    ) -> Result<u32, Error> {
+        let c = Self::load(&env)?;
+        Self::can_amend_allocation(&env, &c)?;
+        let old: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        if members.is_empty() {
+            return Err(Error::InvalidAllocation);
+        }
+        if members.len() > MAX_ALLOCATION_MEMBERS {
+            return Err(Error::AllocationTooLarge);
+        }
+        let total_share_bps = Self::total_share_bps(&members);
+        if total_share_bps > 10_000 {
+            return Err(Error::InvalidAllocation);
+        }
+        if total_share_bps != Self::total_share_bps(&old) {
+            return Err(Error::AllocationTotalChanged);
+        }
+        let committed: Option<AllocationCommitment> =
+            env.storage().instance().get(&DataKey::AllocationRoot);
+        match (&committed, &root) {
+            (Some(_), None) => return Err(Error::AmendmentRootRequired),
+            (None, Some(_)) => {
+                return Err(
+                    if Self::payout_terms(&env).payout_rung == PayoutRung::Transparent {
+                        Error::PayoutRungMismatch
+                    } else {
+                        Error::AllocationRootNotSet
+                    },
+                )
+            }
+            _ => {}
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        Self::reregister_allocation_members(&env, &old, &members)?;
+        let member_count = members.len();
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation, &members);
+        Self::bump_allocation_ttl(&env);
+        if let (Some(mut commitment), Some(new_root)) = (committed, root.clone()) {
+            commitment.root = new_root;
+            commitment.member_count = member_count;
+            env.storage()
+                .instance()
+                .set(&DataKey::AllocationRoot, &commitment);
+        }
+        let version = Self::allocation_version(&env).saturating_add(1);
+        env.storage()
+            .instance()
+            .set(&DataKey::AllocationVersion, &version);
+        AllocationAmended {
+            version,
+            member_count,
+            total_share_bps,
+            root,
         }
         .publish(&env);
-        MemberPoolSwept {
-            amount,
-            unclaimed_members: commitment.member_count.saturating_sub(pool.claimed_count),
+        Ok(version)
+    }
+
+    /// The allocation's version (#380): `0` before `set_allocation`, `1`
+    /// for the list it recorded, plus one per `amend_allocation`.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_allocation_version(env: Env) -> Result<u32, Error> {
+        let _ = Self::load(&env)?;
+        if !env.storage().persistent().has(&DataKey::Allocation) {
+            return Ok(0);
+        }
+        Ok(Self::allocation_version(&env))
+    }
+
+    /// Record that a member has left or died, so their share follows the
+    /// `departed_member_policy` agreed at `initialize` (#381, PRD §16.3).
+    ///
+    /// Auth: buyer **and** cooperative — the buyer agreed the division, so a
+    /// departure cannot be declared by the cooperative alone — and, when the
+    /// member leaves voluntarily, the member too: `consent` carries the
+    /// wallet in the member's leaf and its proof against the allocation
+    /// root, and that wallet must sign (`MemberConsentUnverifiable` without a
+    /// root to check it against).
+    ///
+    /// `estate_wallet` names where the share goes under `ToEstate` and must
+    /// be `None` under the other policies (`InvalidEstateWallet`).
+    ///
+    /// The share is resolved deterministically:
+    /// - before settlement, the departure is recorded and `settle` resolves
+    ///   it when it funds the member pool: the share is paid to the
+    ///   cooperative or the estate, or under `RedistributeProRata` the
+    ///   remaining members' shares are divided by the remaining total;
+    /// - after settlement, for a member who has not claimed yet, the share is
+    ///   paid at once under `ToCooperative`/`ToEstate`, while
+    ///   `RedistributeProRata` is refused (`RedistributionFixed`) because the
+    ///   other members' shares were fixed when the pool was funded.
+    ///
+    /// A commitment with no allocation root (Rung 1) only records the
+    /// departure: its settlement is one lump sum the cooperative distributes.
+    /// At most `MAX_DEPARTED_MEMBERS` departures; from `Draft` through
+    /// `Settled`, never while `Disputed`.
+    pub fn mark_member_departed(
+        env: Env,
+        member_hash: BytesN<32>,
+        estate_wallet: Option<Address>,
+        consent: Option<MemberConsent>,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::MarkMemberDeparted)?;
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        let share_bps = members
+            .iter()
+            .find(|m| m.member_hash == member_hash)
+            .map(|m| m.share_bps)
+            .ok_or(Error::MemberNotInAllocation)?;
+        let mut departed = Self::departed_members(&env);
+        if departed.iter().any(|d| d.member_hash == member_hash) {
+            return Err(Error::MemberAlreadyDeparted);
+        }
+        if departed.len() >= MAX_DEPARTED_MEMBERS {
+            return Err(Error::TooManyDepartedMembers);
+        }
+        let policy = Self::payout_terms(&env).departed_member_policy;
+        match (&estate_wallet, policy) {
+            (Some(w), DepartedMemberPolicy::ToEstate) => {
+                if *w == env.current_contract_address() || *w == c.cooperative {
+                    return Err(Error::InvalidEstateWallet);
+                }
+            }
+            (None, DepartedMemberPolicy::ToEstate) | (Some(_), _) => {
+                return Err(Error::InvalidEstateWallet)
+            }
+            (None, _) => {}
+        }
+        let commitment: Option<AllocationCommitment> =
+            env.storage().instance().get(&DataKey::AllocationRoot);
+        // After settlement a member pool, if this commitment has one, is
+        // resolved now rather than by `settle`.
+        let mut pool: Option<MemberPool> = None;
+        if c.status == Status::Settled && commitment.is_some() {
+            if policy == DepartedMemberPolicy::RedistributeProRata {
+                return Err(Error::RedistributionFixed);
+            }
+            if env
+                .storage()
+                .persistent()
+                .has(&DataKey::MemberClaimed(member_hash.clone()))
+            {
+                return Err(Error::MemberAlreadyClaimed);
+            }
+            if env.storage().instance().has(&DataKey::MemberPoolFunded) {
+                let open: MemberPool = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::MemberPool)
+                    .ok_or(Error::ClaimWindowClosed)?;
+                if env.ledger().timestamp() > open.claim_deadline {
+                    return Err(Error::ClaimWindowClosed);
+                }
+                pool = Some(open);
+            }
+        }
+        // #381, #384: under `RedistributeProRata` a departed member's share
+        // goes back to the others in full, which cannot include an advance
+        // share they have already been paid.
+        if policy == DepartedMemberPolicy::RedistributeProRata
+            && Self::member_paid(&env, &member_hash) > 0
+        {
+            return Err(Error::MemberAlreadyClaimed);
+        }
+        let voluntary = match &consent {
+            Some(mc) => {
+                let root = commitment
+                    .as_ref()
+                    .ok_or(Error::MemberConsentUnverifiable)?
+                    .root
+                    .clone();
+                let leaf = allocation_leaf(&env, &member_hash, share_bps, &mc.wallet);
+                if allocation_root_from_proof(&env, &leaf, &mc.proof) != root {
+                    return Err(Error::InvalidProof);
+                }
+                Self::require_once_each(&[&c.buyer, &c.cooperative, &mc.wallet]);
+                true
+            }
+            None => {
+                Self::require_once_each(&[&c.buyer, &c.cooperative]);
+                false
+            }
+        };
+
+        let mut record = DepartedMember {
+            member_hash: member_hash.clone(),
+            share_bps,
+            estate_wallet,
+            voluntary,
+            departed_at: env.ledger().timestamp(),
+            resolved: false,
+        };
+        MemberDeparted {
+            member_hash: member_hash.clone(),
+            share_bps,
+            voluntary,
+            policy,
         }
         .publish(&env);
-        Ok(amount)
+        if let (Some(mut open), Some(commitment)) = (pool, commitment) {
+            let funded: i128 = env
+                .storage()
+                .instance()
+                .get(&DataKey::MemberPoolFunded)
+                .unwrap_or(open.remaining);
+            let amount = (Self::share_of(funded, share_bps, commitment.total_share_bps)
+                - Self::member_paid(&env, &member_hash))
+            .max(0)
+            .min(open.remaining);
+            let recipient = record
+                .estate_wallet
+                .clone()
+                .unwrap_or_else(|| c.cooperative.clone());
+            // Effects before interaction. Marking the member claimed keeps
+            // the pool's claimed count — and the sweep's — honest.
+            let claimed_key = DataKey::MemberClaimed(member_hash.clone());
+            env.storage().persistent().set(&claimed_key, &true);
+            let max_ttl = env.storage().max_ttl();
+            env.storage()
+                .persistent()
+                .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+            open.remaining -= amount;
+            open.claimed_count = open.claimed_count.saturating_add(1);
+            env.storage().instance().set(&DataKey::MemberPool, &open);
+            record.resolved = true;
+            departed.push_back(record);
+            env.storage()
+                .instance()
+                .set(&DataKey::DepartedMembers, &departed);
+            if amount > 0 {
+                token::Client::new(&env, &c.token).transfer(
+                    &env.current_contract_address(),
+                    &recipient,
+                    &amount,
+                );
+            }
+            MemberShareRedirected {
+                member_hash,
+                recipient,
+                amount,
+                policy,
+            }
+            .publish(&env);
+            return Ok(());
+        }
+        departed.push_back(record);
+        env.storage()
+            .instance()
+            .set(&DataKey::DepartedMembers, &departed);
+        Ok(())
+    }
+
+    /// The members marked departed (#381), in the order they were marked.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_departed_members(env: Env) -> Result<Vec<DepartedMember>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(Self::departed_members(&env))
     }
 
     /// Permissionless — Rung 3's push crank (#378, `docs/transparency-ladder.md`
@@ -5446,6 +6095,7 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::MemberPoolFunded)
             .unwrap_or(pool.remaining);
+        let divisor = Self::share_divisor(&env, &commitment);
         let token = token::Client::new(&env, &c.token);
         let this = env.current_contract_address();
         let max_ttl = env.storage().max_ttl();
@@ -5470,6 +6120,10 @@ impl EscrowContract {
             if env.storage().persistent().has(&claimed_key) {
                 continue;
             }
+            // #381: a departed member's share follows the agreed policy.
+            if Self::is_departed(&env, &e.member_hash) {
+                continue;
+            }
             // An advance share the member already claimed is not paid twice.
             let paid: i128 = if early_claims {
                 env.storage()
@@ -5479,7 +6133,7 @@ impl EscrowContract {
             } else {
                 0
             };
-            let amount = (Self::share_of(funded, e.share_bps, commitment.total_share_bps) - paid)
+            let amount = (Self::share_of(funded, e.share_bps, divisor) - paid)
                 .max(0)
                 .min(pool.remaining);
             // Soroban never re-enters a contract already on the call stack,
@@ -5767,6 +6421,8 @@ impl EscrowContract {
     pub fn lock(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_lock(&env, &c, env.ledger().timestamp())?;
+        Self::require_kyb_attestation(&env, &c, &c.buyer)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
 
         // Snapshot the price-index base at lock time (#455). A stale or
@@ -6173,6 +6829,7 @@ impl EscrowContract {
             return Err(Error::InvalidWindow);
         }
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        Self::require_escrow_token_authorized(&env, &c)?;
 
         let deadline = env.ledger().timestamp() + claim_window_secs;
         let amount = Self::bps_amount(c.total_amount, bps);
@@ -6296,6 +6953,7 @@ impl EscrowContract {
         let mut c = Self::load(&env)?;
         let extra = Self::load_extra_tranches(&env);
         Self::can_fund_remainder(&c, env.ledger().timestamp())?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
 
         let remainder = Self::remainder_amount_with(&c, &extra);
@@ -6388,6 +7046,7 @@ impl EscrowContract {
     pub fn reclaim_on_nondelivery(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_reclaim_on_nondelivery(&c, env.ledger().timestamp())?;
+        Self::require_payout_authorized(&env, &c, &c.buyer)?;
         c.buyer.require_auth();
 
         // Effects before interaction — see `lock`'s comment for why.
@@ -6581,6 +7240,7 @@ impl EscrowContract {
     pub fn fund_floor_topup(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_fund_floor_topup(&c, env.ledger().timestamp())?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
 
         let amount = c.floor_topup_amount;
@@ -6620,6 +7280,10 @@ impl EscrowContract {
         let mut c = Self::load(&env)?;
         Self::can_expire_floor_topup_window(&c, env.ledger().timestamp())?;
         Self::validate_bounty_recipient(&env, &caller)?;
+        Self::require_payout_authorized(&env, &c, &c.cooperative)?;
+        if let Some(recipient) = &caller {
+            Self::require_payout_authorized(&env, &c, recipient)?;
+        }
 
         Self::set_status(&env, &mut c, Status::Defaulted);
         Self::save(&env, &c);
@@ -6760,6 +7424,8 @@ impl EscrowContract {
         if slippage_bps > 10_000 {
             return Err(Error::InvalidSlippageBps);
         }
+        Self::require_payout_authorized(&env, &c, &c.cooperative)?;
+        Self::require_payout_authorized(&env, &c, &c.buyer)?;
         // #417: the depeg circuit breaker, if configured. `Some` only when a
         // peg hold has run out with the token still off its peg.
         let depeg = Self::settlement_depeg(&env)?;
@@ -6778,6 +7444,9 @@ impl EscrowContract {
         // Without one this returns `coop_payment` untouched — Rung 1, which is
         // every commitment that has not opted in.
         let coop_payment = Self::fund_member_pool(&env, &c, coop_payment, None);
+        // #381: departures recorded before settlement are resolved now that
+        // the pool holds everything it ever will.
+        let coop_payment = coop_payment + Self::resolve_departures(&env, &c);
 
         // Attempt the swap payout when requested and the coop is owed
         // something. On slippage breach or router failure, fall back to
@@ -7312,6 +7981,7 @@ impl EscrowContract {
     pub fn fund_fx_shortfall(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_fund_fx_shortfall(&c, env.ledger().timestamp())?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
 
         let amount = c.fx_shortfall_amount;
@@ -7398,6 +8068,7 @@ impl EscrowContract {
     pub fn cancel(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_cancel(&c)?;
+        Self::require_payout_authorized(&env, &c, &c.buyer)?;
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
 
         // Effects before interaction — see `lock`'s comment for why.
@@ -7446,6 +8117,7 @@ impl EscrowContract {
     pub fn cancel_with_unwind(env: Env, unwind: UnwindTerms) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_cancel_with_unwind(&c)?;
+        Self::require_payout_authorized(&env, &c, &c.buyer)?;
         match &unwind {
             UnwindTerms::Forgiven => {}
             UnwindTerms::OffsetAgainstSuccessor(successor) => {
@@ -7528,6 +8200,7 @@ impl EscrowContract {
     pub fn reassign_buyer(env: Env, new_buyer: Address) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_reassign_buyer(&c)?;
+        Self::require_kyb_attestation(&env, &c, &new_buyer)?;
         if Self::is_arbiter(&env, &new_buyer) {
             return Err(Error::InvalidArbiterConfig);
         }
@@ -7606,6 +8279,7 @@ impl EscrowContract {
     pub fn transfer_buyer(env: Env, new_buyer: Address) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_transfer_buyer(&c)?;
+        Self::require_kyb_attestation(&env, &c, &new_buyer)?;
         if !Self::is_buyer_approved(env.clone(), new_buyer.clone()) {
             return Err(Error::BuyerNotApproved);
         }
@@ -8355,6 +9029,7 @@ impl EscrowContract {
     pub fn fund_arbiter_fee(env: Env, payer: Address) -> Result<(), Error> {
         let c = Self::load(&env)?;
         Self::can_fund_arbiter_fee(&env, &c, &payer)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         let cfg: ArbiterConfig = env
             .storage()
             .instance()
@@ -8442,6 +9117,7 @@ impl EscrowContract {
     pub fn accept_arbitration(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_accept_arbitration(&env, &c)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         let cfg: ArbiterConfig = env
             .storage()
             .instance()
@@ -8992,6 +9668,14 @@ impl EscrowContract {
             Self::can_set_allocation(&env, &c),
             "set_allocation",
             AuthParty::Cooperative,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_amend_allocation(&env, &c),
+            "amend_allocation",
+            AuthParty::BuyerAndCooperative,
             ActionDeadline::None,
         );
         let lock_deadline = if c.draft_deadline != 0 {
@@ -9631,6 +10315,8 @@ impl EscrowContract {
                 payout_rung: PayoutRung::Transparent,
                 coop_margin_bps: 0,
                 wallet_rebind_cooldown_secs: 0,
+                departed_member_policy: DepartedMemberPolicy::ToCooperative,
+                member_claim_window_secs: 0,
             })
     }
 
@@ -9685,12 +10371,17 @@ impl EscrowContract {
             commitment.total_share_bps,
             payment,
         );
-        if part <= 0 {
+        // #381: when every member has departed under `RedistributeProRata`
+        // there is nobody left to redistribute to; the cooperative is paid.
+        if part <= 0 || Self::share_divisor(env, &commitment) == 0 {
             return payment;
         }
         // A share's claim window runs from the latest payment into the pool,
         // and is extended again when the commitment ends (`set_status`).
-        let window_end = env.ledger().timestamp().saturating_add(c.claim_window_secs);
+        let window_end = env
+            .ledger()
+            .timestamp()
+            .saturating_add(Self::member_claim_window(env, c));
         let funded = env
             .storage()
             .instance()
@@ -9734,6 +10425,16 @@ impl EscrowContract {
         payment - part
     }
 
+    /// How long members have to claim once the commitment has ended (#382):
+    /// `member_claim_window_secs` when agreed, otherwise the tranche
+    /// `claim_window_secs` every commitment used before that term existed.
+    fn member_claim_window(env: &Env, c: &Commitment) -> u64 {
+        match Self::payout_terms(env).member_claim_window_secs {
+            0 => c.claim_window_secs,
+            secs => secs,
+        }
+    }
+
     /// Tokens the contract holds for members (#384). They left the deal
     /// when the advance or settlement that funded them was paid, so no
     /// principal formula may count them.
@@ -9753,10 +10454,306 @@ impl EscrowContract {
             .instance()
             .get::<_, MemberPool>(&DataKey::MemberPool)
         {
-            let window_end = env.ledger().timestamp().saturating_add(c.claim_window_secs);
+            let window_end = env
+                .ledger()
+                .timestamp()
+                .saturating_add(Self::member_claim_window(env, c));
             pool.claim_deadline = pool.claim_deadline.max(window_end);
             env.storage().instance().set(&DataKey::MemberPool, &pool);
         }
+    }
+
+    /// Resolve every departure recorded before settlement (#381), once
+    /// `settle` has paid the last of the season into the member pool. Returns
+    /// what goes to the cooperative on top of its settlement payment.
+    ///
+    /// Each departed share is what the member's final claim would have paid:
+    /// their floored share of everything funded (advances and settlement,
+    /// #384), less any advance share they claimed before leaving.
+    /// - `ToCooperative`: added to the cooperative's settlement payment;
+    /// - `ToEstate`: transferred to the estate wallet. A transfer that fails
+    ///   (no trustline) leaves the share in the pool, unresolved, so it is
+    ///   swept to the cooperative with the unclaimed shares instead of
+    ///   blocking settlement;
+    /// - `RedistributeProRata`: left in the pool, where `share_divisor`
+    ///   divides it among the remaining members.
+    fn resolve_departures(env: &Env, c: &Commitment) -> i128 {
+        let departed = Self::departed_members(env);
+        if departed.is_empty() {
+            return 0;
+        }
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return 0;
+        };
+        let Some(mut pool) = env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        else {
+            return 0;
+        };
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(0);
+        let policy = Self::payout_terms(env).departed_member_policy;
+        let this = env.current_contract_address();
+        let token = token::Client::new(env, &c.token);
+        let mut to_cooperative = 0i128;
+        let mut resolved = Vec::new(env);
+        for mut d in departed.iter() {
+            let amount = (Self::share_of(funded, d.share_bps, commitment.total_share_bps)
+                - Self::member_paid(env, &d.member_hash))
+            .max(0)
+            .min(pool.remaining);
+            let recipient = match policy {
+                DepartedMemberPolicy::ToCooperative => {
+                    to_cooperative += amount;
+                    pool.remaining -= amount;
+                    c.cooperative.clone()
+                }
+                DepartedMemberPolicy::ToEstate => {
+                    let wallet = d
+                        .estate_wallet
+                        .clone()
+                        .unwrap_or_else(|| c.cooperative.clone());
+                    if amount > 0
+                        && !matches!(token.try_transfer(&this, &wallet, &amount), Ok(Ok(())))
+                    {
+                        resolved.push_back(d);
+                        continue;
+                    }
+                    pool.remaining -= amount;
+                    wallet
+                }
+                DepartedMemberPolicy::RedistributeProRata => this.clone(),
+            };
+            pool.claimed_count = pool.claimed_count.saturating_add(1);
+            d.resolved = true;
+            MemberShareRedirected {
+                member_hash: d.member_hash.clone(),
+                recipient,
+                amount,
+                policy,
+            }
+            .publish(env);
+            resolved.push_back(d);
+        }
+        // Every member departed under `RedistributeProRata`: nobody is left to
+        // redistribute to, so what advances put in the pool goes to the
+        // cooperative with its settlement payment.
+        if policy == DepartedMemberPolicy::RedistributeProRata
+            && Self::share_divisor(env, &commitment) == 0
+        {
+            to_cooperative += pool.remaining;
+            pool.remaining = 0;
+        }
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+        env.storage()
+            .instance()
+            .set(&DataKey::DepartedMembers, &resolved);
+        to_cooperative
+    }
+
+    /// What a member has already been paid by claims made before the
+    /// commitment ended (#384): 0 unless an early claim was ever made.
+    fn member_paid(env: &Env, member_hash: &BytesN<32>) -> i128 {
+        if !env.storage().instance().has(&DataKey::MemberEarlyClaims) {
+            return 0;
+        }
+        env.storage()
+            .persistent()
+            .get(&DataKey::MemberPaid(member_hash.clone()))
+            .unwrap_or(0)
+    }
+
+    /// The members marked departed (#381); empty when there are none.
+    fn departed_members(env: &Env) -> Vec<DepartedMember> {
+        env.storage()
+            .instance()
+            .get(&DataKey::DepartedMembers)
+            .unwrap_or(Vec::new(env))
+    }
+
+    /// Whether `member_hash` has been marked departed (#381). One instance
+    /// read, already loaded with the instance, and at most
+    /// `MAX_DEPARTED_MEMBERS` comparisons.
+    fn is_departed(env: &Env, member_hash: &BytesN<32>) -> bool {
+        Self::departed_members(env)
+            .iter()
+            .any(|d| d.member_hash == *member_hash)
+    }
+
+    /// What member shares are divided by (#381): the allocation's total
+    /// share, less every departed share under `RedistributeProRata` — which
+    /// is what hands those shares to the remaining members pro rata.
+    fn share_divisor(env: &Env, commitment: &AllocationCommitment) -> u32 {
+        if Self::payout_terms(env).departed_member_policy
+            != DepartedMemberPolicy::RedistributeProRata
+        {
+            return commitment.total_share_bps;
+        }
+        let mut departed_bps = 0u32;
+        for d in Self::departed_members(env).iter() {
+            departed_bps = departed_bps.saturating_add(d.share_bps);
+        }
+        commitment.total_share_bps.saturating_sub(departed_bps)
+    }
+
+    /// The members whose shares are still divided by `share_divisor`: every
+    /// recorded member, less the departed ones under `RedistributeProRata`.
+    fn sharing_members(env: &Env) -> Vec<AllocationMember> {
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .unwrap_or(Vec::new(env));
+        if Self::payout_terms(env).departed_member_policy
+            != DepartedMemberPolicy::RedistributeProRata
+        {
+            return members;
+        }
+        let departed = Self::departed_members(env);
+        if departed.is_empty() {
+            return members;
+        }
+        let mut out = Vec::new(env);
+        for m in members.iter() {
+            if !departed.iter().any(|d| d.member_hash == m.member_hash) {
+                out.push_back(m);
+            }
+        }
+        out
+    }
+
+    fn total_share_bps(members: &Vec<AllocationMember>) -> u32 {
+        let mut total: u32 = 0;
+        for m in members.iter() {
+            total = total.saturating_add(m.share_bps);
+        }
+        total
+    }
+
+    /// The allocation's version (#380): 1 until the first amendment.
+    fn allocation_version(env: &Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::AllocationVersion)
+            .unwrap_or(1)
+    }
+
+    fn can_amend_allocation(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::AmendAllocation)?;
+        if !env.storage().persistent().has(&DataKey::Allocation) {
+            return Err(Error::AllocationNotSet);
+        }
+        if env.storage().instance().has(&DataKey::DepartedMembers) {
+            return Err(Error::AllocationHasDepartures);
+        }
+        // #384: once a member has been paid a share of an advance, the pool
+        // is divided by the list they were paid under.
+        if env.storage().instance().has(&DataKey::MemberEarlyClaims) {
+            return Err(Error::AmendmentAfterClaims);
+        }
+        Ok(())
+    }
+
+    /// Bring the member registry in line with an amended allocation (#380):
+    /// release the members it dropped and register the ones it added, with
+    /// `set_allocation`'s uniqueness check. A no-op without a registry.
+    fn reregister_allocation_members(
+        env: &Env,
+        old: &Vec<AllocationMember>,
+        new: &Vec<AllocationMember>,
+    ) -> Result<(), Error> {
+        let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::MemberRegistry)
+        else {
+            return Ok(());
+        };
+        let mut old_set: soroban_sdk::Map<BytesN<32>, bool> = soroban_sdk::Map::new(env);
+        for m in old.iter() {
+            old_set.set(m.member_hash, true);
+        }
+        let mut new_set: soroban_sdk::Map<BytesN<32>, bool> = soroban_sdk::Map::new(env);
+        for m in new.iter() {
+            new_set.set(m.member_hash, true);
+        }
+        let mut dropped: Vec<AllocationMember> = Vec::new(env);
+        for m in old.iter() {
+            if !new_set.contains_key(m.member_hash.clone()) {
+                dropped.push_back(m);
+            }
+        }
+        let mut added: Vec<AllocationMember> = Vec::new(env);
+        for m in new.iter() {
+            if !old_set.contains_key(m.member_hash.clone()) {
+                added.push_back(m);
+            }
+        }
+        let client = MemberRegistryClient::new(env, &registry);
+        let this = env.current_contract_address();
+        let mut offset = 0u32;
+        while offset < dropped.len() {
+            let page = Self::member_hash_page(env, &dropped, offset, MEMBERS_PER_REGISTRY_CALL);
+            client.release_many(&this, &page);
+            offset = offset.saturating_add(MEMBERS_PER_REGISTRY_CALL);
+        }
+        Self::register_allocation_members(env, &added)
+    }
+
+    /// Pay the unclaimed member pool to the cooperative once the member claim
+    /// window has closed (#388), disclosing the rounding remainder (#377).
+    /// Shared by `sweep_member_pool` and `sweep_unclaimed_member_shares`.
+    fn sweep_pool(
+        env: &Env,
+        c: &Commitment,
+        commitment: &AllocationCommitment,
+        pool: MemberPool,
+    ) -> Result<i128, Error> {
+        let env = env.clone();
+        if env.ledger().timestamp() <= pool.claim_deadline {
+            return Err(Error::ClaimWindowOpen);
+        }
+        let amount = pool.remaining;
+        env.storage().instance().remove(&DataKey::MemberPool);
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &c.cooperative,
+                &amount,
+            );
+        }
+        // #377: the floored shares of every recorded member leave a remainder
+        // of less than one unit each. It is part of `amount`; disclosing it
+        // separately lets an auditor tell rounding from unclaimed shares.
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(0);
+        let members = Self::sharing_members(&env);
+        let remainder =
+            allocation_remainder(funded, &members, Self::share_divisor(&env, commitment))
+                .min(amount);
+        AllocationRemainder {
+            amount: remainder,
+            recipient: c.cooperative.clone(),
+        }
+        .publish(&env);
+        MemberPoolSwept {
+            amount,
+            unclaimed_members: commitment.member_count.saturating_sub(pool.claimed_count),
+        }
+        .publish(&env);
+        Ok(amount)
     }
 
     /// Whether a status is terminal: no further state-changing call is
@@ -10410,6 +11407,51 @@ impl EscrowContract {
 
     /// The one place `buyer` is assigned after `initialize`, shared by both
     /// transfer routes so they cannot differ in effect or event.
+    /// Checks the optional on-chain KYB attestation for `account` (#491).
+    fn require_kyb_attestation(env: &Env, c: &Commitment, account: &Address) -> Result<(), Error> {
+        let Some(attestor) = &c.kyb_attestor else {
+            return Ok(());
+        };
+        let expiry = match KybAttestationClient::new(env, attestor).try_attestation_expiry(account)
+        {
+            Ok(Ok(Some(expiry))) => expiry,
+            _ => return Err(Error::KybAttestationMissing),
+        };
+        if expiry <= env.ledger().timestamp() {
+            return Err(Error::KybAttestationExpired);
+        }
+        Ok(())
+    }
+
+    /// Returns `Some(true/false)` when the token exposes SAC `authorized`,
+    /// or `None` for a non-SAC token that does not implement it (#494).
+    fn token_account_authorization(env: &Env, token: &Address, account: &Address) -> Option<bool> {
+        match SacAuthClient::new(env, token).try_authorized(account) {
+            Ok(Ok(authorized)) => Some(authorized),
+            _ => None,
+        }
+    }
+
+    fn require_escrow_token_authorized(env: &Env, c: &Commitment) -> Result<(), Error> {
+        let me = env.current_contract_address();
+        if Self::token_account_authorization(env, &c.token, &me) == Some(false) {
+            return Err(Error::EscrowTokenUnauthorized);
+        }
+        Ok(())
+    }
+
+    fn require_payout_authorized(
+        env: &Env,
+        c: &Commitment,
+        recipient: &Address,
+    ) -> Result<(), Error> {
+        Self::require_escrow_token_authorized(env, c)?;
+        if Self::token_account_authorization(env, &c.token, recipient) == Some(false) {
+            return Err(Error::RecipientTokenUnauthorized);
+        }
+        Ok(())
+    }
+
     fn replace_buyer(env: &Env, c: &mut Commitment, new_buyer: Address) {
         let previous = c.buyer.clone();
         c.buyer = new_buyer.clone();
@@ -10987,6 +12029,11 @@ impl EscrowContract {
         {
             return Err(Error::InvalidCoopMargin);
         }
+        // #382: unclaimed shares keep the instance alive until swept, so the
+        // window is capped inside the network's maximum TTL.
+        if terms.member_claim_window_secs > MAX_MEMBER_CLAIM_WINDOW_SECS {
+            return Err(Error::InvalidMemberClaimWindow);
+        }
         Ok(())
     }
 
@@ -11018,17 +12065,26 @@ impl EscrowContract {
             payout_rung,
             coop_margin_bps,
             wallet_rebind_cooldown_secs,
+            departed_member_policy,
+            member_claim_window_secs,
+            kyb_attestor,
         } = terms;
         // Stored only when they differ from the Rung 1 defaults
         // `payout_terms` falls back to, so a default commitment's storage is
         // exactly what it was before these terms existed.
-        if payout_rung != PayoutRung::Transparent || wallet_rebind_cooldown_secs != 0 {
+        if payout_rung != PayoutRung::Transparent
+            || wallet_rebind_cooldown_secs != 0
+            || departed_member_policy != DepartedMemberPolicy::ToCooperative
+            || member_claim_window_secs != 0
+        {
             env.storage().instance().set(
                 &DataKey::PayoutTerms,
                 &PayoutTerms {
                     payout_rung,
                     coop_margin_bps,
                     wallet_rebind_cooldown_secs,
+                    departed_member_policy,
+                    member_claim_window_secs,
                 },
             );
         }
@@ -11083,9 +12139,7 @@ impl EscrowContract {
             floor_topup_deadline: 0,
             caller_bounty_bps,
             draft_deadline,
-            moisture_bp: 0,
-            aflatoxin_ppb: 0,
-            evidence_hash: BytesN::from_array(env, &[0u8; 32]),
+            kyb_attestor,
         };
         Self::save(env, &commitment);
         if let Some(oc) = oracle_config {
@@ -11921,6 +12975,10 @@ impl EscrowContract {
         let mut c = Self::load(env)?;
         Self::can_expire_remainder_window(&c, env.ledger().timestamp())?;
         Self::validate_bounty_recipient(env, &caller)?;
+        Self::require_payout_authorized(env, &c, &c.cooperative)?;
+        if let Some(recipient) = &caller {
+            Self::require_payout_authorized(env, &c, recipient)?;
+        }
 
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_status(env, &mut c, Status::Defaulted);
@@ -11941,6 +12999,10 @@ impl EscrowContract {
         let mut c = Self::load(env)?;
         Self::can_expire_delivery_window(&c, env.ledger().timestamp())?;
         Self::validate_bounty_recipient(env, &caller)?;
+        Self::require_payout_authorized(env, &c, &c.buyer)?;
+        if let Some(recipient) = &caller {
+            Self::require_payout_authorized(env, &c, recipient)?;
+        }
 
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_status(env, &mut c, Status::Forfeited);
@@ -11961,6 +13023,10 @@ impl EscrowContract {
         let mut c = Self::load(env)?;
         Self::can_expire_fx_shortfall_window(&c, env.ledger().timestamp())?;
         Self::validate_bounty_recipient(env, &caller)?;
+        Self::require_payout_authorized(env, &c, &c.cooperative)?;
+        if let Some(recipient) = &caller {
+            Self::require_payout_authorized(env, &c, recipient)?;
+        }
 
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_status(env, &mut c, Status::Defaulted);
@@ -12548,6 +13614,7 @@ impl EscrowContract {
         if env.ledger().timestamp() > deadline {
             return Err(Error::ClaimWindowPassed);
         }
+        Self::require_payout_authorized(env, &c, &c.cooperative)?;
 
         let amount = Self::bps_amount(c.total_amount, bps);
         // Effects before interaction — see `lock`'s comment for why.
@@ -12612,6 +13679,7 @@ impl EscrowContract {
     /// `claim_all_open_tranches` cannot drift apart.
     fn claim_tranche_inner(env: &Env, c: &mut Commitment, t: Tranche) -> Result<(), Error> {
         Self::can_claim_tranche(c, t, env.ledger().timestamp())?;
+        Self::require_payout_authorized(env, c, &c.cooperative)?;
 
         let tranche_num = match t {
             Tranche::One => 1u32,
@@ -12673,6 +13741,7 @@ impl EscrowContract {
             _ => {}
         }
         c.buyer.require_auth();
+        Self::require_payout_authorized(env, &c, &c.buyer)?;
         let mut extra = Self::load_extra_tranches(env);
         let method = match num {
             1 => Method::ReclaimAdvance1,

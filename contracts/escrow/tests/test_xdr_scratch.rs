@@ -104,6 +104,9 @@ fn test_generate_xdr_fixtures() {
         payout_rung: harvestlock_escrow::PayoutRung::Transparent,
         coop_margin_bps: 0,
         wallet_rebind_cooldown_secs: 0,
+        departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+        member_claim_window_secs: 0,
+        kyb_attestor: None,
     };
 
     let args_with_oracle: [Val; 8] = [
@@ -264,6 +267,7 @@ fn test_generate_xdr_fixtures() {
         floor_topup_deadline: 0,
         caller_bounty_bps: 0,
         draft_deadline: 0,
+        kyb_attestor: None,
     };
     let scval_commitment = ScVal::try_from_val(
         &env,

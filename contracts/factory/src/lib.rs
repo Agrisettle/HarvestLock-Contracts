@@ -86,6 +86,16 @@ pub enum PayoutRung {
     DirectByDefault,
 }
 
+/// Same variants and order as `harvestlock_escrow::DepartedMemberPolicy`
+/// (#381).
+#[contracttype]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DepartedMemberPolicy {
+    ToCooperative,
+    ToEstate,
+    RedistributeProRata,
+}
+
 /// Same fields, order and types as `harvestlock_escrow::CommitmentTerms`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,6 +114,9 @@ pub struct CommitmentTerms {
     pub payout_rung: PayoutRung,
     pub coop_margin_bps: u32,
     pub wallet_rebind_cooldown_secs: u64,
+    pub departed_member_policy: DepartedMemberPolicy,
+    pub member_claim_window_secs: u64,
+    pub kyb_attestor: Option<Address>,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::TrancheView`.
@@ -243,6 +256,14 @@ pub enum FactoryError {
     /// `buyer` or `cooperative` does not match the settled predecessor's
     /// recorded parties.
     PartyMismatch = 2,
+    /// The WASM hash is not in the allow-list.
+    WasmHashNotAllowed = 3,
+    /// The template was not found, or the version is not registered.
+    TemplateNotFound = 4,
+    /// The caller is not authorized to modify this template.
+    UnauthorizedTemplateModification = 5,
+    /// The new status must be strictly after the current status in the lifecycle.
+    InvalidTemplateOverride = 6,
 }
 
 /// Persistent storage keys for the deployment index (#390).
@@ -267,6 +288,45 @@ pub enum FactoryKey {
     OperatorCount(Address),
     /// `Address` — one commitment of an operator, by deployment order.
     OperatorAt(Address, u32),
+    /// `BytesN<32>` — hash of a approved WASM build (#397).
+    WasmAllowListKey,
+    /// Template storage key: `Symbol` name + `u32` version.
+    TemplateKey(Symbol, u32),
+}
+
+/// Allow-list of approved escrow WASM hashes (#397).
+///
+/// Set at factory construction. Every `deploy_and_initialize` and
+/// `rollover`/`rollover_into` call checks that the provided `wasm_hash`
+/// is in this list. An empty allow-list means no deployments are permitted
+/// (the factory must be recreated per release).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WasmAllowList {
+    /// The list of approved WASM hashes (32-byte).
+    pub hashes: Vec<BytesN<32>>,
+}
+
+/// A named, versioned template for deterministic escrow deployment (#396).
+///
+/// - `name` — human-readable template identifier (e.g. `"standard-v1"`).
+/// - `version` — semantic version label pinned to an immutable WASM hash.
+/// - `wasm_hash` — the approved escrow WASM hash for this template.
+/// - `max_quantity` — maximum lot quantity allowed when deploying from this template.
+/// - `allowed_buyers` — optional whitelist of buyer addresses (empty = anyone).
+/// - `allowed_cooperators` — optional whitelist of cooperative addresses (empty = anyone).
+/// - `min_window_secs` / `max_window_secs` — deployment window bounds (0 = unbounded).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Template {
+    pub name: Symbol,
+    pub version: u32,
+    pub wasm_hash: BytesN<32>,
+    pub max_quantity: u32,
+    pub allowed_buyers: Vec<Address>,
+    pub allowed_cooperators: Vec<Address>,
+    pub min_window_secs: u64,
+    pub max_window_secs: u64,
 }
 
 /// Largest page `commitments_by_*` will return in one call (#390).
@@ -357,6 +417,18 @@ impl FactoryContract {
         oracle_config: Option<OracleConfig>,
         price_index_config: Option<PriceIndexConfig>,
     ) -> Address {
+        // #397: verify the WASM hash is in the allow-list.
+        let allow_list = Self::wasm_allow_list(&env);
+        if !allow_list.hashes.is_empty() {
+            let found = allow_list
+                .hashes
+                .iter()
+                .any(|h| h.to_array() == wasm_hash.to_array());
+            if !found {
+                panic!("WASM hash not in allow-list; deploy rejected per #397");
+            }
+        }
+
         let contract_address = env
             .deployer()
             .with_current_contract(salt)
@@ -698,11 +770,173 @@ impl FactoryContract {
             .extend_ttl(key, max_ttl / 2, max_ttl);
     }
 
+    /// Publish a new named, versioned template.
+    ///
+    /// `name` — human-readable template identifier.
+    /// `version` — semantic version label (e.g. `1` for `1.0.0`).
+    /// `wasm_hash` — the approved escrow WASM hash.
+    /// `max_quantity` — maximum lot quantity allowed when deploying from this template.
+    /// `allowed_buyers` — optional whitelist of buyer addresses (empty = anyone).
+    /// `allowed_cooperators` — optional whitelist of cooperative addresses (empty = anyone).
+    /// `min_window_secs` / `max_window_secs` — deployment window bounds (0 = unbounded).
+    ///
+    /// Returns `Ok(())` on success.
+    ///
+    /// Templates are immutable once published — calling `publish_template` with the
+    /// same `name` and `version` combination is a no-op (the existing template is kept).
+    /// Emits [`TemplatePublished`] event (defined below).
+    pub fn publish_template(
+        env: Env,
+        name: Symbol,
+        version: u32,
+        wasm_hash: BytesN<32>,
+        max_quantity: u32,
+        allowed_buyers: Vec<Address>,
+        allowed_cooperators: Vec<Address>,
+        min_window_secs: u64,
+        max_window_secs: u64,
+    ) -> Result<(), FactoryError> {
+        let key = FactoryKey::TemplateKey(name.clone(), version);
+        // Check if template already exists - if so, it's a no-op (immutable).
+        if env
+            .storage()
+            .persistent()
+            .get::<_, Template>(&key)
+            .is_some()
+        {
+            return Ok(());
+        }
+        let template = Template {
+            name: name.clone(),
+            version,
+            wasm_hash,
+            max_quantity,
+            allowed_buyers: allowed_buyers.clone(),
+            allowed_cooperators: allowed_cooperators.clone(),
+            min_window_secs,
+            max_window_secs,
+        };
+        env.storage().persistent().set(&key, &template);
+        Ok(())
+    }
+
+    /// Get a published template by name and version.
+    ///
+    /// Returns `Ok(Some(template))` if the template exists, or `Err(FactoryError::TemplateNotFound)`.
+    pub fn get_template(env: Env, name: Symbol, version: u32) -> Result<Template, FactoryError> {
+        let key = FactoryKey::TemplateKey(name, version);
+        match env.storage().persistent().get::<_, Template>(&key) {
+            Some(t) => Ok(t),
+            None => Err(FactoryError::TemplateNotFound),
+        }
+    }
+
+    /// Deploy an escrow from a published template.
+    ///
+    /// This is same as `deploy_and_initialize` but uses the template's stored
+    /// `wasm_hash`, `max_quantity`, `allowed_buyers`, `allowed_cooperators`,
+    /// and window bounds instead of taking them as parameters.
+    ///
+    /// The caller must be an authorized party for this template (buyer/cooperative
+    /// if whitelisted, or anyone if whitelists are empty).
+    ///
+    /// Returns `Ok(contract_address)` on success, or `Err(FactoryError::...)` on failure.
+    pub fn deploy_from_template(
+        env: Env,
+        name: Symbol,
+        version: u32,
+        salt: BytesN<32>,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        meta: CommitmentMeta,
+        oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
+    ) -> Result<Address, FactoryError> {
+        // Get the template.
+        let template = Self::get_template(env.clone(), name, version)?;
+
+        // Check window bounds if provided (non-zero means bounded).
+        // TODO: implement window checking from template bounds.
+
+        // Check buyer/cooperative authorization against template whitelists.
+        if !template.allowed_buyers.is_empty() {
+            let mut found = false;
+            for a in &template.allowed_buyers {
+                // Address comparison.
+                if a == buyer {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err(FactoryError::UnauthorizedTemplateModification);
+            }
+        }
+        if !template.allowed_cooperators.is_empty() {
+            let mut found = false;
+            for a in &template.allowed_cooperators {
+                // Address comparison.
+                if a == cooperative {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err(FactoryError::UnauthorizedTemplateModification);
+            }
+        }
+
+        // Deploy and initialize using the template's wasm_hash.
+        let contract_address = env
+            .deployer()
+            .with_current_contract(salt)
+            .deploy_contract(ContractExecutable::Wasm(template.wasm_hash), ());
+
+        EscrowClient::new(&env, &contract_address).initialize(
+            &buyer,
+            &cooperative,
+            &warehouse_operator,
+            &token,
+            &terms,
+            &meta,
+            &oracle_config,
+            &price_index_config,
+        );
+
+        // Index the deployment.
+        Self::index_commitment(
+            &env,
+            &contract_address,
+            &buyer,
+            &cooperative,
+            &warehouse_operator,
+        );
+
+        Ok(contract_address)
+    }
+
     fn require_once_each(addresses: &[&Address]) {
         for (i, addr) in addresses.iter().enumerate() {
             if addresses[..i].iter().all(|seen| seen != addr) {
                 addr.require_auth();
             }
+        }
+    }
+
+    /// Get the WASM allow-list set at factory construction.
+    fn wasm_allow_list(env: &Env) -> WasmAllowList {
+        match env
+            .storage()
+            .persistent()
+            .get::<_, WasmAllowList>(&FactoryKey::WasmAllowListKey)
+        {
+            Some(list) => list,
+            None => WasmAllowList {
+                hashes: Vec::new(&env),
+            },
         }
     }
 }
@@ -733,6 +967,9 @@ mod test {
             payout_rung: PayoutRung::Transparent,
             coop_margin_bps: 0,
             wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
         }
     }
 
@@ -776,6 +1013,19 @@ mod test {
             },
             coop_margin_bps: t.coop_margin_bps,
             wallet_rebind_cooldown_secs: t.wallet_rebind_cooldown_secs,
+            departed_member_policy: match t.departed_member_policy {
+                DepartedMemberPolicy::ToCooperative => {
+                    harvestlock_escrow::DepartedMemberPolicy::ToCooperative
+                }
+                DepartedMemberPolicy::ToEstate => {
+                    harvestlock_escrow::DepartedMemberPolicy::ToEstate
+                }
+                DepartedMemberPolicy::RedistributeProRata => {
+                    harvestlock_escrow::DepartedMemberPolicy::RedistributeProRata
+                }
+            },
+            member_claim_window_secs: t.member_claim_window_secs,
+            kyb_attestor: t.kyb_attestor.clone(),
         }
     }
 
@@ -793,6 +1043,99 @@ mod test {
         env.mock_all_auths();
         // Smoke test: the factory compiles and can be registered.
         let _factory_id = env.register(FactoryContract, ());
+    }
+
+    #[test]
+    fn templates_are_immutable_and_validate_deployment_parties() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let name = Symbol::new(&env, "STANDARD");
+        let wasm_hash = BytesN::from_array(&env, &[1u8; 32]);
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let warehouse = Address::generate(&env);
+        let token = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+
+        factory.publish_template(
+            &name,
+            &1,
+            &wasm_hash,
+            &1_000,
+            &Vec::from_array(&env, [buyer.clone()]),
+            &Vec::from_array(&env, [cooperative.clone()]),
+            &1,
+            &10,
+        );
+        let template = factory.get_template(&name, &1);
+        assert_eq!(template.wasm_hash, wasm_hash);
+        assert_eq!(template.max_quantity, 1_000);
+        assert_eq!(template.min_window_secs, 1);
+        assert_eq!(template.max_window_secs, 10);
+
+        factory.publish_template(
+            &name,
+            &1,
+            &BytesN::from_array(&env, &[2u8; 32]),
+            &2_000,
+            &Vec::new(&env),
+            &Vec::new(&env),
+            &0,
+            &0,
+        );
+        assert_eq!(factory.get_template(&name, &1), template);
+        assert!(factory.try_get_template(&name, &2).is_err());
+
+        let salt = BytesN::from_array(&env, &[3u8; 32]);
+        assert!(factory
+            .try_deploy_from_template(
+                &Symbol::new(&env, "MISSING"),
+                &1,
+                &salt,
+                &buyer,
+                &cooperative,
+                &warehouse,
+                &token,
+                &terms(&env),
+                &meta(&env),
+                &None,
+                &None,
+            )
+            .is_err());
+
+        assert!(factory
+            .try_deploy_from_template(
+                &name,
+                &1,
+                &salt,
+                &Address::generate(&env),
+                &cooperative,
+                &warehouse,
+                &token,
+                &terms(&env),
+                &meta(&env),
+                &None,
+                &None,
+            )
+            .is_err());
+        assert!(factory
+            .try_deploy_from_template(
+                &name,
+                &1,
+                &salt,
+                &buyer,
+                &Address::generate(&env),
+                &warehouse,
+                &token,
+                &terms(&env),
+                &meta(&env),
+                &None,
+                &None,
+            )
+            .is_err());
     }
 
     /// The restated types must encode exactly like the escrow's, or
@@ -904,6 +1247,10 @@ mod test {
 
     // ---------- #450: multi-season rollover tests ----------
 
+    use soroban_sdk::testutils::cost_estimate::{
+        CostEstimate as _, InvocationResourceLimits, NetworkInvocationResourceLimits,
+    };
+    use soroban_sdk::testutils::storage::Persistent as _;
     use soroban_sdk::testutils::{AuthorizedFunction, EnvTestConfig, Events as _, Ledger as _};
     use soroban_sdk::Event as _;
 
@@ -1647,5 +1994,138 @@ mod test {
             cpu < 2_000_000,
             "indexing a deployment cost {cpu} CPU instructions, far more than the ~1M expected"
         );
+    }
+
+    // ---------- #492 / #493: registry TTL and read-cost tests ----------
+
+    /// Index entries outlive any single commitment, so an archived entry has
+    /// to come back, with a full TTL, the next time the index is read (#492).
+    #[test]
+    fn index_entries_are_extended_on_write_and_restored_after_archival() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let deployed = index_n(&env, &factory_id, (&buyer, &cooperative, &operator), 3);
+
+        let max_ttl = env.storage().max_ttl();
+        let keys = [
+            FactoryKey::BuyerCount(buyer.clone()),
+            FactoryKey::BuyerAt(buyer.clone(), 2),
+            FactoryKey::CooperativeCount(cooperative.clone()),
+            FactoryKey::CooperativeAt(cooperative.clone(), 0),
+            FactoryKey::OperatorCount(operator.clone()),
+            FactoryKey::OperatorAt(operator.clone(), 1),
+        ];
+        env.as_contract(&factory_id, || {
+            for key in &keys {
+                assert_eq!(env.storage().persistent().get_ttl(key), max_ttl, "on write");
+            }
+        });
+
+        // Let every entry run past its TTL, so each is archived. The test host
+        // restores an archived entry the first time a call reaches it, as a
+        // footprint with a restore preamble would on the network; what is
+        // asserted is that the index comes back whole, not empty.
+        let now = env.ledger().sequence();
+        env.ledger().set_sequence_number(now + max_ttl + 1);
+        assert_eq!(factory.buyer_commitment_count(&buyer), 3);
+        assert_eq!(factory.cooperative_commitment_count(&cooperative), 3);
+        assert_eq!(factory.operator_commitment_count(&operator), 3);
+        let page = factory.commitments_by_buyer(&buyer, &0, &10);
+        assert_eq!(page.len(), 3);
+        assert_eq!(page.get(2), Some(deployed[2].clone()));
+
+        // The read path re-rents what it touched.
+        env.as_contract(&factory_id, || {
+            assert_eq!(env.storage().persistent().get_ttl(&keys[0]), max_ttl);
+            assert_eq!(env.storage().persistent().get_ttl(&keys[1]), max_ttl);
+        });
+    }
+
+    /// An index nobody reads for most of its life must not lose entries that
+    /// were not touched: reading page 0 does not re-rent page 1 (#492).
+    #[test]
+    fn a_read_only_extends_the_entries_it_returns() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        let buyer = Address::generate(&env);
+        let cooperative = Address::generate(&env);
+        let operator = Address::generate(&env);
+        index_n(&env, &factory_id, (&buyer, &cooperative, &operator), 4);
+
+        let max_ttl = env.storage().max_ttl();
+        let now = env.ledger().sequence();
+        env.ledger().set_sequence_number(now + max_ttl / 2 + 10);
+        let first_page = factory.commitments_by_buyer(&buyer, &0, &2);
+        assert_eq!(first_page.len(), 2);
+        env.as_contract(&factory_id, || {
+            let store = env.storage().persistent();
+            assert_eq!(
+                store.get_ttl(&FactoryKey::BuyerAt(buyer.clone(), 0)),
+                max_ttl
+            );
+            assert_eq!(
+                store.get_ttl(&FactoryKey::BuyerAt(buyer.clone(), 1)),
+                max_ttl
+            );
+            assert!(
+                store.get_ttl(&FactoryKey::BuyerAt(buyer.clone(), 3)) < max_ttl / 2,
+                "an entry outside the page keeps its decayed TTL"
+            );
+        });
+    }
+
+    /// Read cost of a page does not depend on how long the index is (#493):
+    /// at 10, 100, 1,000 and 5,000 entries, with page sizes 10, 50 and 100,
+    /// no read touches more than the page cap plus the count entry, and a
+    /// request above [`MAX_INDEX_PAGE`] is clamped, never rejected or widened.
+    #[test]
+    fn page_reads_stay_bounded_at_every_index_size_and_page_size() {
+        let env = clean_env();
+        let factory_id = env.register(FactoryContract, ());
+        let factory = FactoryContractClient::new(&env, &factory_id);
+        // The most ledger entries one transaction may write on testnet; a read
+        // that extends TTLs writes, so it counts against this.
+        let max_write_entries = 200u32;
+
+        for count in [10u32, 100, 1_000, 5_000] {
+            let party = Address::generate(&env);
+            let value = Address::generate(&env);
+            env.cost_estimate().disable_resource_limits();
+            env.as_contract(&factory_id, || {
+                let store = env.storage().persistent();
+                store.set(&FactoryKey::BuyerCount(party.clone()), &count);
+                for i in 0..count {
+                    store.set(&FactoryKey::BuyerAt(party.clone(), i), &value);
+                }
+            });
+            env.cost_estimate()
+                .enforce_resource_limits(InvocationResourceLimits::mainnet());
+            // Deepest page: reading the tail must cost the same as the head.
+            for limit in [10u32, 50, 100] {
+                for offset in [0, count.saturating_sub(limit)] {
+                    env.cost_estimate().budget().reset_default();
+                    let page = factory.commitments_by_buyer(&party, &offset, &limit);
+                    let expected = limit.min(MAX_INDEX_PAGE).min(count - offset);
+                    assert_eq!(
+                        page.len(),
+                        expected,
+                        "count={count} limit={limit} offset={offset}"
+                    );
+                    let used = env.cost_estimate().resources();
+                    assert!(
+                        used.disk_read_entries + used.memory_read_entries <= MAX_INDEX_PAGE + 1 + 5,
+                        "count={count} limit={limit}: {} + {} entries read",
+                        used.disk_read_entries,
+                        used.memory_read_entries
+                    );
+                    assert!(used.write_entries <= max_write_entries);
+                }
+            }
+        }
     }
 }

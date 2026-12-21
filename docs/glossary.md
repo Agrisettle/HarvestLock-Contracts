@@ -133,6 +133,10 @@ file explains what the code means, not what it does.
 | `Transparent` | 1 (default) | `settle` pays the cooperative one lump sum; it distributes off chain. |
 | `MemberClaims` | 2 | `settle` holds the allocated share of the payment; members pull with `claim_share`. |
 | `DirectByDefault` | 3 | The cooperative keeps its `coop_margin_bps`; members split the rest by share, pushed to bound wallets with `push_shares` or pulled. |
+| 145 | `KybAttestationMissing` | `lock` or a buyer reassignment found no KYB attestation for the buyer at the configured `kyb_attestor` contract. |
+| 146 | `KybAttestationExpired` | The buyer's KYB attestation at `kyb_attestor` has expired (`expiry <= now`); renew it off-chain and retry. |
+| 147 | `EscrowTokenUnauthorized` | The escrow contract address is deauthorized on the settlement token's SAC (issuer freeze). Re-authorize it before any value-moving call. |
+| 148 | `RecipientTokenUnauthorized` | A payout recipient is deauthorized on the settlement token's SAC. Re-authorize the recipient before retrying. |
 
 ---
 
