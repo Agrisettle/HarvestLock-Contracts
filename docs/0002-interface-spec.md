@@ -109,48 +109,49 @@ Each method entry has the following fields:
 | 71 | `get_receivable` | `none` | `Result<Option<ReceivableAssignment>, Error>` |
 | 72 | `get_receivable_view` | `none` | `Result<Receivable, Error>` |
 | 73 | `get_status` | `none` | `Result<Status, Error>` |
-| 74 | `get_unwind_terms` | `none` | `Result<Option<UnwindTerms>, Error>` |
-| 75 | `get_yield_config` | `none` | `Result<Option<YieldConfig>, Error>` |
-| 76 | `get_yield_state` | `none` | `Result<YieldState, Error>` |
-| 77 | `has_claimed` | `member_hash: BytesN<32>` | `bool` |
-| 78 | `initialize` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>` | `Result<(), Error>` |
-| 79 | `initialize_rollover` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>` | `Result<(), Error>` |
-| 80 | `is_buyer_approved` | `candidate: Address` | `bool` |
-| 81 | `lock` | `none` | `Result<(), Error>` |
-| 82 | `mark_checkpoint` | `none` | `Result<(), Error>` |
-| 83 | `mark_member_departed` | `member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>` | `Result<(), Error>` |
-| 84 | `oracle_rate` | `none` | `Result<OracleRate, Error>` |
-| 85 | `push_shares` | `entries: Vec<MemberShare>` | `Result<u32, Error>` |
-| 86 | `quote_share` | `share_bps: u32` | `Result<i128, Error>` |
-| 87 | `ready_for_delivery` | `none` | `Result<(), Error>` |
-| 88 | `reassign_buyer` | `new_buyer: Address` | `Result<(), Error>` |
-| 89 | `reassign_operator` | `new_operator: Address` | `Result<(), Error>` |
-| 90 | `reclaim_advance` | `tranche: u32` | `Result<(), Error>` |
-| 91 | `reclaim_advance_1` | `none` | `Result<(), Error>` |
-| 92 | `reclaim_advance_2` | `none` | `Result<(), Error>` |
-| 93 | `reclaim_on_nondelivery` | `none` | `Result<(), Error>` |
-| 94 | `refresh_fx_quote_status` | `none` | `Result<(), Error>` |
-| 95 | `release_advance_1` | `none` | `Result<(), Error>` |
-| 96 | `release_advance_2` | `none` | `Result<(), Error>` |
-| 97 | `release_members` | `offset: u32, limit: u32` | `Result<u32, Error>` |
-| 98 | `replace_oracle_config` | `new_config: OracleConfig` | `Result<(), Error>` |
-| 99 | `resolve_dispute` | `none` | `Result<(), Error>` |
-| 100 | `resolve_dispute_split` | `cooperative_bps: u32` | `Result<(), Error>` |
-| 101 | `resolve_fx_shortfall` | `none` | `Result<(), Error>` |
-| 102 | `retry_withdrawal` | `none` | `Result<(), Error>` |
-| 103 | `reveal_panel_vote` | `arbiter: Address, vote: PanelVote, salt: BytesN<32>` | `Result<(), Error>` |
-| 104 | `revoke_receivable` | `none` | `Result<(), Error>` |
-| 105 | `set_allocation` | `members: Vec<AllocationMember>` | `Result<(), Error>` |
-| 106 | `set_allocation_root` | `root: BytesN<32>` | `Result<(), Error>` |
-| 107 | `set_buyer_approval` | `candidate: Address, approved: bool` | `Result<(), Error>` |
-| 108 | `set_cover` | `cover: Option<Address>` | `Result<(), Error>` |
-| 109 | `set_member_registry` | `registry: Address` | `Result<(), Error>` |
-| 110 | `settle` | `none` | `Result<(), Error>` |
-| 111 | `settle_with_options` | `payout_asset: Option<Address>, max_slippage_bps: Option<u32>` | `Result<(), Error>` |
-| 112 | `sweep_member_pool` | `none` | `Result<i128, Error>` |
-| 113 | `sweep_unclaimed_member_shares` | `limit: u32` | `Result<i128, Error>` |
-| 114 | `tally_panel` | `none` | `Result<(), Error>` |
-| 115 | `transfer_buyer` | `new_buyer: Address` | `Result<(), Error>` |
+| 74 | `get_token_authorization` | `none` | `Result<TokenAuthorization, Error>` |
+| 75 | `get_unwind_terms` | `none` | `Result<Option<UnwindTerms>, Error>` |
+| 76 | `get_yield_config` | `none` | `Result<Option<YieldConfig>, Error>` |
+| 77 | `get_yield_state` | `none` | `Result<YieldState, Error>` |
+| 78 | `has_claimed` | `member_hash: BytesN<32>` | `bool` |
+| 79 | `initialize` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>` | `Result<(), Error>` |
+| 80 | `initialize_rollover` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>` | `Result<(), Error>` |
+| 81 | `is_buyer_approved` | `candidate: Address` | `bool` |
+| 82 | `lock` | `none` | `Result<(), Error>` |
+| 83 | `mark_checkpoint` | `none` | `Result<(), Error>` |
+| 84 | `mark_member_departed` | `member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>` | `Result<(), Error>` |
+| 85 | `oracle_rate` | `none` | `Result<OracleRate, Error>` |
+| 86 | `push_shares` | `entries: Vec<MemberShare>` | `Result<u32, Error>` |
+| 87 | `quote_share` | `share_bps: u32` | `Result<i128, Error>` |
+| 88 | `ready_for_delivery` | `none` | `Result<(), Error>` |
+| 89 | `reassign_buyer` | `new_buyer: Address` | `Result<(), Error>` |
+| 90 | `reassign_operator` | `new_operator: Address` | `Result<(), Error>` |
+| 91 | `reclaim_advance` | `tranche: u32` | `Result<(), Error>` |
+| 92 | `reclaim_advance_1` | `none` | `Result<(), Error>` |
+| 93 | `reclaim_advance_2` | `none` | `Result<(), Error>` |
+| 94 | `reclaim_on_nondelivery` | `none` | `Result<(), Error>` |
+| 95 | `refresh_fx_quote_status` | `none` | `Result<(), Error>` |
+| 96 | `release_advance_1` | `none` | `Result<(), Error>` |
+| 97 | `release_advance_2` | `none` | `Result<(), Error>` |
+| 98 | `release_members` | `offset: u32, limit: u32` | `Result<u32, Error>` |
+| 99 | `replace_oracle_config` | `new_config: OracleConfig` | `Result<(), Error>` |
+| 100 | `resolve_dispute` | `none` | `Result<(), Error>` |
+| 101 | `resolve_dispute_split` | `cooperative_bps: u32` | `Result<(), Error>` |
+| 102 | `resolve_fx_shortfall` | `none` | `Result<(), Error>` |
+| 103 | `retry_withdrawal` | `none` | `Result<(), Error>` |
+| 104 | `reveal_panel_vote` | `arbiter: Address, vote: PanelVote, salt: BytesN<32>` | `Result<(), Error>` |
+| 105 | `revoke_receivable` | `none` | `Result<(), Error>` |
+| 106 | `set_allocation` | `members: Vec<AllocationMember>` | `Result<(), Error>` |
+| 107 | `set_allocation_root` | `root: BytesN<32>` | `Result<(), Error>` |
+| 108 | `set_buyer_approval` | `candidate: Address, approved: bool` | `Result<(), Error>` |
+| 109 | `set_cover` | `cover: Option<Address>` | `Result<(), Error>` |
+| 110 | `set_member_registry` | `registry: Address` | `Result<(), Error>` |
+| 111 | `settle` | `none` | `Result<(), Error>` |
+| 112 | `settle_with_options` | `payout_asset: Option<Address>, max_slippage_bps: Option<u32>` | `Result<(), Error>` |
+| 113 | `sweep_member_pool` | `none` | `Result<i128, Error>` |
+| 114 | `sweep_unclaimed_member_shares` | `limit: u32` | `Result<i128, Error>` |
+| 115 | `tally_panel` | `none` | `Result<(), Error>` |
+| 116 | `transfer_buyer` | `new_buyer: Address` | `Result<(), Error>` |
 
 ### Events
 
@@ -367,6 +368,10 @@ Each method entry has the following fields:
 | 142 | `TooManyDepartedMembers` |
 | 143 | `NothingToSweep` |
 | 144 | `AmendmentAfterClaims` |
+| 145 | `KybAttestationMissing` |
+| 146 | `KybAttestationExpired` |
+| 147 | `EscrowTokenUnauthorized` |
+| 148 | `RecipientTokenUnauthorized` |
 
 <!-- END GENERATED: interface tables -->
 
@@ -590,8 +595,7 @@ All six fields may be absent on input, which means single source and last price.
   "name": "lock",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "LockAfterDeliveryDeadline", "CoverNotActivated", "AllocationRootRequired"],
-  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline", "AllocationRootRequired"],
+  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline", "CoverNotActivated", "AllocationRootRequired", "KybAttestationMissing", "KybAttestationExpired", "EscrowTokenUnauthorized"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -2408,14 +2412,29 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless, after the member claim window (#382): the first call pays the unclaimed pool to the cooperative exactly as `sweep_member_pool` does; every call then emits one `MemberShareSwept` per unclaimed member for the next `limit` members (at most `MAX_SWEEP_DISCLOSURES`, 20; `0` means that many), each member once. Returns the amount this call transferred.*
 
+### 116. `get_token_authorization`
+
+```json
+{
+  "name": "get_token_authorization",
+  "args": [],
+  "returns": "Result<TokenAuthorization, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the escrow address's authorization state on its settlement token (#494): `TokenAuthorization { token, available, escrow_authorized }`. `available` is false for non-SAC tokens without `authorized`, in which case `escrow_authorized` is true by convention.*
+
 ## Summary
 
-| Total Methods | 115 public methods |
+| Total Methods | 116 public methods |
 |---|---|
 | Auth-gated | 54 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
-| Permissionless | 61 methods are permissionless reads or state transitions that don't require auth |
+| Permissionless | 62 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 31 methods declare a `state_transition`, 34 are read-only views |
-| Error variants | 139 distinct `Error` variants across all methods |
+| Error variants | 143 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

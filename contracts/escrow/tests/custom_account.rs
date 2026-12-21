@@ -388,6 +388,7 @@ impl Scene {
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
+            kyb_attestor: None,
         }
     }
 

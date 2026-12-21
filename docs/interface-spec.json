@@ -577,6 +577,11 @@
       "returns": "Result<Status, Error>"
     },
     {
+      "name": "get_token_authorization",
+      "args": [],
+      "returns": "Result<TokenAuthorization, Error>"
+    },
+    {
       "name": "get_unwind_terms",
       "args": [],
       "returns": "Result<Option<UnwindTerms>, Error>"
@@ -3038,6 +3043,22 @@
     {
       "name": "AmendmentAfterClaims",
       "code": 144
+    },
+    {
+      "name": "KybAttestationMissing",
+      "code": 145
+    },
+    {
+      "name": "KybAttestationExpired",
+      "code": 146
+    },
+    {
+      "name": "EscrowTokenUnauthorized",
+      "code": 147
+    },
+    {
+      "name": "RecipientTokenUnauthorized",
+      "code": 148
     }
   ],
   "types": {
@@ -3389,6 +3410,10 @@
           "type": "Vec<u32>"
         },
         {
+          "name": "kyb_attestor",
+          "type": "Option<Address>"
+        },
+        {
           "name": "meta",
           "type": "CommitmentMeta"
         },
@@ -3606,6 +3631,10 @@
         {
           "name": "grade_price_bps",
           "type": "Vec<u32>"
+        },
+        {
+          "name": "kyb_attestor",
+          "type": "Option<Address>"
         },
         {
           "name": "member_claim_window_secs",
@@ -4444,6 +4473,23 @@
         {
           "name": "SettledBySplit",
           "types": null
+        }
+      ]
+    },
+    "TokenAuthorization": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "available",
+          "type": "bool"
+        },
+        {
+          "name": "escrow_authorized",
+          "type": "bool"
+        },
+        {
+          "name": "token",
+          "type": "Address"
         }
       ]
     },
