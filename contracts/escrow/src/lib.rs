@@ -209,6 +209,12 @@ use soroban_sdk::{
     symbol_short, token, xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
+#[allow(dead_code)]
+#[contractclient(name = "CapacityFactoryClient")]
+trait CapacityFactory {
+    fn release_capacity(env: Env, escrow: Address);
+}
+
 // Build metadata embedded in the WASM's `contractmetav0` custom section (#246),
 // so a deployed contract can say which version and source it came from without
 // a lookup in CHANGELOG.md. Read it back with:
@@ -1088,6 +1094,11 @@ pub enum DataKey {
     /// claim or a push skips reading one: a commitment whose members only
     /// claim after `settle` pays exactly what it did before.
     MemberEarlyClaims,
+    /// Factory address for a factory-managed commitment's live exposure
+    /// reservation.
+    CapacityFactory,
+    /// `bool` one-time marker for terminal capacity release.
+    CapacityReleased,
     /// `u32`: the allocation's version (#380). Absent means version 1 — the
     /// list `set_allocation` recorded; each `amend_allocation` adds one.
     AllocationVersion,
@@ -4491,6 +4502,33 @@ impl EscrowContract {
         // None for a fixed-price deal.
         price_index_config: Option<PriceIndexConfig>,
     ) -> Result<(), Error> {
+        Self::initialize_inner(
+            env,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            meta,
+            oracle_config,
+            price_index_config,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_inner(
+        env: Env,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        meta: CommitmentMeta,
+        oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
+        accounting_factory: Option<Address>,
+    ) -> Result<(), Error> {
         Self::validate_init_params(&env, &terms, &oracle_config, &price_index_config)?;
         buyer.require_auth();
         Self::save_initial_commitment(
@@ -4505,7 +4543,42 @@ impl EscrowContract {
             price_index_config,
             None,
         );
+        if let Some(factory) = accounting_factory {
+            env.storage()
+                .instance()
+                .set(&DataKey::CapacityFactory, &factory);
+        }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Initializes a commitment deployed by the factory and links terminal
+    /// transitions back to that factory for live-capacity release. Requires
+    /// buyer auth.
+    pub fn initialize_managed(
+        env: Env,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        meta: CommitmentMeta,
+        oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
+        accounting_factory: Address,
+    ) -> Result<(), Error> {
+        Self::initialize_inner(
+            env,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            meta,
+            oracle_config,
+            price_index_config,
+            Some(accounting_factory),
+        )
     }
 
     /// Creates a new season's commitment in `Draft` linked to a settled
@@ -4537,6 +4610,31 @@ impl EscrowContract {
         terms: CommitmentTerms,
         oracle_config: Option<OracleConfig>,
     ) -> Result<(), Error> {
+        Self::initialize_rollover_inner(
+            env,
+            previous_escrow,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            oracle_config,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_rollover_inner(
+        env: Env,
+        previous_escrow: Address,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        oracle_config: Option<OracleConfig>,
+        accounting_factory: Option<Address>,
+    ) -> Result<(), Error> {
         Self::validate_init_params(&env, &terms, &oracle_config, &None)?;
         if previous_escrow == env.current_contract_address() {
             return Err(Error::PredecessorNotSettled);
@@ -4566,6 +4664,11 @@ impl EscrowContract {
             None,
             Some(previous_escrow.clone()),
         );
+        if let Some(factory) = accounting_factory {
+            env.storage()
+                .instance()
+                .set(&DataKey::CapacityFactory, &factory);
+        }
         EscrowRolledOver {
             previous_escrow,
             new_escrow: env.current_contract_address(),
@@ -4574,6 +4677,34 @@ impl EscrowContract {
         }
         .publish(&env);
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Factory-managed rollover variant that releases the new season's live
+    /// capacity reservation when this commitment reaches a terminal status.
+    /// Requires buyer and cooperative auth.
+    pub fn initialize_rollover_managed(
+        env: Env,
+        previous_escrow: Address,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        oracle_config: Option<OracleConfig>,
+        accounting_factory: Address,
+    ) -> Result<(), Error> {
+        Self::initialize_rollover_inner(
+            env,
+            previous_escrow,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            oracle_config,
+            Some(accounting_factory),
+        )
     }
 
     /// Returns the settled predecessor escrow address recorded by
@@ -10845,6 +10976,21 @@ impl EscrowContract {
         #[cfg(any(test, feature = "testutils"))]
         c.check_invariants();
         env.storage().instance().set(&DataKey::Commitment, c);
+        if Self::status_is_terminal(&c.status)
+            && !env.storage().instance().has(&DataKey::CapacityReleased)
+        {
+            if let Some(factory) = env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::CapacityFactory)
+            {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::CapacityReleased, &true);
+                let escrow = env.current_contract_address();
+                CapacityFactoryClient::new(env, &factory).release_capacity(&escrow);
+            }
+        }
     }
 
     // -- shared guard predicates --

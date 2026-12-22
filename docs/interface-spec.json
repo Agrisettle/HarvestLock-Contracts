@@ -645,6 +645,48 @@
       "returns": "Result<(), Error>"
     },
     {
+      "name": "initialize_managed",
+      "args": [
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "meta",
+          "type": "CommitmentMeta"
+        },
+        {
+          "name": "oracle_config",
+          "type": "Option<OracleConfig>"
+        },
+        {
+          "name": "price_index_config",
+          "type": "Option<PriceIndexConfig>"
+        },
+        {
+          "name": "accounting_factory",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
       "name": "initialize_rollover",
       "args": [
         {
@@ -674,6 +716,44 @@
         {
           "name": "oracle_config",
           "type": "Option<OracleConfig>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "initialize_rollover_managed",
+      "args": [
+        {
+          "name": "previous_escrow",
+          "type": "Address"
+        },
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "oracle_config",
+          "type": "Option<OracleConfig>"
+        },
+        {
+          "name": "accounting_factory",
+          "type": "Address"
         }
       ],
       "returns": "Result<(), Error>"

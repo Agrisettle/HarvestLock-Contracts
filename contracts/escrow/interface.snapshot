@@ -303,7 +303,9 @@ fn get_yield_config() -> Result<Option<YieldConfig>, Error>
 fn get_yield_state() -> Result<YieldState, Error>
 fn has_claimed(member_hash: BytesN<32>) -> bool
 fn initialize(buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>) -> Result<(), Error>
+fn initialize_managed(buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>, accounting_factory: Address) -> Result<(), Error>
 fn initialize_rollover(previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>) -> Result<(), Error>
+fn initialize_rollover_managed(previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>, accounting_factory: Address) -> Result<(), Error>
 fn is_buyer_approved(candidate: Address) -> bool
 fn lock() -> Result<(), Error>
 fn mark_checkpoint() -> Result<(), Error>
