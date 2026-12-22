@@ -553,9 +553,6 @@ fn delivery_confirmed_event_exact_match() {
         grade_index: 0,
         delivered_quantity: CONTRACTED_QUANTITY,
         settlement_bps: c.settlement_bps,
-        moisture_bp: 0,
-        aflatoxin_ppb: 0,
-        evidence_hash: BytesN::from_array(&w.env, &[0u8; 32]),
     }
     .to_xdr(&w.env, &w.contract.address);
 

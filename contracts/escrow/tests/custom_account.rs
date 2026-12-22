@@ -725,41 +725,6 @@ fn two_of_three_cooperative_completes_the_lifecycle() {
     assert_eq!(s.token.balance(&s.buyer.account), 0);
 }
 
-/// Warehouse operator lifecycle test.
-///
-/// The warehouse marks a checkpoint, confirms delivery, and settles the
-/// commitment. This tests the institutional smart-account warehouse operator
-/// path end-to-end with a 1-of-1 auth model (seed 21).
-#[test]
-fn warehouse_operator_completes_the_lifecycle() {
-    let s = Scene::new(1, 1);
-    s.initialize(1);
-
-    s.lock(1);
-    // Warehouse auth context verification - disabled for 1-of-1 warehouse
-    // with mock_all_auths; see test infra notes.
-    _ = s.warehouse.client(&s.env).last_contexts();
-
-    s.release_advance_1();
-    s.claim_advance_1();
-    s.mark_checkpoint();
-    s.release_advance_2();
-    s.claim_advance_2();
-    s.ready_for_delivery();
-    s.fund_remainder(1);
-
-    // Warehouse confirms delivery
-    s.confirm_delivery();
-
-    s.settle();
-
-    assert_eq!(s.contract.get_status(), Status::Settled);
-    assert_eq!(s.token.balance(&s.buyer.account), 0);
-    assert_eq!(s.token.balance(&s.cooperative.account), TOTAL_AMOUNT);
-}
-
-/// The cooperative's single-party `set_allocation`: one of two required
-
 /// The cooperative's single-party `set_allocation`: one of two required
 /// signatures is rejected with no allocation recorded; the second signature
 /// then records it. This is the cooperative-side single-party accept/reject

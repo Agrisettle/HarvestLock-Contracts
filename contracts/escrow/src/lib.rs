@@ -2759,13 +2759,6 @@ pub struct Commitment {
     // (over-delivery isn't paid extra in v1; see `confirm_delivery`'s doc
     // comment).
     pub settlement_bps: u32,
-    /// Moisture content in basis points (0-10_000). Set by `confirm_delivery`.
-    pub moisture_bp: u32,
-    /// Aflatoxin level in parts per billion. Set by `confirm_delivery`.
-    pub aflatoxin_ppb: u32,
-    /// SHA-256 hash of the lab sheet / evidence document, stored as a 32-byte
-    /// digest. Set by `confirm_delivery`.
-    pub evidence_hash: BytesN<32>,
 
     /// Set by `resolve_fx_shortfall`, only meaningful when `oracle_config`
     /// is `Some`.
@@ -3190,13 +3183,6 @@ pub struct CommitmentDelivery {
     pub delivered_quantity: u32,
     pub grade_index: u32,
     pub settlement_bps: u32,
-    /// Moisture content in basis points (0-10_000). Set by `confirm_delivery`.
-    pub moisture_bp: u32,
-    /// Aflatoxin level in parts per billion. Set by `confirm_delivery`.
-    pub aflatoxin_ppb: u32,
-    /// SHA-256 hash of the lab sheet / evidence document, stored as a 32-byte
-    /// digest. Set by `confirm_delivery`.
-    pub evidence_hash: BytesN<32>,
 }
 
 /// PRD §4.2 option (b)'s FX-resolution state. All fields are zero/false for a
@@ -3347,9 +3333,6 @@ impl CommitmentView {
                 delivered_quantity: c.delivered_quantity,
                 grade_index: c.grade_index,
                 settlement_bps: c.settlement_bps,
-                moisture_bp: c.moisture_bp,
-                aflatoxin_ppb: c.aflatoxin_ppb,
-                evidence_hash: c.evidence_hash.clone(),
             },
             fx: CommitmentFx {
                 configured: oracle_configured,
@@ -3838,13 +3821,6 @@ pub struct DeliveryConfirmed {
     pub grade_index: u32,
     pub delivered_quantity: u32,
     pub settlement_bps: u32,
-    /// Moisture content in basis points (0-10_000). Set by `confirm_delivery`.
-    pub moisture_bp: u32,
-    /// Aflatoxin level in parts per billion. Set by `confirm_delivery`.
-    pub aflatoxin_ppb: u32,
-    /// SHA-256 hash of the lab sheet / evidence document, stored as a 32-byte
-    /// digest. Set by `confirm_delivery`.
-    pub evidence_hash: BytesN<32>,
 }
 
 /// The one call the escrow makes on a parametric cover (`contracts/cover`,
@@ -7213,9 +7189,6 @@ impl EscrowContract {
             grade_index,
             delivered_quantity,
             settlement_bps: c.settlement_bps,
-            moisture_bp: c.moisture_bp,
-            aflatoxin_ppb: c.aflatoxin_ppb,
-            evidence_hash: c.evidence_hash.clone(),
         }
         .publish(&env);
         if let Some((amount, deadline)) = floor_topup_event {
