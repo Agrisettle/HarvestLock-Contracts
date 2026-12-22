@@ -523,6 +523,22 @@ trait Escrow {
 #[contract]
 pub struct FactoryContract;
 
+/// The parties and terms of one factory-managed commitment.
+///
+/// Gathered once per commitment so `deploy_and_initialize`, each entry of
+/// `deploy_programme` and `deploy_from_template` share one initialization
+/// step and one bookkeeping step instead of each restating them.
+struct ManagedDeployment {
+    buyer: Address,
+    cooperative: Address,
+    operator: Address,
+    token: Address,
+    terms: CommitmentTerms,
+    meta: CommitmentMeta,
+    oracle_config: Option<OracleConfig>,
+    price_index_config: Option<PriceIndexConfig>,
+}
+
 #[contractimpl]
 impl FactoryContract {
     /// Store the immutable regional exposure ceiling and trusted escrow WASM.
@@ -564,65 +580,29 @@ impl FactoryContract {
         oracle_config: Option<OracleConfig>,
         price_index_config: Option<PriceIndexConfig>,
     ) -> Address {
-        if let Err(error) = Self::require_escrow_wasm(&env, &wasm_hash) {
+        let deployment = ManagedDeployment {
+            buyer,
+            cooperative,
+            operator: warehouse_operator,
+            token,
+            terms,
+            meta,
+            oracle_config,
+            price_index_config,
+        };
+        if let Err(error) = Self::admit_wasm(&env, &wasm_hash) {
             soroban_sdk::panic_with_error!(&env, error);
         }
-        if let Err(error) =
-            Self::ensure_capacity(&env, &cooperative, &buyer, &meta.region, &token, &terms)
-        {
+        if let Err(error) = Self::ensure_capacity_for(&env, &deployment) {
             soroban_sdk::panic_with_error!(&env, error);
-        }
-        // #397: verify the WASM hash is in the allow-list.
-        let allow_list = Self::wasm_allow_list(&env);
-        if !allow_list.hashes.is_empty() {
-            let found = allow_list
-                .hashes
-                .iter()
-                .any(|h| h.to_array() == wasm_hash.to_array());
-            if !found {
-                panic!("WASM hash not in allow-list; deploy rejected per #397");
-            }
         }
 
         let contract_address = env
             .deployer()
             .with_current_contract(salt)
             .deploy_contract(ContractExecutable::Wasm(wasm_hash.clone()), ());
-
-        EscrowClient::new(&env, &contract_address).initialize_managed(
-            &buyer,
-            &cooperative,
-            &warehouse_operator,
-            &token,
-            &terms,
-            &meta,
-            &oracle_config,
-            &price_index_config,
-            &env.current_contract_address(),
-        );
-
-        Self::record_commitment(
-            &env,
-            &contract_address,
-            &buyer,
-            &cooperative,
-            &warehouse_operator,
-            &meta.region,
-            &token,
-            terms.contracted_quantity,
-            terms.total_amount,
-        );
-        CommitmentDeployed {
-            escrow: contract_address.clone(),
-            buyer,
-            cooperative,
-            warehouse_operator,
-            token,
-            terms_hash: Self::terms_hash(&env, &terms),
-            wasm_hash,
-        }
-        .publish(&env);
-
+        Self::initialize_managed_escrow(&env, &contract_address, &deployment);
+        Self::complete_deployment(&env, &contract_address, &deployment, &wasm_hash, true);
         contract_address
     }
 
@@ -755,8 +735,6 @@ impl FactoryContract {
             return Err(FactoryError::InvalidProgrammeSize);
         }
         meta.agreement_hash = programme_id.clone();
-        let factory_address = env.current_contract_address();
-        let mut commitments = Vec::new(&env);
         let mut i = 0;
         while i < count {
             if entries.get(i).unwrap().3 == 0 {
@@ -764,70 +742,46 @@ impl FactoryContract {
             }
             i += 1;
         }
-        Self::require_escrow_wasm(&env, &wasm_hash)?;
+        Self::admit_wasm(&env, &wasm_hash)?;
+
+        // Reserve every entry's capacity before deploying any of them, so a
+        // programme that would overrun a cap fails before it writes anything.
         i = 0;
         while i < count {
-            let (_, cooperative, _, quantity) = entries.get(i).unwrap();
-            let mut terms = template_terms.clone();
-            terms.contracted_quantity = quantity;
-            Self::ensure_capacity(&env, &cooperative, &buyer, &meta.region, &token, &terms)?;
-            Self::change_usage(
-                &env,
-                &CapacityReservation {
-                    cooperative,
-                    buyer: buyer.clone(),
-                    region: meta.region.clone(),
-                    token: token.clone(),
-                    quantity: u64::from(quantity),
-                    amount: terms.total_amount,
-                    released: false,
-                },
-                true,
-            );
-            i += 1;
-        }
-        i = 0;
-        while i < count {
-            let (salt, cooperative, operator, quantity) = entries.get(i).unwrap();
-            let mut terms = template_terms.clone();
-            terms.contracted_quantity = quantity;
-            let escrow = env
-                .deployer()
-                .with_current_contract(salt)
-                .deploy_contract(ContractExecutable::Wasm(wasm_hash.clone()), ());
-            EscrowClient::new(&env, &escrow).initialize_managed(
+            let deployment = Self::programme_entry(
+                &entries.get(i).unwrap(),
                 &buyer,
-                &cooperative,
-                &operator,
                 &token,
-                &terms,
+                &template_terms,
                 &meta,
                 &oracle_config,
                 &price_index_config,
-                &factory_address,
             );
-            Self::record_commitment_pre_reserved(
-                &env,
-                &escrow,
+            Self::ensure_capacity_for(&env, &deployment)?;
+            Self::change_usage(&env, &Self::reservation_for(&deployment), true);
+            i += 1;
+        }
+
+        let mut commitments = Vec::new(&env);
+        i = 0;
+        while i < count {
+            let entry = entries.get(i).unwrap();
+            let deployment = Self::programme_entry(
+                &entry,
                 &buyer,
-                &cooperative,
-                &operator,
-                &meta.region,
                 &token,
-                quantity,
-                terms.total_amount,
+                &template_terms,
+                &meta,
+                &oracle_config,
+                &price_index_config,
             );
+            let escrow = env
+                .deployer()
+                .with_current_contract(entry.0)
+                .deploy_contract(ContractExecutable::Wasm(wasm_hash.clone()), ());
+            Self::initialize_managed_escrow(&env, &escrow, &deployment);
+            Self::complete_deployment(&env, &escrow, &deployment, &wasm_hash, false);
             Self::append_programme(&env, &programme_id, &escrow);
-            CommitmentDeployed {
-                escrow: escrow.clone(),
-                buyer: buyer.clone(),
-                cooperative: cooperative.clone(),
-                warehouse_operator: operator,
-                token: token.clone(),
-                terms_hash: Self::terms_hash(&env, &terms),
-                wasm_hash: wasm_hash.clone(),
-            }
-            .publish(&env);
             commitments.push_back(escrow);
             i += 1;
         }
@@ -965,16 +919,16 @@ impl FactoryContract {
             terms.clone(),
             oracle_config,
         )?;
-        CommitmentDeployed {
-            escrow: new_escrow.clone(),
-            buyer,
-            cooperative,
-            warehouse_operator,
-            token,
-            terms_hash: Self::terms_hash(&env, &terms),
-            wasm_hash,
-        }
-        .publish(&env);
+        Self::publish_commitment_deployed(
+            &env,
+            &new_escrow,
+            &buyer,
+            &cooperative,
+            &warehouse_operator,
+            &token,
+            &terms,
+            &wasm_hash,
+        );
         Ok(new_escrow)
     }
 
@@ -1151,29 +1105,140 @@ impl FactoryContract {
         );
     }
 
-    fn record_commitment_pre_reserved(
-        env: &Env,
-        commitment: &Address,
+    /// One programme entry `(salt, cooperative, operator, quantity)` as a
+    /// deployment on the programme's shared terms.
+    fn programme_entry(
+        entry: &(BytesN<32>, Address, Address, u32),
         buyer: &Address,
-        cooperative: &Address,
-        warehouse_operator: &Address,
-        region: &Symbol,
         token: &Address,
-        quantity: u32,
-        amount: i128,
+        template_terms: &CommitmentTerms,
+        meta: &CommitmentMeta,
+        oracle_config: &Option<OracleConfig>,
+        price_index_config: &Option<PriceIndexConfig>,
+    ) -> ManagedDeployment {
+        let mut terms = template_terms.clone();
+        terms.contracted_quantity = entry.3;
+        ManagedDeployment {
+            buyer: buyer.clone(),
+            cooperative: entry.1.clone(),
+            operator: entry.2.clone(),
+            token: token.clone(),
+            terms,
+            meta: meta.clone(),
+            oracle_config: oracle_config.clone(),
+            price_index_config: price_index_config.clone(),
+        }
+    }
+
+    /// The live quantity and value a deployment holds against its caps.
+    fn reservation_for(deployment: &ManagedDeployment) -> CapacityReservation {
+        CapacityReservation {
+            cooperative: deployment.cooperative.clone(),
+            buyer: deployment.buyer.clone(),
+            region: deployment.meta.region.clone(),
+            token: deployment.token.clone(),
+            quantity: u64::from(deployment.terms.contracted_quantity),
+            amount: deployment.terms.total_amount,
+            released: false,
+        }
+    }
+
+    /// `ensure_capacity` for a deployment's cooperative, buyer, region and terms.
+    fn ensure_capacity_for(env: &Env, deployment: &ManagedDeployment) -> Result<(), FactoryError> {
+        Self::ensure_capacity(
+            env,
+            &deployment.cooperative,
+            &deployment.buyer,
+            &deployment.meta.region,
+            &deployment.token,
+            &deployment.terms,
+        )
+    }
+
+    /// The WASM a deployment names must be the factory's pinned escrow code
+    /// and, when an allow-list (#397) is configured, on it.
+    fn admit_wasm(env: &Env, wasm_hash: &BytesN<32>) -> Result<(), FactoryError> {
+        Self::require_escrow_wasm(env, wasm_hash)?;
+        let allow_list = Self::wasm_allow_list(env);
+        if !allow_list.hashes.is_empty() && !allow_list.hashes.contains(wasm_hash) {
+            return Err(FactoryError::WasmHashNotAllowed);
+        }
+        Ok(())
+    }
+
+    /// Run `initialize_managed` on a freshly deployed escrow, naming this
+    /// factory as its accounting factory. The only step of a deployment that
+    /// needs the real escrow WASM.
+    fn initialize_managed_escrow(env: &Env, escrow: &Address, deployment: &ManagedDeployment) {
+        EscrowClient::new(env, escrow).initialize_managed(
+            &deployment.buyer,
+            &deployment.cooperative,
+            &deployment.operator,
+            &deployment.token,
+            &deployment.terms,
+            &deployment.meta,
+            &deployment.oracle_config,
+            &deployment.price_index_config,
+            &env.current_contract_address(),
+        );
+    }
+
+    /// Bookkeeping once an escrow is initialized: index it under each party,
+    /// store its capacity reservation (adding it to the live usage unless the
+    /// caller reserved it up front, as `deploy_programme` does), and emit
+    /// `CommitmentDeployed`.
+    fn complete_deployment(
+        env: &Env,
+        escrow: &Address,
+        deployment: &ManagedDeployment,
+        wasm_hash: &BytesN<32>,
+        reserve_usage: bool,
     ) {
         Self::save_commitment(
             env,
-            commitment,
-            buyer,
-            cooperative,
-            warehouse_operator,
-            region,
-            token,
-            quantity,
-            amount,
-            false,
+            escrow,
+            &deployment.buyer,
+            &deployment.cooperative,
+            &deployment.operator,
+            &deployment.meta.region,
+            &deployment.token,
+            deployment.terms.contracted_quantity,
+            deployment.terms.total_amount,
+            reserve_usage,
         );
+        Self::publish_commitment_deployed(
+            env,
+            escrow,
+            &deployment.buyer,
+            &deployment.cooperative,
+            &deployment.operator,
+            &deployment.token,
+            &deployment.terms,
+            wasm_hash,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn publish_commitment_deployed(
+        env: &Env,
+        escrow: &Address,
+        buyer: &Address,
+        cooperative: &Address,
+        operator: &Address,
+        token: &Address,
+        terms: &CommitmentTerms,
+        wasm_hash: &BytesN<32>,
+    ) {
+        CommitmentDeployed {
+            escrow: escrow.clone(),
+            buyer: buyer.clone(),
+            cooperative: cooperative.clone(),
+            warehouse_operator: operator.clone(),
+            token: token.clone(),
+            terms_hash: Self::terms_hash(env, terms),
+            wasm_hash: wasm_hash.clone(),
+        }
+        .publish(env);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2280,6 +2345,449 @@ mod test {
             )),
             5_000
         );
+    }
+
+    // ---------- #392-#395: admission, programme reservation, bookkeeping ----------
+    //
+    // A successful deployment needs the real escrow WASM uploaded, which only
+    // the `stellar contract build` job has (see the `programme-budget-tests`
+    // feature). These tests pin everything around that step without it: every
+    // admission rule rejects with its own error before anything is deployed,
+    // an admitted deployment gets as far as the deployer and then rolls back
+    // completely, and the post-deployment bookkeeping is exercised directly.
+
+    const TRUSTED_HASH: [u8; 32] = [0xaa; 32];
+
+    struct Fixture {
+        env: Env,
+        factory_id: Address,
+        buyer: Address,
+        cooperative: Address,
+        operator: Address,
+        token: Address,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let env = clean_env();
+            let factory_id = register_factory(&env);
+            let buyer = Address::generate(&env);
+            let cooperative = Address::generate(&env);
+            let operator = Address::generate(&env);
+            let token = env
+                .register_stellar_asset_contract_v2(Address::generate(&env))
+                .address();
+            Fixture {
+                env,
+                factory_id,
+                buyer,
+                cooperative,
+                operator,
+                token,
+            }
+        }
+
+        fn factory(&self) -> FactoryContractClient<'_> {
+            FactoryContractClient::new(&self.env, &self.factory_id)
+        }
+
+        fn hash(&self, bytes: [u8; 32]) -> BytesN<32> {
+            BytesN::from_array(&self.env, &bytes)
+        }
+
+        fn try_deploy(
+            &self,
+            wasm: [u8; 32],
+        ) -> Result<Address, Result<soroban_sdk::Error, soroban_sdk::InvokeError>> {
+            self.factory()
+                .try_deploy_and_initialize(
+                    &self.hash(wasm),
+                    &self.hash([1; 32]),
+                    &self.buyer,
+                    &self.cooperative,
+                    &self.operator,
+                    &self.token,
+                    &terms(&self.env),
+                    &meta(&self.env),
+                    &None,
+                    &None,
+                )
+                .map(|ok| ok.unwrap())
+        }
+
+        fn committed(&self, cooperative: &Address) -> u64 {
+            self.env.as_contract(&self.factory_id, || {
+                FactoryContract::get_u64(
+                    &self.env,
+                    &FactoryKey::CooperativeCommitted(cooperative.clone()),
+                )
+            })
+        }
+
+        fn deployment(&self, quantity: u32) -> ManagedDeployment {
+            let mut commitment_terms = terms(&self.env);
+            commitment_terms.contracted_quantity = quantity;
+            ManagedDeployment {
+                buyer: self.buyer.clone(),
+                cooperative: self.cooperative.clone(),
+                operator: self.operator.clone(),
+                token: self.token.clone(),
+                terms: commitment_terms,
+                meta: meta(&self.env),
+                oracle_config: None,
+                price_index_config: None,
+            }
+        }
+    }
+
+    fn contract_error(error: FactoryError) -> Result<soroban_sdk::Error, soroban_sdk::InvokeError> {
+        Ok(soroban_sdk::Error::from_contract_error(error as u32))
+    }
+
+    #[test]
+    fn deploy_admission_rejects_each_cap_with_its_own_error() {
+        let f = Fixture::new();
+        // No capacity set for the cooperative yet.
+        assert_eq!(
+            f.try_deploy(TRUSTED_HASH).err(),
+            Some(contract_error(FactoryError::CapacityNotSet))
+        );
+
+        // Capacity below the contracted 1 000 units.
+        set_test_capacity(&f.env, &f.factory_id, &f.cooperative, 999);
+        assert_eq!(
+            f.try_deploy(TRUSTED_HASH).err(),
+            Some(contract_error(FactoryError::CapacityExceeded))
+        );
+
+        // Enough capacity, but the buyer capped this region below the amount.
+        set_test_capacity(&f.env, &f.factory_id, &f.cooperative, 5_000);
+        let region = meta(&f.env).region;
+        f.factory()
+            .set_buyer_region_cap(&f.buyer, &region, &f.token, &999_999);
+        assert_eq!(
+            f.try_deploy(TRUSTED_HASH).err(),
+            Some(contract_error(FactoryError::ExposureExceeded))
+        );
+
+        // The factory-wide regional cap binds even with a generous buyer cap.
+        f.factory()
+            .set_buyer_region_cap(&f.buyer, &region, &f.token, &10_000_000);
+        f.env.as_contract(&f.factory_id, || {
+            f.env
+                .storage()
+                .instance()
+                .set(&FactoryKey::RegionExposureCap, &999_999i128);
+        });
+        assert_eq!(
+            f.try_deploy(TRUSTED_HASH).err(),
+            Some(contract_error(FactoryError::ExposureExceeded))
+        );
+        assert_eq!(f.committed(&f.cooperative), 0);
+        assert_eq!(f.factory().buyer_commitment_count(&f.buyer), 0);
+    }
+
+    #[test]
+    fn deploy_admission_honours_the_allow_list() {
+        let f = Fixture::new();
+        set_test_capacity(&f.env, &f.factory_id, &f.cooperative, 5_000);
+        f.env.as_contract(&f.factory_id, || {
+            f.env.storage().persistent().set(
+                &FactoryKey::WasmAllowListKey,
+                &WasmAllowList {
+                    hashes: Vec::from_array(&f.env, [BytesN::from_array(&f.env, &[0xbb; 32])]),
+                },
+            );
+        });
+        assert_eq!(
+            f.try_deploy(TRUSTED_HASH).err(),
+            Some(contract_error(FactoryError::WasmHashNotAllowed))
+        );
+
+        f.env.as_contract(&f.factory_id, || {
+            let trusted = BytesN::from_array(&f.env, &TRUSTED_HASH);
+            f.env.storage().persistent().set(
+                &FactoryKey::WasmAllowListKey,
+                &WasmAllowList {
+                    hashes: Vec::from_array(&f.env, [trusted.clone()]),
+                },
+            );
+            assert_eq!(FactoryContract::admit_wasm(&f.env, &trusted), Ok(()));
+            assert_eq!(
+                FactoryContract::admit_wasm(&f.env, &BytesN::from_array(&f.env, &[0xbb; 32])),
+                Err(FactoryError::UnexpectedWasmHash)
+            );
+        });
+    }
+
+    #[test]
+    fn an_admitted_deployment_reaches_the_deployer_and_rolls_back_without_wasm() {
+        let f = Fixture::new();
+        set_test_capacity(&f.env, &f.factory_id, &f.cooperative, 5_000);
+        let result = f.try_deploy(TRUSTED_HASH);
+        // Every admission rule passed: the failure is the host's (no WASM was
+        // uploaded for the trusted hash), not one of the factory's own errors.
+        let error = result
+            .err()
+            .expect("no escrow WASM is uploaded in unit tests");
+        assert!(
+            !matches!(error, Ok(e) if e.is_type(soroban_sdk::xdr::ScErrorType::Contract)),
+            "admission must not reject a trusted, in-capacity deployment: {error:?}"
+        );
+        // …and the failed call leaves no reservation, index entry or event.
+        assert_eq!(f.committed(&f.cooperative), 0);
+        assert_eq!(f.factory().buyer_commitment_count(&f.buyer), 0);
+        assert!(f
+            .env
+            .events()
+            .all()
+            .filter_by_contract(&f.factory_id)
+            .events()
+            .is_empty());
+    }
+
+    #[test]
+    fn programme_rejects_bad_sizes_and_untrusted_wasm_before_reserving() {
+        let f = Fixture::new();
+        let programme_id = f.hash([9; 32]);
+        let entry = |salt: u8, quantity: u32| {
+            (
+                BytesN::from_array(&f.env, &[salt; 32]),
+                f.cooperative.clone(),
+                f.operator.clone(),
+                quantity,
+            )
+        };
+        let run = |wasm: [u8; 32], entries: &Vec<(BytesN<32>, Address, Address, u32)>| {
+            f.factory().try_deploy_programme(
+                &f.hash(wasm),
+                &programme_id,
+                &f.buyer,
+                &f.token,
+                &terms(&f.env),
+                &meta(&f.env),
+                &None,
+                &None,
+                entries,
+            )
+        };
+
+        assert_eq!(
+            run(TRUSTED_HASH, &Vec::new(&f.env)),
+            Err(Ok(FactoryError::InvalidProgrammeSize))
+        );
+        let mut too_many = Vec::new(&f.env);
+        for salt in 0..=MAX_PROGRAMME_ENTRIES as u8 {
+            too_many.push_back(entry(salt, 1));
+        }
+        assert_eq!(
+            run(TRUSTED_HASH, &too_many),
+            Err(Ok(FactoryError::InvalidProgrammeSize))
+        );
+        assert_eq!(
+            run([0; 32], &soroban_sdk::vec![&f.env, entry(1, 10)]),
+            Err(Ok(FactoryError::UnexpectedWasmHash))
+        );
+    }
+
+    #[test]
+    fn programme_capacity_is_checked_cumulatively_and_rolled_back_on_failure() {
+        let f = Fixture::new();
+        set_test_capacity(&f.env, &f.factory_id, &f.cooperative, 1_500);
+        let programme_id = f.hash([9; 32]);
+        let entries = |quantities: &[u32]| {
+            let mut list = Vec::new(&f.env);
+            for (i, quantity) in quantities.iter().enumerate() {
+                list.push_back((
+                    BytesN::from_array(&f.env, &[i as u8 + 1; 32]),
+                    f.cooperative.clone(),
+                    f.operator.clone(),
+                    *quantity,
+                ));
+            }
+            list
+        };
+        let run = |list: &Vec<(BytesN<32>, Address, Address, u32)>| {
+            f.factory().try_deploy_programme(
+                &f.hash(TRUSTED_HASH),
+                &programme_id,
+                &f.buyer,
+                &f.token,
+                &terms(&f.env),
+                &meta(&f.env),
+                &None,
+                &None,
+                list,
+            )
+        };
+
+        // 1 000 + 1 000 exceeds 1 500 only once the first entry is reserved.
+        assert_eq!(
+            run(&entries(&[1_000, 1_000])),
+            Err(Ok(FactoryError::CapacityExceeded))
+        );
+        assert_eq!(
+            f.committed(&f.cooperative),
+            0,
+            "the first entry's reservation is rolled back"
+        );
+
+        // 1 000 + 500 fits: reservation succeeds and the programme reaches the
+        // deployer, which fails without WASM and rolls everything back.
+        let result = run(&entries(&[1_000, 500]));
+        assert!(
+            matches!(result, Err(Err(_))),
+            "an admitted programme fails only at deployment here: {result:?}"
+        );
+        assert_eq!(f.committed(&f.cooperative), 0);
+        assert!(f
+            .factory()
+            .commitments_by_programme(&programme_id, &0, &MAX_INDEX_PAGE)
+            .is_empty());
+    }
+
+    #[test]
+    fn programme_entries_share_the_template_terms_but_not_the_quantity() {
+        let f = Fixture::new();
+        let template = terms(&f.env);
+        let entry = (
+            f.hash([3; 32]),
+            f.cooperative.clone(),
+            f.operator.clone(),
+            250u32,
+        );
+        let deployment = FactoryContract::programme_entry(
+            &entry,
+            &f.buyer,
+            &f.token,
+            &template,
+            &meta(&f.env),
+            &None,
+            &None,
+        );
+        assert_eq!(deployment.cooperative, f.cooperative);
+        assert_eq!(deployment.operator, f.operator);
+        assert_eq!(deployment.terms.contracted_quantity, 250);
+        assert_eq!(deployment.terms.total_amount, template.total_amount);
+        let reservation = FactoryContract::reservation_for(&deployment);
+        assert_eq!(reservation.quantity, 250);
+        assert_eq!(reservation.amount, template.total_amount);
+        assert_eq!(reservation.region, meta(&f.env).region);
+        assert!(!reservation.released);
+    }
+
+    #[test]
+    fn complete_deployment_indexes_reserves_and_announces_the_commitment() {
+        let f = Fixture::new();
+        let escrow = Address::generate(&f.env);
+        let wasm = f.hash(TRUSTED_HASH);
+        let deployment = f.deployment(400);
+        f.env.as_contract(&f.factory_id, || {
+            FactoryContract::complete_deployment(&f.env, &escrow, &deployment, &wasm, true);
+        });
+        // Read the event before any other call: the test host keeps only the
+        // most recent invocation's events.
+        let events = f.env.events().all().filter_by_contract(&f.factory_id);
+        let announced = events
+            .events()
+            .last()
+            .expect("CommitmentDeployed is published");
+        let ContractEventBody::V0(body) = &announced.body;
+        let escrow_topic: ScVal = escrow.clone().try_into().unwrap();
+        assert!(body.topics.iter().any(|topic| *topic == escrow_topic));
+
+        assert_eq!(f.factory().buyer_commitment_count(&f.buyer), 1);
+        assert_eq!(f.factory().cooperative_commitment_count(&f.cooperative), 1);
+        assert_eq!(f.factory().operator_commitment_count(&f.operator), 1);
+        assert_eq!(f.committed(&f.cooperative), 400);
+        let reservation: CapacityReservation = f.env.as_contract(&f.factory_id, || {
+            f.env
+                .storage()
+                .persistent()
+                .get(&FactoryKey::CapacityReservation(escrow.clone()))
+                .unwrap()
+        });
+        assert_eq!(reservation.quantity, 400);
+    }
+
+    #[test]
+    fn complete_deployment_does_not_double_count_a_pre_reserved_programme_entry() {
+        let f = Fixture::new();
+        let escrow = Address::generate(&f.env);
+        let programme_id = f.hash([9; 32]);
+        let wasm = f.hash(TRUSTED_HASH);
+        let deployment = f.deployment(300);
+        f.env.as_contract(&f.factory_id, || {
+            // As deploy_programme does: reserve up front, then record.
+            FactoryContract::change_usage(
+                &f.env,
+                &FactoryContract::reservation_for(&deployment),
+                true,
+            );
+            FactoryContract::complete_deployment(&f.env, &escrow, &deployment, &wasm, false);
+            FactoryContract::append_programme(&f.env, &programme_id, &escrow);
+        });
+        assert_eq!(f.committed(&f.cooperative), 300);
+        assert_eq!(
+            f.factory()
+                .commitments_by_programme(&programme_id, &0, &MAX_INDEX_PAGE),
+            Vec::from_array(&f.env, [escrow])
+        );
+    }
+
+    #[test]
+    fn buyer_region_cap_rejects_negative_values_and_caps_below_live_exposure() {
+        let f = Fixture::new();
+        let region = meta(&f.env).region;
+        assert_eq!(
+            f.factory()
+                .try_set_buyer_region_cap(&f.buyer, &region, &f.token, &-1),
+            Err(Ok(FactoryError::ExposureExceeded))
+        );
+        record_test_reservation(
+            &f.env,
+            &f.factory_id,
+            &Address::generate(&f.env),
+            &f.buyer,
+            &f.cooperative,
+            &f.operator,
+            &f.token,
+            100,
+            50_000,
+        );
+        assert_eq!(
+            f.factory()
+                .try_set_buyer_region_cap(&f.buyer, &region, &f.token, &49_999),
+            Err(Ok(FactoryError::CapBelowLiveExposure))
+        );
+        f.factory()
+            .set_buyer_region_cap(&f.buyer, &region, &f.token, &50_000);
+    }
+
+    #[test]
+    fn release_capacity_is_idempotent_and_ignores_unknown_escrows() {
+        let f = Fixture::new();
+        // An escrow the factory never recorded: nothing to release.
+        f.factory().release_capacity(&Address::generate(&f.env));
+
+        let escrow = Address::generate(&f.env);
+        record_test_reservation(
+            &f.env,
+            &f.factory_id,
+            &escrow,
+            &f.buyer,
+            &f.cooperative,
+            &f.operator,
+            &f.token,
+            700,
+            1_000,
+        );
+        assert_eq!(f.committed(&f.cooperative), 700);
+        f.factory().release_capacity(&escrow);
+        assert_eq!(f.committed(&f.cooperative), 0);
+        // A second callback (e.g. a retried terminal transition) is a no-op.
+        f.factory().release_capacity(&escrow);
+        assert_eq!(f.committed(&f.cooperative), 0);
     }
 
     #[test]
