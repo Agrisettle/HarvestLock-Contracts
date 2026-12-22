@@ -205,8 +205,8 @@ pub mod testutils;
 use reflector::{Asset as ReflectorAsset, PriceData, ReflectorPulseClient};
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
-    xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
+    symbol_short, token, xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
 // Build metadata embedded in the WASM's `contractmetav0` custom section (#246),
@@ -596,6 +596,7 @@ pub enum Error {
     // confirmation window; strictly after it, only `reclaim_on_nondelivery`
     // is legal (#199).
     DeliveryDeadlinePassed = 43,
+
     /// The oracle conversion's numerator or decimal divisor cannot be
     /// represented as an `i128`; settlement must not trap on unusable oracle
     /// values.
@@ -939,12 +940,22 @@ pub enum Error {
     /// member pool (#380, #384): their payment was a share of the old
     /// division, so re-dividing now could pay the pool out twice.
     AmendmentAfterClaims = 144,
-    GradeIndexOutOfBounds = 145,
-    ReassessmentWindowNotPassed = 146,
-    ExcessAlreadyFunded = 147,
-    ExcessWindowNotPassed = 148,
-    DeliveryRecordLimitExceeded = 149,
-    ContractedQuantityExceeded = 150,
+    /// `lock`, `reassign_buyer` or `transfer_buyer` found no KYB attestation
+    /// for the buyer at the configured `kyb_attestor` (#491).
+    KybAttestationMissing = 145,
+    /// The buyer's KYB attestation at `kyb_attestor` has expired (#491).
+    KybAttestationExpired = 146,
+    /// The escrow contract address is not authorised on the settlement token
+    /// (issuer freeze or deauthorization, #494).
+    EscrowTokenUnauthorized = 147,
+    /// A payout recipient is not authorised on the settlement token (#494).
+    RecipientTokenUnauthorized = 148,
+    GradeIndexOutOfBounds = 149,
+    ReassessmentWindowNotPassed = 150,
+    ExcessAlreadyFunded = 151,
+    ExcessWindowNotPassed = 152,
+    DeliveryRecordLimitExceeded = 153,
+    ContractedQuantityExceeded = 154,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1062,6 +1073,15 @@ pub enum DataKey {
     /// Rung 1 defaults (`Transparent`, no margin, no cooldown), so a
     /// commitment that agreed nothing new stores nothing new.
     PayoutTerms,
+    /// #400: Maps lot_id -> LotPledgeInfo for pledge tracking.
+    LotPledges,
+    /// #401: Optional lot reference (receipt contract + lot_id) pledged
+    /// with this commitment.
+    LotReference,
+    /// #402: Maps nonce -> attestation payload hash for replay protection.
+    AttestationNonces,
+    /// #403: Inspector addresses and threshold for k-of-n attestation.
+    InspectorAttestors,
     /// `MemberWallet` a member bound for Rung 3 pushes (#379). One
     /// persistent entry per bound member.
     MemberWallet(BytesN<32>),
@@ -2071,6 +2091,17 @@ pub struct PriceIndexConfig {
     pub band_bps: u32,
 }
 
+/// On-chain view of the escrow's own authorization state on its settlement
+/// token (#494). `available` is false when the token does not expose the
+/// Stellar Asset Contract `authorized` method.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenAuthorization {
+    pub token: Address,
+    pub available: bool,
+    pub escrow_authorized: bool,
+}
+
 /// A live rate read from the configured Reflector oracle, returned by
 /// `oracle_rate`. Mirrors Reflector's own `PriceData` shape (see
 /// `reflector.rs`) rather than reusing that type directly, since this is
@@ -2874,6 +2905,9 @@ pub struct Commitment {
     /// which an unlocked `Draft` may be closed permissionlessly via
     /// `expire_draft` (#454). `0` means no draft expiry was configured.
     pub draft_deadline: u64,
+    /// Optional KYB attestation contract checked by `lock` and buyer
+    /// reassignment (#491). `None` keeps the legacy open-lock behaviour.
+    pub kyb_attestor: Option<Address>,
 }
 
 /// The invariants the state machine is allowed to rely on (#225), every one
@@ -3122,6 +3156,9 @@ pub struct CommitmentTerms {
     /// (#382). `0` uses `claim_window_secs`, the window every commitment had
     /// before this term existed. At most `MAX_MEMBER_CLAIM_WINDOW_SECS`.
     pub member_claim_window_secs: u64,
+    /// Optional KYB attestation contract (#491). When `Some`, `lock` and
+    /// reassignment require a non-expired attestation for the buyer.
+    pub kyb_attestor: Option<Address>,
 }
 
 /// One advance tranche's claim state. `deadline == 0` means not opened yet.
@@ -3310,6 +3347,7 @@ impl CommitmentView {
                 wallet_rebind_cooldown_secs: payout.wallet_rebind_cooldown_secs,
                 departed_member_policy: payout.departed_member_policy,
                 member_claim_window_secs: payout.member_claim_window_secs,
+                kyb_attestor: c.kyb_attestor.clone(),
             },
             tranches: CommitmentTranches {
                 advance1: TrancheView {
@@ -4385,6 +4423,18 @@ impl Method {
     }
 }
 
+#[allow(dead_code)]
+#[contractclient(name = "KybAttestationClient")]
+trait KybAttestation {
+    fn attestation_expiry(env: Env, account: Address) -> Option<u64>;
+}
+
+#[allow(dead_code)]
+#[contractclient(name = "SacAuthClient")]
+trait SacAuth {
+    fn authorized(env: Env, id: Address) -> bool;
+}
+
 #[contract]
 pub struct EscrowContract;
 
@@ -4629,6 +4679,22 @@ impl EscrowContract {
     pub fn get_escalation_config(env: Env) -> Result<Option<EscalationConfig>, Error> {
         let _ = Self::load(&env)?;
         Ok(env.storage().instance().get(&DataKey::EscalationConfig))
+    }
+
+    /// Reports whether the escrow address itself is authorised on the
+    /// settlement token's Stellar Asset Contract (#494). `available` is
+    /// `false` for non-SAC tokens that do not expose SAC `authorized`.
+    ///
+    /// No auth required — read-only view, callable by anyone.
+    pub fn get_token_authorization(env: Env) -> Result<TokenAuthorization, Error> {
+        let c = Self::load(&env)?;
+        let me = env.current_contract_address();
+        let result = Self::token_account_authorization(&env, &c.token, &me);
+        Ok(TokenAuthorization {
+            token: c.token,
+            available: result.is_some(),
+            escrow_authorized: result.unwrap_or(true),
+        })
     }
 
     /// The configured oracle, if `initialize` set one.
@@ -6382,6 +6448,8 @@ impl EscrowContract {
     pub fn lock(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_lock(&env, &c, env.ledger().timestamp())?;
+        Self::require_kyb_attestation(&env, &c, &c.buyer)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
 
         // Snapshot the price-index base at lock time (#455). A stale or
@@ -6788,6 +6856,7 @@ impl EscrowContract {
             return Err(Error::InvalidWindow);
         }
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        Self::require_escrow_token_authorized(&env, &c)?;
 
         let deadline = env.ledger().timestamp() + claim_window_secs;
         let amount = Self::bps_amount(c.total_amount, bps);
@@ -6911,6 +6980,7 @@ impl EscrowContract {
         let mut c = Self::load(&env)?;
         let extra = Self::load_extra_tranches(&env);
         Self::can_fund_remainder(&c, env.ledger().timestamp())?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
 
         let remainder = Self::remainder_amount_with(&c, &extra);
@@ -7003,6 +7073,7 @@ impl EscrowContract {
     pub fn reclaim_on_nondelivery(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_reclaim_on_nondelivery(&c, env.ledger().timestamp())?;
+        Self::require_payout_authorized(&env, &c, &c.buyer)?;
         c.buyer.require_auth();
 
         // Effects before interaction — see `lock`'s comment for why.
@@ -7473,6 +7544,7 @@ impl EscrowContract {
     pub fn fund_floor_topup(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_fund_floor_topup(&c, env.ledger().timestamp())?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
 
         let amount = c.floor_topup_amount;
@@ -7512,6 +7584,10 @@ impl EscrowContract {
         let mut c = Self::load(&env)?;
         Self::can_expire_floor_topup_window(&c, env.ledger().timestamp())?;
         Self::validate_bounty_recipient(&env, &caller)?;
+        Self::require_payout_authorized(&env, &c, &c.cooperative)?;
+        if let Some(recipient) = &caller {
+            Self::require_payout_authorized(&env, &c, recipient)?;
+        }
 
         Self::set_status(&env, &mut c, Status::Defaulted);
         Self::save(&env, &c);
@@ -7652,6 +7728,8 @@ impl EscrowContract {
         if slippage_bps > 10_000 {
             return Err(Error::InvalidSlippageBps);
         }
+        Self::require_payout_authorized(&env, &c, &c.cooperative)?;
+        Self::require_payout_authorized(&env, &c, &c.buyer)?;
         // #417: the depeg circuit breaker, if configured. `Some` only when a
         // peg hold has run out with the token still off its peg.
         let depeg = Self::settlement_depeg(&env)?;
@@ -8207,6 +8285,7 @@ impl EscrowContract {
     pub fn fund_fx_shortfall(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_fund_fx_shortfall(&c, env.ledger().timestamp())?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
 
         let amount = c.fx_shortfall_amount;
@@ -8293,6 +8372,7 @@ impl EscrowContract {
     pub fn cancel(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_cancel(&c)?;
+        Self::require_payout_authorized(&env, &c, &c.buyer)?;
         Self::require_once_each(&[&c.buyer, &c.cooperative]);
 
         // Effects before interaction — see `lock`'s comment for why.
@@ -8341,6 +8421,7 @@ impl EscrowContract {
     pub fn cancel_with_unwind(env: Env, unwind: UnwindTerms) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_cancel_with_unwind(&c)?;
+        Self::require_payout_authorized(&env, &c, &c.buyer)?;
         match &unwind {
             UnwindTerms::Forgiven => {}
             UnwindTerms::OffsetAgainstSuccessor(successor) => {
@@ -8423,6 +8504,7 @@ impl EscrowContract {
     pub fn reassign_buyer(env: Env, new_buyer: Address) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_reassign_buyer(&c)?;
+        Self::require_kyb_attestation(&env, &c, &new_buyer)?;
         if Self::is_arbiter(&env, &new_buyer) {
             return Err(Error::InvalidArbiterConfig);
         }
@@ -8501,6 +8583,7 @@ impl EscrowContract {
     pub fn transfer_buyer(env: Env, new_buyer: Address) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_transfer_buyer(&c)?;
+        Self::require_kyb_attestation(&env, &c, &new_buyer)?;
         if !Self::is_buyer_approved(env.clone(), new_buyer.clone()) {
             return Err(Error::BuyerNotApproved);
         }
@@ -9250,6 +9333,7 @@ impl EscrowContract {
     pub fn fund_arbiter_fee(env: Env, payer: Address) -> Result<(), Error> {
         let c = Self::load(&env)?;
         Self::can_fund_arbiter_fee(&env, &c, &payer)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         let cfg: ArbiterConfig = env
             .storage()
             .instance()
@@ -9337,6 +9421,7 @@ impl EscrowContract {
     pub fn accept_arbitration(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_accept_arbitration(&env, &c)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
         let cfg: ArbiterConfig = env
             .storage()
             .instance()
@@ -11626,6 +11711,51 @@ impl EscrowContract {
 
     /// The one place `buyer` is assigned after `initialize`, shared by both
     /// transfer routes so they cannot differ in effect or event.
+    /// Checks the optional on-chain KYB attestation for `account` (#491).
+    fn require_kyb_attestation(env: &Env, c: &Commitment, account: &Address) -> Result<(), Error> {
+        let Some(attestor) = &c.kyb_attestor else {
+            return Ok(());
+        };
+        let expiry = match KybAttestationClient::new(env, attestor).try_attestation_expiry(account)
+        {
+            Ok(Ok(Some(expiry))) => expiry,
+            _ => return Err(Error::KybAttestationMissing),
+        };
+        if expiry <= env.ledger().timestamp() {
+            return Err(Error::KybAttestationExpired);
+        }
+        Ok(())
+    }
+
+    /// Returns `Some(true/false)` when the token exposes SAC `authorized`,
+    /// or `None` for a non-SAC token that does not implement it (#494).
+    fn token_account_authorization(env: &Env, token: &Address, account: &Address) -> Option<bool> {
+        match SacAuthClient::new(env, token).try_authorized(account) {
+            Ok(Ok(authorized)) => Some(authorized),
+            _ => None,
+        }
+    }
+
+    fn require_escrow_token_authorized(env: &Env, c: &Commitment) -> Result<(), Error> {
+        let me = env.current_contract_address();
+        if Self::token_account_authorization(env, &c.token, &me) == Some(false) {
+            return Err(Error::EscrowTokenUnauthorized);
+        }
+        Ok(())
+    }
+
+    fn require_payout_authorized(
+        env: &Env,
+        c: &Commitment,
+        recipient: &Address,
+    ) -> Result<(), Error> {
+        Self::require_escrow_token_authorized(env, c)?;
+        if Self::token_account_authorization(env, &c.token, recipient) == Some(false) {
+            return Err(Error::RecipientTokenUnauthorized);
+        }
+        Ok(())
+    }
+
     fn replace_buyer(env: &Env, c: &mut Commitment, new_buyer: Address) {
         let previous = c.buyer.clone();
         c.buyer = new_buyer.clone();
@@ -12241,6 +12371,7 @@ impl EscrowContract {
             wallet_rebind_cooldown_secs,
             departed_member_policy,
             member_claim_window_secs,
+            kyb_attestor,
         } = terms;
         // Stored only when they differ from the Rung 1 defaults
         // `payout_terms` falls back to, so a default commitment's storage is
@@ -12320,6 +12451,7 @@ impl EscrowContract {
             total_delivered_quantity: 0,
             accumulated_grade_bps: 0,
             bond: 0, // No bond by default; can be set later if desired
+            kyb_attestor,
         };
         Self::save(env, &commitment);
         if let Some(oc) = oracle_config {
@@ -13155,6 +13287,10 @@ impl EscrowContract {
         let mut c = Self::load(env)?;
         Self::can_expire_remainder_window(&c, env.ledger().timestamp())?;
         Self::validate_bounty_recipient(env, &caller)?;
+        Self::require_payout_authorized(env, &c, &c.cooperative)?;
+        if let Some(recipient) = &caller {
+            Self::require_payout_authorized(env, &c, recipient)?;
+        }
 
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_status(env, &mut c, Status::Defaulted);
@@ -13175,6 +13311,10 @@ impl EscrowContract {
         let mut c = Self::load(env)?;
         Self::can_expire_delivery_window(&c, env.ledger().timestamp())?;
         Self::validate_bounty_recipient(env, &caller)?;
+        Self::require_payout_authorized(env, &c, &c.buyer)?;
+        if let Some(recipient) = &caller {
+            Self::require_payout_authorized(env, &c, recipient)?;
+        }
 
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_status(env, &mut c, Status::Forfeited);
@@ -13195,6 +13335,10 @@ impl EscrowContract {
         let mut c = Self::load(env)?;
         Self::can_expire_fx_shortfall_window(&c, env.ledger().timestamp())?;
         Self::validate_bounty_recipient(env, &caller)?;
+        Self::require_payout_authorized(env, &c, &c.cooperative)?;
+        if let Some(recipient) = &caller {
+            Self::require_payout_authorized(env, &c, recipient)?;
+        }
 
         // Effects before interaction — see `lock`'s comment for why.
         Self::set_status(env, &mut c, Status::Defaulted);
@@ -13782,6 +13926,7 @@ impl EscrowContract {
         if env.ledger().timestamp() > deadline {
             return Err(Error::ClaimWindowPassed);
         }
+        Self::require_payout_authorized(env, &c, &c.cooperative)?;
 
         let amount = Self::bps_amount(c.total_amount, bps);
         // Effects before interaction — see `lock`'s comment for why.
@@ -13846,6 +13991,7 @@ impl EscrowContract {
     /// `claim_all_open_tranches` cannot drift apart.
     fn claim_tranche_inner(env: &Env, c: &mut Commitment, t: Tranche) -> Result<(), Error> {
         Self::can_claim_tranche(c, t, env.ledger().timestamp())?;
+        Self::require_payout_authorized(env, c, &c.cooperative)?;
 
         let tranche_num = match t {
             Tranche::One => 1u32,
@@ -13907,6 +14053,7 @@ impl EscrowContract {
             _ => {}
         }
         c.buyer.require_auth();
+        Self::require_payout_authorized(env, &c, &c.buyer)?;
         let mut extra = Self::load_extra_tranches(env);
         let method = match num {
             1 => Method::ReclaimAdvance1,

@@ -296,6 +296,7 @@ fn initialize_requires_exactly_buyer() {
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &None,
@@ -644,6 +645,7 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &Some(oracle_config),
@@ -869,6 +871,7 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &None,
     );

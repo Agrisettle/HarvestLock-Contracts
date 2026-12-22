@@ -250,15 +250,15 @@
                       "key": {
                         "symbol": "fx_cap"
                       },
-                      "val": "void"
+                      "val": {
+                        "i128": "63039719624"
+                      }
                     },
                     {
                       "key": {
                         "symbol": "fx_floor"
                       },
-                      "val": {
-                        "i128": "102600998719"
-                      }
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -497,42 +497,6 @@
     [],
     [],
     [],
-    [
-      [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
-        {
-          "function": {
-            "contract_fn": {
-              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
-              "function_name": "fund_fx_shortfall",
-              "args": []
-            }
-          },
-          "sub_invocations": [
-            {
-              "function": {
-                "contract_fn": {
-                  "contract_address": "CACMVW2KK4H5FZDFF2AUCAKQTEJMZZWJUIZF23XMRVYQBSXYLHZ6BKWN",
-                  "function_name": "transfer",
-                  "args": [
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-                    },
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
-                    },
-                    {
-                      "i128": "29236202511"
-                    }
-                  ]
-                }
-              },
-              "sub_invocations": []
-            }
-          ]
-        }
-      ]
-    ],
     [],
     []
   ],
@@ -609,7 +573,7 @@
                       "val": {
                         "vec": [
                           {
-                            "i128": "392362025116"
+                            "i128": "518510906708"
                           },
                           {
                             "u64": "0"
@@ -625,26 +589,6 @@
           "ext": "v0"
         },
         "live_until": 4095
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
-              "key": {
-                "ledger_key_nonce": {
-                  "nonce": "115220454072064130"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
       },
       {
         "entry": {
@@ -1052,7 +996,7 @@
                               "symbol": "fx_adjusted_total"
                             },
                             "val": {
-                              "i128": "39236202511"
+                              "i128": "6303971962"
                             }
                           },
                           {
@@ -1068,7 +1012,7 @@
                               "symbol": "fx_recorded_price"
                             },
                             "val": {
-                              "i128": "392362025116"
+                              "i128": "518510906708"
                             }
                           },
                           {
@@ -1092,7 +1036,7 @@
                               "symbol": "fx_shortfall_amount"
                             },
                             "val": {
-                              "i128": "29236202511"
+                              "i128": "0"
                             }
                           },
                           {
@@ -1100,7 +1044,7 @@
                               "symbol": "fx_shortfall_deadline"
                             },
                             "val": {
-                              "u64": "604800"
+                              "u64": "0"
                             }
                           },
                           {
@@ -1289,15 +1233,15 @@
                             "key": {
                               "symbol": "fx_cap"
                             },
-                            "val": "void"
+                            "val": {
+                              "i128": "63039719624"
+                            }
                           },
                           {
                             "key": {
                               "symbol": "fx_floor"
                             },
-                            "val": {
-                              "i128": "102600998719"
-                            }
+                            "val": "void"
                           },
                           {
                             "key": {
@@ -1402,7 +1346,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "960763797489"
+                      "i128": "993696028038"
                     }
                   },
                   {
@@ -1454,7 +1398,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "39236202511"
+                      "i128": "6303971962"
                     }
                   },
                   {

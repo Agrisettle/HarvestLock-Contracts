@@ -141,6 +141,12 @@ error-discriminants:
 auth-docs:
     bash .github/scripts/check_auth_docs.sh
 
+# CI job "stellar contract build" -> "Check generated interface spec for drift" (#488).
+# `just interface-spec --update` regenerates docs/interface-spec.json and the
+# generated parts of docs/0002-interface-spec.md. Needs stellar-cli, or WASM=<path>.
+interface-spec *args:
+    bash .github/scripts/check_interface_spec_generated.sh {{ args }}
+
 # The member-claim example's offline tests (#389): the Merkle tree builder and
 # the cross-language leaf vector it shares with
 # `contracts/escrow/src/test.rs::allocation_leaf_cross_language_vector`. Needs

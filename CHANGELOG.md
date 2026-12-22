@@ -21,6 +21,10 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**KYB attestation at lock, issuer-freeze detection and registry TTL/cost tests (#491, #492, #493, #494)** — `CommitmentTerms` gains `kyb_attestor: Option<Address>`; when set, `lock`, `reassign_buyer` and `transfer_buyer` require a non-expired attestation for the incoming buyer (`KybAttestationMissing` = 145, `KybAttestationExpired` = 146), and `None` keeps the open lock. Value-moving paths check the escrow's and the payout recipient's authorization on a Stellar Asset Contract before paying, failing with `EscrowTokenUnauthorized` (147) or `RecipientTokenUnauthorized` (148) instead of a generic host error; `get_token_authorization` exposes the escrow's state. The factory's deployment index gets archival/restore and read-cost tests and its page cap is documented. Interface change: new field and view, additive errors.
+
+**Generated interface spec with a CI drift check (#488)** — `docs/interface-spec.json` (methods, argument and return types, events, errors, types) is now generated from the built WASM's contract spec by `.github/scripts/interface_spec.py`, which also rewrites the method index, event and error tables and each method block's `args`/`returns` in `docs/0002-interface-spec.md`. The `build-wasm` job fails on drift. First run corrected two hand-written entries that had drifted: `configure_arbiter`'s argument type and `get_escalation_config`'s return type (`EscalationConfig`, not `ArbiterConfig`). Documentation and CI only; no contract change.
+
 **The member lifecycle: joint amendments, departed members, the unclaimed
 share sweep and member-level events (#380–#383)** — builds on the member pool
 and per-member advances below; see [`docs/allocation-amendments.md`](./docs/allocation-amendments.md).

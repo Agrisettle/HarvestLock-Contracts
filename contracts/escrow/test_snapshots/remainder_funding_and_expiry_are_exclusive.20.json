@@ -100,7 +100,7 @@
                         "symbol": "claim_window_secs"
                       },
                       "val": {
-                        "u64": "68453"
+                        "u64": "47104"
                       }
                     },
                     {
@@ -178,7 +178,7 @@
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
-                        "u64": "44647"
+                        "u64": "86765"
                       }
                     },
                     {
@@ -347,7 +347,7 @@
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 51008092004,
+    "timestamp": 291218010334,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -581,7 +581,7 @@
                               "symbol": "advance1_deadline"
                             },
                             "val": {
-                              "u64": "51008040527"
+                              "u64": "291217947741"
                             }
                           },
                           {
@@ -613,7 +613,7 @@
                               "symbol": "advance2_deadline"
                             },
                             "val": {
-                              "u64": "51008040527"
+                              "u64": "291217947741"
                             }
                           },
                           {
@@ -645,7 +645,7 @@
                               "symbol": "claim_window_secs"
                             },
                             "val": {
-                              "u64": "68453"
+                              "u64": "47104"
                             }
                           },
                           {
@@ -669,7 +669,7 @@
                               "symbol": "created_at"
                             },
                             "val": {
-                              "u64": "51007972074"
+                              "u64": "291217900637"
                             }
                           },
                           {
@@ -685,7 +685,7 @@
                               "symbol": "delivery_deadline"
                             },
                             "val": {
-                              "u64": "51008172074"
+                              "u64": "291218100637"
                             }
                           },
                           {
@@ -898,7 +898,7 @@
                               "symbol": "remainder_deadline"
                             },
                             "val": {
-                              "u64": "51008092003"
+                              "u64": "291218010334"
                             }
                           },
                           {
@@ -914,7 +914,7 @@
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
-                              "u64": "44647"
+                              "u64": "86765"
                             }
                           },
                           {
@@ -932,7 +932,7 @@
                             "val": {
                               "vec": [
                                 {
-                                  "symbol": "Defaulted"
+                                  "symbol": "ReadyForDelivery"
                                 }
                               ]
                             }
@@ -1260,38 +1260,5 @@
       }
     ]
   },
-  "events": [
-    {
-      "event": {
-        "ext": "v0",
-        "contract_id": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-        "type": "contract",
-        "body": {
-          "v0": {
-            "topics": [
-              {
-                "symbol": "status_changed"
-              },
-              {
-                "vec": [
-                  {
-                    "symbol": "ReadyForDelivery"
-                  }
-                ]
-              },
-              {
-                "vec": [
-                  {
-                    "symbol": "Defaulted"
-                  }
-                ]
-              }
-            ],
-            "data": "void"
-          }
-        }
-      },
-      "failed_call": false
-    }
-  ]
+  "events": []
 }

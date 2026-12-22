@@ -105,6 +105,7 @@ fn test_generate_xdr_fixtures() {
         wallet_rebind_cooldown_secs: 0,
         departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
         member_claim_window_secs: 0,
+        kyb_attestor: None,
     };
 
     let args_with_oracle: [Val; 8] = [
@@ -270,6 +271,7 @@ fn test_generate_xdr_fixtures() {
         total_delivered_quantity: 0,
         accumulated_grade_bps: 0,
         bond: 0,
+        kyb_attestor: None,
     };
     let scval_commitment = ScVal::try_from_val(
         &env,
