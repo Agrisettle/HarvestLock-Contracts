@@ -424,7 +424,8 @@ shortfall refund).
   three values are the trust anchor for every downstream payout calculation;
   per-member allocation hashes stay off-chain (see
   `docs/allocation-salt-analysis.md`).
-- `evidence` (#411) is `None` (`Void`) after `confirm_delivery`. After
+- `evidence` (#411) is `None` after `confirm_delivery`, and the key is then
+  left out of the data map, as for any `None` field. After
   `confirm_delivery_with_evidence` it is
   `{ aflatoxin_ppb: u32, evidence_hash: BytesN<32>, moisture_bp: u32 }`: the
   aflatoxin result in parts per billion, the SHA-256 of the lab sheet or other

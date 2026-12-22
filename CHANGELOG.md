@@ -29,8 +29,8 @@ points (at most 10 000), the aflatoxin result in parts per billion (at most
 evidence returns the new `InvalidDeliveryEvidence` (149) before the operator's
 signature is asked for. The evidence is stored once, shown as
 `delivery.evidence` by `get_commitment_view` (schema 5 → 6), and carried in
-`delivery_confirmed`, whose data map gains `evidence` (`Void` after a plain
-`confirm_delivery`). Settlement is unchanged.
+`delivery_confirmed`, whose data map gains `evidence` (left out of the map
+after a plain `confirm_delivery`). Settlement is unchanged.
 
 **KYB attestation at lock, issuer-freeze detection and registry TTL/cost tests (#491, #492, #493, #494)** — `CommitmentTerms` gains `kyb_attestor: Option<Address>`; when set, `lock`, `reassign_buyer` and `transfer_buyer` require a non-expired attestation for the incoming buyer (`KybAttestationMissing` = 145, `KybAttestationExpired` = 146), and `None` keeps the open lock. Value-moving paths check the escrow's and the payout recipient's authorization on a Stellar Asset Contract before paying, failing with `EscrowTokenUnauthorized` (147) or `RecipientTokenUnauthorized` (148) instead of a generic host error; `get_token_authorization` exposes the escrow's state. The factory's deployment index gets archival/restore and read-cost tests and its page cap is documented. Interface change: new field and view, additive errors.
 
