@@ -165,6 +165,25 @@ pub struct CommitmentDelivery {
     pub delivered_quantity: u32,
     pub grade_index: u32,
     pub settlement_bps: u32,
+    pub evidence: EvidenceRecord,
+}
+
+/// Same variants as `harvestlock_escrow::EvidenceRecord` (#411).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EvidenceRecord {
+    NotRecorded,
+    Recorded(DeliveryEvidence),
+}
+
+/// Same fields, order and types as `harvestlock_escrow::DeliveryEvidence`
+/// (#411).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeliveryEvidence {
+    pub moisture_bp: u32,
+    pub aflatoxin_ppb: u32,
+    pub evidence_hash: BytesN<32>,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::CommitmentFx`.
