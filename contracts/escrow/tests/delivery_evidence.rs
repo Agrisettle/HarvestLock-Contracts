@@ -18,8 +18,8 @@ mod common;
 
 use common::{advance_to_remainder_funded, world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW};
 use harvestlock_escrow::{
-    DeliveryConfirmed, DeliveryEvidence, Error, Status, COMMITMENT_VIEW_SCHEMA_VERSION,
-    MAX_AFLATOXIN_PPB, MAX_MOISTURE_BP,
+    DeliveryConfirmed, DeliveryEvidence, Error, EvidenceRecord, Status,
+    COMMITMENT_VIEW_SCHEMA_VERSION, MAX_AFLATOXIN_PPB, MAX_MOISTURE_BP,
 };
 use soroban_sdk::testutils::{Events as _, Ledger as _};
 use soroban_sdk::{BytesN, Env, Event as _};
@@ -71,7 +71,7 @@ fn evidence_is_recorded_in_the_view_and_the_event() {
     assert_eq!(view.delivery.delivered_quantity, CONTRACTED_QUANTITY);
     assert_eq!(view.delivery.grade_index, 1);
     assert_eq!(view.delivery.settlement_bps, 9_000);
-    assert_eq!(view.delivery.evidence, Some(ev.clone()));
+    assert_eq!(view.delivery.evidence, EvidenceRecord::Recorded(ev.clone()));
     assert!(emitted(
         &w,
         DeliveryConfirmed {
@@ -86,13 +86,16 @@ fn evidence_is_recorded_in_the_view_and_the_event() {
 #[test]
 fn plain_confirm_records_no_evidence() {
     let w = ready();
-    assert_eq!(w.contract.get_commitment_view().delivery.evidence, None);
+    assert_eq!(
+        w.contract.get_commitment_view().delivery.evidence,
+        EvidenceRecord::NotRecorded
+    );
 
     w.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
 
     let view = w.contract.get_commitment_view();
     assert_eq!(view.status, Status::Delivered);
-    assert_eq!(view.delivery.evidence, None);
+    assert_eq!(view.delivery.evidence, EvidenceRecord::NotRecorded);
     assert!(emitted(
         &w,
         DeliveryConfirmed {
@@ -130,7 +133,7 @@ fn the_largest_possible_readings_are_accepted() {
         assert!(got.is_ok(), "{name}: {got:?}");
         assert_eq!(
             w.contract.get_commitment_view().delivery.evidence,
-            Some(ev),
+            EvidenceRecord::Recorded(ev),
             "{name}"
         );
     }
@@ -161,7 +164,11 @@ fn out_of_bounds_evidence_is_rejected_and_writes_nothing() {
         );
         let view = w.contract.get_commitment_view();
         assert_eq!(view.status, Status::ReadyForDelivery, "{name}");
-        assert_eq!(view.delivery.evidence, None, "{name}");
+        assert_eq!(
+            view.delivery.evidence,
+            EvidenceRecord::NotRecorded,
+            "{name}"
+        );
         assert_eq!(view.delivery.delivered_quantity, 0, "{name}");
     }
 }
@@ -244,7 +251,7 @@ fn evidence_cannot_be_replaced_after_delivery() {
     );
     assert_eq!(
         w.contract.get_commitment_view().delivery.evidence,
-        Some(first)
+        EvidenceRecord::Recorded(first)
     );
 }
 
@@ -274,5 +281,8 @@ fn evidence_does_not_change_the_settlement() {
         with_evidence.token.balance(&with_evidence.buyer)
     );
     // Settling does not drop the record.
-    assert_eq!(b.delivery.evidence, Some(lab_sheet(&with_evidence.env)));
+    assert_eq!(
+        b.delivery.evidence,
+        EvidenceRecord::Recorded(lab_sheet(&with_evidence.env))
+    );
 }
