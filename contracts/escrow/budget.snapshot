@@ -120,5 +120,5 @@ revoke_receivable cpu=388327 mem=177748 read_entries=7 write_entries=3 read_byte
 get_status cpu=242053 mem=128417 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 get_commitment cpu=308546 mem=134594 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 available_actions cpu=348707 mem=140075 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
-get_commitment_view cpu=327280 mem=136425 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
+get_commitment_view cpu=332835 mem=136425 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
 get_receivable_view cpu=272675 mem=131221 read_entries=3 write_entries=0 read_bytes=0 write_bytes=0
