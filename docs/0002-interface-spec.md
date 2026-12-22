@@ -61,97 +61,98 @@ Each method entry has the following fields:
 | 23 | `configure_depeg_breaker` | `config: DepegConfig` | `Result<(), Error>` |
 | 24 | `configure_yield` | `config: YieldConfig` | `Result<(), Error>` |
 | 25 | `confirm_delivery` | `delivered_quantity: u32, grade_index: u32` | `Result<(), Error>` |
-| 26 | `consent_multi_commitment` | `member_hash: BytesN<32>, other: Address` | `Result<(), Error>` |
-| 27 | `escalate_dispute` | `none` | `Result<(), Error>` |
-| 28 | `expire_delivery_window` | `none` | `Result<(), Error>` |
-| 29 | `expire_delivery_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 30 | `expire_dispute_window` | `none` | `Result<(), Error>` |
-| 31 | `expire_draft` | `none` | `Result<(), Error>` |
-| 32 | `expire_floor_topup_window` | `caller: Option<Address>` | `Result<(), Error>` |
-| 33 | `expire_fx_shortfall_window` | `none` | `Result<(), Error>` |
-| 34 | `expire_fx_shortfall_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 35 | `expire_remainder_window` | `none` | `Result<(), Error>` |
-| 36 | `expire_remainder_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 37 | `extend_delivery_deadline` | `new_deadline: u64` | `Result<(), Error>` |
-| 38 | `flag_dispute` | `flagger: Address, reason_code: Option<u32>, evidence_hash: Option<BytesN<32>>` | `Result<(), Error>` |
-| 39 | `flag_dispute_with_reason` | `flagger: Address, reason: DisputeReason` | `Result<(), Error>` |
-| 40 | `forfeit_arbiter_bond` | `none` | `Result<(), Error>` |
-| 41 | `fund_arbiter_fee` | `payer: Address` | `Result<(), Error>` |
-| 42 | `fund_floor_topup` | `none` | `Result<(), Error>` |
-| 43 | `fund_fx_shortfall` | `none` | `Result<(), Error>` |
-| 44 | `fund_remainder` | `none` | `Result<(), Error>` |
-| 45 | `get_allocation` | `none` | `Result<Vec<AllocationMember>, Error>` |
-| 46 | `get_allocation_root` | `none` | `Result<Option<AllocationCommitment>, Error>` |
-| 47 | `get_allocation_version` | `none` | `Result<u32, Error>` |
-| 48 | `get_arbiter_config` | `none` | `Result<Option<ArbiterConfig>, Error>` |
-| 49 | `get_arbitration_state` | `none` | `Result<ArbitrationState, Error>` |
-| 50 | `get_commitment` | `none` | `Result<Commitment, Error>` |
-| 51 | `get_commitment_view` | `none` | `Result<CommitmentView, Error>` |
-| 52 | `get_cover` | `none` | `Option<Address>` |
-| 53 | `get_departed_members` | `none` | `Result<Vec<DepartedMember>, Error>` |
-| 54 | `get_depeg_config` | `none` | `Result<Option<DepegConfig>, Error>` |
-| 55 | `get_dispute_context` | `none` | `Result<Option<DisputeContext>, Error>` |
-| 56 | `get_dispute_evidence` | `none` | `Result<Vec<DisputeEvidence>, Error>` |
-| 57 | `get_escalation_config` | `none` | `Result<Option<EscalationConfig>, Error>` |
-| 58 | `get_fx_health` | `none` | `Result<FxHealth, Error>` |
-| 59 | `get_member_entitlement` | `member_hash: BytesN<32>` | `Result<MemberEntitlement, Error>` |
-| 60 | `get_member_pool` | `none` | `Result<Option<MemberPool>, Error>` |
-| 61 | `get_member_registry` | `none` | `Result<Option<Address>, Error>` |
-| 62 | `get_member_wallet` | `member_hash: BytesN<32>` | `Option<MemberWallet>` |
-| 63 | `get_metadata` | `none` | `Result<CommitmentMeta, Error>` |
-| 64 | `get_oracle_config` | `none` | `Result<Option<OracleConfig>, Error>` |
-| 65 | `get_panel_config` | `none` | `Result<Option<PanelConfig>, Error>` |
-| 66 | `get_panel_state` | `none` | `Result<Option<PanelState>, Error>` |
-| 67 | `get_peg_hold` | `none` | `Result<Option<PegHold>, Error>` |
-| 68 | `get_previous_escrow` | `none` | `Result<Option<Address>, Error>` |
-| 69 | `get_price_index_base` | `none` | `Result<Option<i128>, Error>` |
-| 70 | `get_price_index_config` | `none` | `Result<Option<PriceIndexConfig>, Error>` |
-| 71 | `get_receivable` | `none` | `Result<Option<ReceivableAssignment>, Error>` |
-| 72 | `get_receivable_view` | `none` | `Result<Receivable, Error>` |
-| 73 | `get_status` | `none` | `Result<Status, Error>` |
-| 74 | `get_token_authorization` | `none` | `Result<TokenAuthorization, Error>` |
-| 75 | `get_unwind_terms` | `none` | `Result<Option<UnwindTerms>, Error>` |
-| 76 | `get_yield_config` | `none` | `Result<Option<YieldConfig>, Error>` |
-| 77 | `get_yield_state` | `none` | `Result<YieldState, Error>` |
-| 78 | `has_claimed` | `member_hash: BytesN<32>` | `bool` |
-| 79 | `initialize` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>` | `Result<(), Error>` |
-| 80 | `initialize_rollover` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>` | `Result<(), Error>` |
-| 81 | `is_buyer_approved` | `candidate: Address` | `bool` |
-| 82 | `lock` | `none` | `Result<(), Error>` |
-| 83 | `mark_checkpoint` | `none` | `Result<(), Error>` |
-| 84 | `mark_member_departed` | `member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>` | `Result<(), Error>` |
-| 85 | `oracle_rate` | `none` | `Result<OracleRate, Error>` |
-| 86 | `push_shares` | `entries: Vec<MemberShare>` | `Result<u32, Error>` |
-| 87 | `quote_share` | `share_bps: u32` | `Result<i128, Error>` |
-| 88 | `ready_for_delivery` | `none` | `Result<(), Error>` |
-| 89 | `reassign_buyer` | `new_buyer: Address` | `Result<(), Error>` |
-| 90 | `reassign_operator` | `new_operator: Address` | `Result<(), Error>` |
-| 91 | `reclaim_advance` | `tranche: u32` | `Result<(), Error>` |
-| 92 | `reclaim_advance_1` | `none` | `Result<(), Error>` |
-| 93 | `reclaim_advance_2` | `none` | `Result<(), Error>` |
-| 94 | `reclaim_on_nondelivery` | `none` | `Result<(), Error>` |
-| 95 | `refresh_fx_quote_status` | `none` | `Result<(), Error>` |
-| 96 | `release_advance_1` | `none` | `Result<(), Error>` |
-| 97 | `release_advance_2` | `none` | `Result<(), Error>` |
-| 98 | `release_members` | `offset: u32, limit: u32` | `Result<u32, Error>` |
-| 99 | `replace_oracle_config` | `new_config: OracleConfig` | `Result<(), Error>` |
-| 100 | `resolve_dispute` | `none` | `Result<(), Error>` |
-| 101 | `resolve_dispute_split` | `cooperative_bps: u32` | `Result<(), Error>` |
-| 102 | `resolve_fx_shortfall` | `none` | `Result<(), Error>` |
-| 103 | `retry_withdrawal` | `none` | `Result<(), Error>` |
-| 104 | `reveal_panel_vote` | `arbiter: Address, vote: PanelVote, salt: BytesN<32>` | `Result<(), Error>` |
-| 105 | `revoke_receivable` | `none` | `Result<(), Error>` |
-| 106 | `set_allocation` | `members: Vec<AllocationMember>` | `Result<(), Error>` |
-| 107 | `set_allocation_root` | `root: BytesN<32>` | `Result<(), Error>` |
-| 108 | `set_buyer_approval` | `candidate: Address, approved: bool` | `Result<(), Error>` |
-| 109 | `set_cover` | `cover: Option<Address>` | `Result<(), Error>` |
-| 110 | `set_member_registry` | `registry: Address` | `Result<(), Error>` |
-| 111 | `settle` | `none` | `Result<(), Error>` |
-| 112 | `settle_with_options` | `payout_asset: Option<Address>, max_slippage_bps: Option<u32>` | `Result<(), Error>` |
-| 113 | `sweep_member_pool` | `none` | `Result<i128, Error>` |
-| 114 | `sweep_unclaimed_member_shares` | `limit: u32` | `Result<i128, Error>` |
-| 115 | `tally_panel` | `none` | `Result<(), Error>` |
-| 116 | `transfer_buyer` | `new_buyer: Address` | `Result<(), Error>` |
+| 26 | `confirm_delivery_with_evidence` | `delivered_quantity: u32, grade_index: u32, evidence: DeliveryEvidence` | `Result<(), Error>` |
+| 27 | `consent_multi_commitment` | `member_hash: BytesN<32>, other: Address` | `Result<(), Error>` |
+| 28 | `escalate_dispute` | `none` | `Result<(), Error>` |
+| 29 | `expire_delivery_window` | `none` | `Result<(), Error>` |
+| 30 | `expire_delivery_with_bounty` | `caller: Address` | `Result<(), Error>` |
+| 31 | `expire_dispute_window` | `none` | `Result<(), Error>` |
+| 32 | `expire_draft` | `none` | `Result<(), Error>` |
+| 33 | `expire_floor_topup_window` | `caller: Option<Address>` | `Result<(), Error>` |
+| 34 | `expire_fx_shortfall_window` | `none` | `Result<(), Error>` |
+| 35 | `expire_fx_shortfall_with_bounty` | `caller: Address` | `Result<(), Error>` |
+| 36 | `expire_remainder_window` | `none` | `Result<(), Error>` |
+| 37 | `expire_remainder_with_bounty` | `caller: Address` | `Result<(), Error>` |
+| 38 | `extend_delivery_deadline` | `new_deadline: u64` | `Result<(), Error>` |
+| 39 | `flag_dispute` | `flagger: Address, reason_code: Option<u32>, evidence_hash: Option<BytesN<32>>` | `Result<(), Error>` |
+| 40 | `flag_dispute_with_reason` | `flagger: Address, reason: DisputeReason` | `Result<(), Error>` |
+| 41 | `forfeit_arbiter_bond` | `none` | `Result<(), Error>` |
+| 42 | `fund_arbiter_fee` | `payer: Address` | `Result<(), Error>` |
+| 43 | `fund_floor_topup` | `none` | `Result<(), Error>` |
+| 44 | `fund_fx_shortfall` | `none` | `Result<(), Error>` |
+| 45 | `fund_remainder` | `none` | `Result<(), Error>` |
+| 46 | `get_allocation` | `none` | `Result<Vec<AllocationMember>, Error>` |
+| 47 | `get_allocation_root` | `none` | `Result<Option<AllocationCommitment>, Error>` |
+| 48 | `get_allocation_version` | `none` | `Result<u32, Error>` |
+| 49 | `get_arbiter_config` | `none` | `Result<Option<ArbiterConfig>, Error>` |
+| 50 | `get_arbitration_state` | `none` | `Result<ArbitrationState, Error>` |
+| 51 | `get_commitment` | `none` | `Result<Commitment, Error>` |
+| 52 | `get_commitment_view` | `none` | `Result<CommitmentView, Error>` |
+| 53 | `get_cover` | `none` | `Option<Address>` |
+| 54 | `get_departed_members` | `none` | `Result<Vec<DepartedMember>, Error>` |
+| 55 | `get_depeg_config` | `none` | `Result<Option<DepegConfig>, Error>` |
+| 56 | `get_dispute_context` | `none` | `Result<Option<DisputeContext>, Error>` |
+| 57 | `get_dispute_evidence` | `none` | `Result<Vec<DisputeEvidence>, Error>` |
+| 58 | `get_escalation_config` | `none` | `Result<Option<EscalationConfig>, Error>` |
+| 59 | `get_fx_health` | `none` | `Result<FxHealth, Error>` |
+| 60 | `get_member_entitlement` | `member_hash: BytesN<32>` | `Result<MemberEntitlement, Error>` |
+| 61 | `get_member_pool` | `none` | `Result<Option<MemberPool>, Error>` |
+| 62 | `get_member_registry` | `none` | `Result<Option<Address>, Error>` |
+| 63 | `get_member_wallet` | `member_hash: BytesN<32>` | `Option<MemberWallet>` |
+| 64 | `get_metadata` | `none` | `Result<CommitmentMeta, Error>` |
+| 65 | `get_oracle_config` | `none` | `Result<Option<OracleConfig>, Error>` |
+| 66 | `get_panel_config` | `none` | `Result<Option<PanelConfig>, Error>` |
+| 67 | `get_panel_state` | `none` | `Result<Option<PanelState>, Error>` |
+| 68 | `get_peg_hold` | `none` | `Result<Option<PegHold>, Error>` |
+| 69 | `get_previous_escrow` | `none` | `Result<Option<Address>, Error>` |
+| 70 | `get_price_index_base` | `none` | `Result<Option<i128>, Error>` |
+| 71 | `get_price_index_config` | `none` | `Result<Option<PriceIndexConfig>, Error>` |
+| 72 | `get_receivable` | `none` | `Result<Option<ReceivableAssignment>, Error>` |
+| 73 | `get_receivable_view` | `none` | `Result<Receivable, Error>` |
+| 74 | `get_status` | `none` | `Result<Status, Error>` |
+| 75 | `get_token_authorization` | `none` | `Result<TokenAuthorization, Error>` |
+| 76 | `get_unwind_terms` | `none` | `Result<Option<UnwindTerms>, Error>` |
+| 77 | `get_yield_config` | `none` | `Result<Option<YieldConfig>, Error>` |
+| 78 | `get_yield_state` | `none` | `Result<YieldState, Error>` |
+| 79 | `has_claimed` | `member_hash: BytesN<32>` | `bool` |
+| 80 | `initialize` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>` | `Result<(), Error>` |
+| 81 | `initialize_rollover` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>` | `Result<(), Error>` |
+| 82 | `is_buyer_approved` | `candidate: Address` | `bool` |
+| 83 | `lock` | `none` | `Result<(), Error>` |
+| 84 | `mark_checkpoint` | `none` | `Result<(), Error>` |
+| 85 | `mark_member_departed` | `member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>` | `Result<(), Error>` |
+| 86 | `oracle_rate` | `none` | `Result<OracleRate, Error>` |
+| 87 | `push_shares` | `entries: Vec<MemberShare>` | `Result<u32, Error>` |
+| 88 | `quote_share` | `share_bps: u32` | `Result<i128, Error>` |
+| 89 | `ready_for_delivery` | `none` | `Result<(), Error>` |
+| 90 | `reassign_buyer` | `new_buyer: Address` | `Result<(), Error>` |
+| 91 | `reassign_operator` | `new_operator: Address` | `Result<(), Error>` |
+| 92 | `reclaim_advance` | `tranche: u32` | `Result<(), Error>` |
+| 93 | `reclaim_advance_1` | `none` | `Result<(), Error>` |
+| 94 | `reclaim_advance_2` | `none` | `Result<(), Error>` |
+| 95 | `reclaim_on_nondelivery` | `none` | `Result<(), Error>` |
+| 96 | `refresh_fx_quote_status` | `none` | `Result<(), Error>` |
+| 97 | `release_advance_1` | `none` | `Result<(), Error>` |
+| 98 | `release_advance_2` | `none` | `Result<(), Error>` |
+| 99 | `release_members` | `offset: u32, limit: u32` | `Result<u32, Error>` |
+| 100 | `replace_oracle_config` | `new_config: OracleConfig` | `Result<(), Error>` |
+| 101 | `resolve_dispute` | `none` | `Result<(), Error>` |
+| 102 | `resolve_dispute_split` | `cooperative_bps: u32` | `Result<(), Error>` |
+| 103 | `resolve_fx_shortfall` | `none` | `Result<(), Error>` |
+| 104 | `retry_withdrawal` | `none` | `Result<(), Error>` |
+| 105 | `reveal_panel_vote` | `arbiter: Address, vote: PanelVote, salt: BytesN<32>` | `Result<(), Error>` |
+| 106 | `revoke_receivable` | `none` | `Result<(), Error>` |
+| 107 | `set_allocation` | `members: Vec<AllocationMember>` | `Result<(), Error>` |
+| 108 | `set_allocation_root` | `root: BytesN<32>` | `Result<(), Error>` |
+| 109 | `set_buyer_approval` | `candidate: Address, approved: bool` | `Result<(), Error>` |
+| 110 | `set_cover` | `cover: Option<Address>` | `Result<(), Error>` |
+| 111 | `set_member_registry` | `registry: Address` | `Result<(), Error>` |
+| 112 | `settle` | `none` | `Result<(), Error>` |
+| 113 | `settle_with_options` | `payout_asset: Option<Address>, max_slippage_bps: Option<u32>` | `Result<(), Error>` |
+| 114 | `sweep_member_pool` | `none` | `Result<i128, Error>` |
+| 115 | `sweep_unclaimed_member_shares` | `limit: u32` | `Result<i128, Error>` |
+| 116 | `tally_panel` | `none` | `Result<(), Error>` |
+| 117 | `transfer_buyer` | `new_buyer: Address` | `Result<(), Error>` |
 
 ### Events
 
@@ -171,7 +172,7 @@ Each method entry has the following fields:
 | `CancelledWithUnwind` | `cancelled_with_unwind` | `unwind: UnwindTerms (data), claimed_advances: i128 (data), returned_escrow: i128 (data)` | map |
 | `CommitmentCreated` | `commitment_created` | `meta: CommitmentMeta (data)` | map |
 | `CoverSet` | `cover_set` | `cover: Option<Address> (data)` | map |
-| `DeliveryConfirmed` | `delivery_confirmed` | `grade_index: u32 (topic), delivered_quantity: u32 (data), settlement_bps: u32 (data)` | map |
+| `DeliveryConfirmed` | `delivery_confirmed` | `grade_index: u32 (topic), delivered_quantity: u32 (data), settlement_bps: u32 (data), evidence: Option<DeliveryEvidence> (data)` | map |
 | `DepegBreakerConfigured` | `depeg_breaker_configured` | `oracle_contract: Address (data), peg_price: i128 (data), depeg_threshold_bps: u32 (data), max_hold_secs: u64 (data), buyer_loss_share_bps: u32 (data)` | map |
 | `DepegLossAllocated` | `depeg_loss_allocated` | `price: i128 (data), unadjusted: i128 (data), adjusted: i128 (data)` | map |
 | `DisputeEnded` | `dispute_ended` | `outcome: DisputeOutcome (topic), restored: Status (data)` | map |
@@ -372,6 +373,7 @@ Each method entry has the following fields:
 | 146 | `KybAttestationExpired` |
 | 147 | `EscrowTokenUnauthorized` |
 | 148 | `RecipientTokenUnauthorized` |
+| 149 | `InvalidDeliveryEvidence` |
 
 <!-- END GENERATED: interface tables -->
 

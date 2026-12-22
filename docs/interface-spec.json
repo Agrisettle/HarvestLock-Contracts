@@ -266,6 +266,24 @@
       "returns": "Result<(), Error>"
     },
     {
+      "name": "confirm_delivery_with_evidence",
+      "args": [
+        {
+          "name": "delivered_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "grade_index",
+          "type": "u32"
+        },
+        {
+          "name": "evidence",
+          "type": "DeliveryEvidence"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
       "name": "consent_multi_commitment",
       "args": [
         {
@@ -1323,6 +1341,11 @@
         {
           "name": "settlement_bps",
           "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "evidence",
+          "type": "Option<DeliveryEvidence>",
           "location": "data"
         }
       ],
@@ -3059,6 +3082,10 @@
     {
       "name": "RecipientTokenUnauthorized",
       "code": 148
+    },
+    {
+      "name": "InvalidDeliveryEvidence",
+      "code": 149
     }
   ],
   "types": {
@@ -3463,6 +3490,10 @@
           "type": "u32"
         },
         {
+          "name": "evidence",
+          "type": "EvidenceRecord"
+        },
+        {
           "name": "grade_index",
           "type": "u32"
         },
@@ -3724,6 +3755,23 @@
         }
       ]
     },
+    "DeliveryEvidence": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "aflatoxin_ppb",
+          "type": "u32"
+        },
+        {
+          "name": "evidence_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "moisture_bp",
+          "type": "u32"
+        }
+      ]
+    },
     "DepartedMember": {
       "kind": "struct",
       "fields": [
@@ -3901,6 +3949,21 @@
         {
           "name": "negotiation_window_secs",
           "type": "u64"
+        }
+      ]
+    },
+    "EvidenceRecord": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "NotRecorded",
+          "types": null
+        },
+        {
+          "name": "Recorded",
+          "types": [
+            "DeliveryEvidence"
+          ]
         }
       ]
     },
