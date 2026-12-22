@@ -92,6 +92,8 @@ fn collar_world(fx_floor: Option<i128>, fx_cap: Option<i128>) -> CollarWorld {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -321,6 +323,8 @@ fn initialize_validates_the_collar() {
                 departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
                 member_claim_window_secs: 0,
                 kyb_attestor: None,
+                attestation_window_secs: 0,
+                depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
             },
             &test_meta(&env),
             &Some(OracleConfig {

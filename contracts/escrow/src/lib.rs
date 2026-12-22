@@ -949,6 +949,17 @@ pub enum Error {
     EscrowTokenUnauthorized = 147,
     /// A payout recipient is not authorised on the settlement token (#494).
     RecipientTokenUnauthorized = 148,
+    /// `settle` / `SettleAsAttested` reached a depeg loss allocation whose
+    /// buyer share needs a top-up that is not funded (#418).
+    DepegTopupUnfunded = 149,
+    /// `fund_depeg_topup` called when no depeg top-up is owed (#418).
+    NoDepegTopup = 150,
+    /// `fund_depeg_topup` called after the depeg top-up was already funded (#418).
+    DepegTopupAlreadyFunded = 151,
+    /// `fund_depeg_topup` called after `depeg_topup_deadline` (#418).
+    DepegTopupWindowPassed = 152,
+    /// `expire_depeg_topup_window` called at or before `depeg_topup_deadline` (#418).
+    DepegTopupWindowNotPassed = 153,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1041,6 +1052,10 @@ pub enum DataKey {
     /// The commitment's one peg hold (`PegHold`), present once `check_peg`
     /// has seen the settlement token off its peg (#417).
     PegHold,
+    /// Buyer top-up owed after a peg hold expired off-peg and the agreed
+    /// depeg loss bearer puts part of the difference on the buyer (#418).
+    /// Present only while such a top-up is open or funded.
+    DepegTopUp,
     /// Optional member-uniqueness registry (`Address`), agreed once in
     /// `Draft` by buyer + cooperative consent (#391). Absence means this
     /// commitment makes no cross-contract uniqueness check — Rung 1
@@ -1933,6 +1948,70 @@ impl OracleConfig {
 /// a delivered deal's money indefinitely.
 pub const MAX_PEG_HOLD_SECS: u64 = 30 * 24 * 60 * 60;
 
+/// Who absorbs the difference between the cooperative's face-value token
+/// payment and its entitlement recomputed in the reference asset when a
+/// depeg peg hold expires still off-peg (#418). Agreed in
+/// [`CommitmentTerms::depeg_loss_bearer`] at `initialize`, before any money
+/// is escrowed.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepegLossBearer {
+    /// The buyer bears all of the difference: the cooperative is made whole
+    /// in the reference asset, and the buyer funds any shortfall beyond the
+    /// escrow balance through the top-up window.
+    Buyer,
+    /// The cooperative bears all of the difference: its token payment stays
+    /// at face value (the default, because the cooperative holds the escrow
+    /// token when settlement happens).
+    Cooperative,
+    /// The buyer bears `bps` (`0..=10_000`) of the difference and the
+    /// cooperative bears the rest.
+    Split(u32),
+}
+
+impl DepegLossBearer {
+    /// The buyer's share of the difference, in basis points.
+    fn buyer_bps(self) -> u32 {
+        match self {
+            DepegLossBearer::Buyer => 10_000,
+            DepegLossBearer::Cooperative => 0,
+            DepegLossBearer::Split(bps) => bps,
+        }
+    }
+
+    fn validate(self) -> Result<(), Error> {
+        if let DepegLossBearer::Split(bps) = self {
+            if bps > 10_000 {
+                return Err(Error::InvalidDepegConfig);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Buyer top-up opened when a peg hold expires off-peg and the agreed
+/// [`DepegLossBearer`] makes the cooperative's reference-asset entitlement
+/// larger than what the escrow balance can pay (#418).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepegTopUp {
+    /// The off-peg price the allocation was computed at.
+    pub price: i128,
+    /// The cooperative's face-value token payment before the rule.
+    pub unadjusted: i128,
+    /// The cooperative's payment after the agreed bearer absorbs its share
+    /// (its reference-asset entitlement when the buyer bears all of it).
+    pub adjusted: i128,
+    /// The buyer top-up needed so escrow can pay `adjusted`.
+    pub amount: i128,
+    /// Inclusive deadline (`opened_at + remainder_window_secs`) for
+    /// `fund_depeg_topup`; after it `expire_depeg_topup_window` may default
+    /// the buyer.
+    pub deadline: u64,
+    /// `true` once `fund_depeg_topup` has transferred `amount` in.
+    pub funded: bool,
+}
+
 /// The optional depeg circuit breaker (#417, PRD §16.3 "Stablecoin depeg or
 /// issuer failure"). Agreed once, in `Draft`, by `configure_depeg_breaker`
 /// with buyer + cooperative consent, so both sides know the threshold, the
@@ -1965,12 +2044,10 @@ pub struct DepegConfig {
     /// How long, in seconds, a peg hold may last before settlement goes
     /// ahead under the loss-allocation rule (`1..=MAX_PEG_HOLD_SECS`).
     pub max_hold_secs: u64,
-    /// The loss-allocation rule, applied only when a hold expires with the
-    /// token still off its peg: the share of the depeg, in basis points,
-    /// the buyer bears (`0..=10_000`). `0` leaves the cooperative's token
-    /// payment unchanged (it bears the depeg); `10_000` grosses the payment
-    /// up to its on-peg value, out of the buyer's refund. Symmetric: a token
-    /// trading above its peg scales the payment down by the same rule.
+    /// Legacy #417 loss-allocation field. Since #418 the rule is agreed at
+    /// `initialize` in [`CommitmentTerms::depeg_loss_bearer`]; this field is
+    /// kept for ABI compatibility and is still range-checked, but settlement
+    /// reads the terms rule instead.
     pub buyer_loss_share_bps: u32,
 }
 
@@ -2863,6 +2940,11 @@ pub struct Commitment {
     /// Optional KYB attestation contract checked by `lock` and buyer
     /// reassignment (#491). `None` keeps the legacy open-lock behaviour.
     pub kyb_attestor: Option<Address>,
+    /// Optional bounded attestation window after `delivery_deadline` (#416).
+    /// `0` keeps the historical cutoff at `delivery_deadline`.
+    pub attestation_window_secs: u64,
+    /// Who bears the depeg loss-allocation difference (#418).
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 /// The invariants the state machine is allowed to rely on (#225), every one
@@ -3020,7 +3102,10 @@ impl Commitment {
 /// without them reads as `ToCooperative` and `0` (the member pool closes
 /// with `claim_window_secs`), exactly how a version-4 commitment behaves.
 /// Every existing field keeps its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 5;
+/// **Version 6 (#416, #418)**: adds `attestation_window_secs` and
+/// `depeg_loss_bearer` to `CommitmentTerms`. Every existing field keeps its
+/// name and meaning.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 6;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -3108,6 +3193,17 @@ pub struct CommitmentTerms {
     /// Optional KYB attestation contract (#491). When `Some`, `lock` and
     /// reassignment require a non-expired attestation for the buyer.
     pub kyb_attestor: Option<Address>,
+    /// Optional bounded attestation window, in seconds, measured from
+    /// `delivery_deadline` (#416). `0` keeps the pre-existing rule:
+    /// `confirm_delivery` closes at `delivery_deadline` itself. When `> 0`,
+    /// confirmation is still accepted through
+    /// `delivery_deadline + attestation_window_secs`; after that only the
+    /// non-delivery path remains and the buyer's forfeiture is exclusive.
+    pub attestation_window_secs: u64,
+    /// Who absorbs the difference between the cooperative's face-value token
+    /// payment and its reference-asset entitlement when a peg hold expires
+    /// off-peg (#418).
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 /// One advance tranche's claim state. `deadline == 0` means not opened yet.
@@ -3297,6 +3393,8 @@ impl CommitmentView {
                 departed_member_policy: payout.departed_member_policy,
                 member_claim_window_secs: payout.member_claim_window_secs,
                 kyb_attestor: c.kyb_attestor.clone(),
+                attestation_window_secs: c.attestation_window_secs,
+                depeg_loss_bearer: c.depeg_loss_bearer,
             },
             tranches: CommitmentTranches {
                 advance1: TrancheView {
@@ -3724,15 +3822,35 @@ pub struct PegHoldRecovered {
 }
 
 /// Emitted by `settle` when it applies the depeg loss-allocation rule after a
-/// peg hold ran out with the token still off its peg (#417). `unadjusted` is
-/// the cooperative's token payment before the rule, `adjusted` after it; the
-/// difference came out of (or went back to) the buyer's refund.
+/// peg hold ran out with the token still off its peg (#417, #418).
+/// `unadjusted` is the cooperative's token payment before the rule, `adjusted`
+/// after it; the difference came out of (or went back to) the buyer's refund,
+/// or was funded through the buyer top-up window.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DepegLossAllocated {
     pub price: i128,
     pub unadjusted: i128,
     pub adjusted: i128,
+}
+
+/// Emitted by `check_peg` / `fund_depeg_topup` when the buyer's share of a
+/// depeg loss allocation exceeds the escrow balance and a top-up window opens
+/// (#418).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegTopupRequired {
+    pub amount: i128,
+    pub deadline: u64,
+}
+
+/// Emitted by `fund_depeg_topup` after the buyer transfers the depeg top-up
+/// into escrow (#418).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegTopupFunded {
+    pub from: Address,
+    pub amount: i128,
 }
 
 /// Emitted by `refresh_fx_quote_status` when `fx_quote_stale` changes (#210).
@@ -4291,6 +4409,8 @@ enum Method {
     AgreeFallbackRate,
     ConfigureDepegBreaker,
     CheckPeg,
+    FundDepegTopup,
+    ExpireDepegTopupWindow,
 }
 
 impl Method {
@@ -4346,7 +4466,9 @@ impl Method {
             | Method::FundFxShortfall
             | Method::ExpireFxShortfallWindow
             | Method::AgreeFallbackRate
-            | Method::CheckPeg => Some(&[Status::Delivered]),
+            | Method::CheckPeg
+            | Method::FundDepegTopup
+            | Method::ExpireDepegTopupWindow => Some(&[Status::Delivered]),
             Method::Cancel
             | Method::CancelWithUnwind
             | Method::ReassignBuyer
@@ -7125,9 +7247,11 @@ impl EscrowContract {
         let mut c = Self::load(&env)?;
         Self::can_confirm_delivery(&c)?;
         // Deadline guard: the operator's attestation window ends at
-        // `delivery_deadline`; strictly after it only `reclaim_on_nondelivery`
-        // is legal. The deadline second itself still belongs to the operator.
-        if env.ledger().timestamp() > c.delivery_deadline {
+        // `delivery_deadline + attestation_window_secs` (the deadline itself
+        // when the optional window is unset); strictly after it only
+        // `reclaim_on_nondelivery` is legal. The final second still belongs
+        // to the operator.
+        if env.ledger().timestamp() > Self::attestation_deadline(&c) {
             return Err(Error::DeliveryDeadlinePassed);
         }
         let Some(grade_bps) = c.grade_price_bps.get(grade_index) else {
@@ -7410,7 +7534,7 @@ impl EscrowContract {
 
         let remainder_balance = Self::escrow_principal(&env, &c);
         let coop_payment =
-            Self::settlement_payment(&env, depeg, owed_from_remainder, remainder_balance);
+            Self::settlement_payment(&env, &c, depeg, owed_from_remainder, remainder_balance)?;
         let buyer_refund = remainder_balance - coop_payment;
         // #388 Rung 2: with an allocation root committed, the members' part of
         // the cooperative's payment stays in the contract for them to claim.
@@ -9322,6 +9446,13 @@ impl EscrowContract {
         Ok(env.storage().instance().get(&DataKey::PegHold))
     }
 
+    /// The buyer's open or funded depeg top-up, if any (#418). No auth
+    /// required — read-only view.
+    pub fn get_depeg_topup(env: Env) -> Result<Option<DepegTopUp>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::DepegTopUp))
+    }
+
     // # Errors
     //
     // - [`Error::NotInitialized`] — `initialize` has not run yet.
@@ -9358,10 +9489,10 @@ impl EscrowContract {
                 .ok()
                 .map(|q| q.price);
         let hold: Option<PegHold> = env.storage().instance().get(&DataKey::PegHold);
+        let now = env.ledger().timestamp();
         match (hold, quote) {
             (None, Some(price)) if cfg.on_peg(price) => {}
             (None, observed) => {
-                let now = env.ledger().timestamp();
                 let hold = PegHold {
                     started_at: now,
                     expires_at: now.saturating_add(cfg.max_hold_secs),
@@ -9381,6 +9512,7 @@ impl EscrowContract {
                     hold.observed_price = 0;
                     env.storage().instance().set(&DataKey::PegHold, &hold);
                     PegHoldRecovered { price }.publish(&env);
+                    env.storage().instance().remove(&DataKey::DepegTopUp);
                 } else if hold.observed_price != price {
                     hold.observed_price = price;
                     env.storage().instance().set(&DataKey::PegHold, &hold);
@@ -9388,6 +9520,131 @@ impl EscrowContract {
             }
             (Some(_), _) => {}
         }
+        // #418: once the one hold has expired with the token still off-peg,
+        // recompute the cooperative's reference-asset entitlement and open a
+        // buyer top-up window if the buyer's agreed share exceeds the escrow
+        // balance. The window never extends the hold; it only records the
+        // amount the buyer must fund before `settle` can pay it.
+        if let Some(hold) = env.storage().instance().get::<_, PegHold>(&DataKey::PegHold) {
+            if hold.active && now > hold.expires_at {
+                let price = match quote {
+                    Some(p) if !cfg.on_peg(p) => Some(p),
+                    None if hold.observed_price > 0 => Some(hold.observed_price),
+                    _ => None,
+                };
+                if let Some(price) = price {
+                    let _ = Self::maybe_open_depeg_topup(&env, &c, &cfg, price)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Buyer funds the depeg top-up recorded by `check_peg` (or computes and
+    /// opens one on demand when the post-expiry allocation needs it) (#418).
+    ///
+    /// Requires buyer auth. Deadline-inclusive (`now <= deadline`), matching
+    /// `fund_remainder`, `fund_fx_shortfall` and `fund_floor_topup`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::PegHoldActive`] — the peg hold has not expired yet.
+    /// - [`Error::NoDepegTopup`] — no buyer top-up is owed.
+    /// - [`Error::DepegTopupAlreadyFunded`] — the top-up was already funded.
+    /// - [`Error::DepegTopupWindowPassed`] — `now > deadline`.
+    pub fn fund_depeg_topup(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::FundDepegTopup)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
+        c.buyer.require_auth();
+        let now = env.ledger().timestamp();
+        if let Some(hold) = env.storage().instance().get::<_, PegHold>(&DataKey::PegHold) {
+            if hold.active && now <= hold.expires_at {
+                return Err(Error::PegHoldActive);
+            }
+        }
+        let topup = match env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            Some(topup) => topup,
+            None => {
+                let Some((cfg, price)) = Self::settlement_depeg(&env)? else {
+                    return Err(Error::NoDepegTopup);
+                };
+                let Some(topup) = Self::maybe_open_depeg_topup(&env, &c, &cfg, price)? else {
+                    return Err(Error::NoDepegTopup);
+                };
+                topup
+            }
+        };
+        if topup.funded {
+            return Err(Error::DepegTopupAlreadyFunded);
+        }
+        if now > topup.deadline {
+            return Err(Error::DepegTopupWindowPassed);
+        }
+        let mut updated = topup;
+        updated.funded = true;
+        env.storage().instance().set(&DataKey::DepegTopUp, &updated);
+        token::Client::new(&env, &c.token).transfer(
+            &c.buyer,
+            &env.current_contract_address(),
+            &updated.amount,
+        );
+        DepegTopupFunded {
+            from: c.buyer.clone(),
+            amount: updated.amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Permissionless buyer-default path when a depeg top-up window lapses
+    /// unfunded (#418). Strictly deadline-exclusive (`now > deadline`); sweeps
+    /// the escrow balance to the cooperative and sets `Status::Defaulted`,
+    /// matching `expire_fx_shortfall_window` and `expire_floor_topup_window`.
+    ///
+    /// Permissionless — no auth required.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::NoDepegTopup`] — no depeg top-up is open.
+    /// - [`Error::DepegTopupAlreadyFunded`] — the top-up was already funded.
+    /// - [`Error::DepegTopupWindowNotPassed`] — `now <= deadline`.
+    pub fn expire_depeg_topup_window(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::require_status(&c, Method::ExpireDepegTopupWindow)?;
+        let now = env.ledger().timestamp();
+        let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        else {
+            return Err(Error::NoDepegTopup);
+        };
+        if topup.funded {
+            return Err(Error::DepegTopupAlreadyFunded);
+        }
+        if now <= topup.deadline {
+            return Err(Error::DepegTopupWindowNotPassed);
+        }
+        Self::require_payout_authorized(&env, &c, &c.cooperative)?;
+        Self::set_status(&env, &mut c, Status::Defaulted);
+        Self::save(&env, &c);
+        Self::sweep_with_optional_bounty(
+            &env,
+            &c,
+            PayoutParty::Cooperative,
+            &c.cooperative,
+            symbol_short!("exp_dep"),
+            None,
+        );
         Ok(())
     }
 
@@ -11017,6 +11274,14 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// The last second `confirm_delivery` is accepted (#416): the optional
+    /// `attestation_window_secs` extends `delivery_deadline`, and `0` keeps
+    /// the historical cutoff at the deadline itself.
+    fn attestation_deadline(c: &Commitment) -> u64 {
+        c.delivery_deadline
+            .saturating_add(c.attestation_window_secs)
+    }
+
     fn tranches_resolved(env: &Env, c: &Commitment) -> Result<(), Error> {
         if !c.advance1_claimed && !c.advance1_expired {
             return Err(Error::TrancheUnresolved);
@@ -11168,51 +11433,146 @@ impl EscrowContract {
         }
     }
 
+    /// Recomputes the cooperative's reference-asset entitlement `whole` from
+    /// its face-value token `payment`, and the part of `whole - payment` that
+    /// the agreed [`DepegLossBearer`] puts on the buyer (#418). At `price`,
+    /// `payment` tokens are worth `payment * price / peg_price` reference
+    /// units, so `payment * peg_price / price` makes the cooperative whole.
+    /// The adjustment is symmetric: a token above its peg produces a
+    /// negative gap and scales the payment down by the same rule.
+    fn depeg_allocation(
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+        payment: i128,
+    ) -> (i128, i128) {
+        let whole = payment
+            .checked_mul(cfg.peg_price)
+            .map_or(i128::MAX, |n| n / price.max(1));
+        let gap = whole.saturating_sub(payment);
+        let buyer_bps = i128::from(c.depeg_loss_bearer.buyer_bps());
+        let adjustment = gap.checked_mul(buyer_bps).map_or(
+            if gap > 0 { i128::MAX } else { i128::MIN },
+            |g| g / 10_000,
+        );
+        (whole, adjustment)
+    }
+
+    /// The buyer top-up quote for the current off-peg price, or `None` when
+    /// the escrow balance already covers the cooperative's adjusted payment
+    /// (so no external top-up is needed).
+    fn depeg_topup_quote(
+        env: &Env,
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+    ) -> Result<Option<DepegTopUp>, Error> {
+        let principal = Self::escrow_principal(env, c);
+        let owed = Self::settlement_owed(env, c);
+        let unadjusted = owed.min(principal);
+        let (_, adjustment) = Self::depeg_allocation(c, cfg, price, unadjusted);
+        let adjusted = unadjusted.saturating_add(adjustment).max(0);
+        let amount = adjusted.saturating_sub(principal);
+        if amount <= 0 {
+            return Ok(None);
+        }
+        let deadline = env
+            .ledger()
+            .timestamp()
+            .checked_add(c.remainder_window_secs)
+            .ok_or(Error::InvalidWindow)?;
+        Ok(Some(DepegTopUp {
+            price,
+            unadjusted,
+            adjusted,
+            amount,
+            deadline,
+            funded: false,
+        }))
+    }
+
+    /// Records and announces a buyer depeg top-up window if one is needed and
+    /// none is open yet (#418). Returns the open record when there is one.
+    fn maybe_open_depeg_topup(
+        env: &Env,
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+    ) -> Result<Option<DepegTopUp>, Error> {
+        if let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            return Ok(Some(topup));
+        }
+        let Some(topup) = Self::depeg_topup_quote(env, c, cfg, price)? else {
+            return Ok(None);
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::DepegTopUp, &topup);
+        DepegTopupRequired {
+            amount: topup.amount,
+            deadline: topup.deadline,
+        }
+        .publish(env);
+        Ok(Some(topup))
+    }
+
     /// The cooperative's leg of a settlement: what it is `owed`, capped at the
-    /// escrowed `principal`, with the depeg loss-allocation rule applied when
-    /// `settlement_depeg` returned one. Shared by `settle` and
-    /// `RulingOutcome::SettleAsAttested` (#417, #441).
+    /// escrowed `principal`, with the agreed depeg loss-allocation rule
+    /// applied when `settlement_depeg` returned one. Shared by `settle` and
+    /// `RulingOutcome::SettleAsAttested` (#417, #418, #441).
+    ///
+    /// When the buyer bears part of a below-peg difference and the escrow
+    /// balance cannot cover the cooperative's adjusted payment, the buyer must
+    /// fund the [`DepegTopUp`] window first; an unfunded obligation returns
+    /// [`Error::DepegTopupUnfunded`] instead of silently moving the loss onto
+    /// the cooperative.
     fn settlement_payment(
         env: &Env,
+        c: &Commitment,
         depeg: Option<(DepegConfig, i128)>,
         owed: i128,
         principal: i128,
-    ) -> i128 {
+    ) -> Result<i128, Error> {
         let unadjusted = owed.min(principal);
         let Some((cfg, price)) = depeg else {
-            return unadjusted;
+            if env.storage().instance().has(&DataKey::DepegTopUp) {
+                env.storage().instance().remove(&DataKey::DepegTopUp);
+            }
+            return Ok(unadjusted);
         };
-        let adjusted = Self::depeg_adjusted_payment(&cfg, price, unadjusted, principal);
+        if let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            if !topup.funded {
+                return Err(Error::DepegTopupUnfunded);
+            }
+            let adjusted = topup.adjusted.clamp(0, principal);
+            DepegLossAllocated {
+                price: topup.price,
+                unadjusted: topup.unadjusted,
+                adjusted,
+            }
+            .publish(env);
+            return Ok(adjusted);
+        }
+        let (_, adjustment) = Self::depeg_allocation(c, &cfg, price, unadjusted);
+        let adjusted = unadjusted.saturating_add(adjustment).max(0);
+        if adjusted > principal {
+            return Err(Error::DepegTopupUnfunded);
+        }
         DepegLossAllocated {
             price,
             unadjusted,
             adjusted,
         }
         .publish(env);
-        adjusted
-    }
-
-    /// The depeg loss-allocation rule (#417). `payment` is what the
-    /// cooperative would receive in tokens; at `price` those tokens are
-    /// worth `payment * price / peg_price` of their on-peg value, so paying
-    /// `payment * peg_price / price` would make the cooperative whole. The
-    /// buyer bears `buyer_loss_share_bps` of that gap, out of its own refund:
-    /// the result is clamped to `0..=balance`, so the rule only moves money
-    /// between the two legs and never asks for more than is escrowed.
-    fn depeg_adjusted_payment(
-        cfg: &DepegConfig,
-        price: i128,
-        payment: i128,
-        balance: i128,
-    ) -> i128 {
-        let whole = payment
-            .checked_mul(cfg.peg_price)
-            .map_or(i128::MAX, |n| n / price.max(1));
-        let gap = whole.saturating_sub(payment);
-        let shifted = gap
-            .checked_mul(i128::from(cfg.buyer_loss_share_bps))
-            .map_or(if gap > 0 { i128::MAX } else { i128::MIN }, |g| g / 10_000);
-        payment.saturating_add(shifted).clamp(0, balance)
+        Ok(adjusted)
     }
 
     fn can_replace_oracle_config(env: &Env, c: &Commitment) -> Result<(), Error> {
@@ -11639,7 +11999,7 @@ impl EscrowContract {
                     let owed = Self::settlement_owed(env, c);
                     (
                         Status::Settled,
-                        Self::settlement_payment(env, depeg, owed, principal),
+                        Self::settlement_payment(env, c, depeg, owed, principal)?,
                     )
                 }
                 RulingOutcome::SplitFunds | RulingOutcome::Resume => {
@@ -12007,6 +12367,17 @@ impl EscrowContract {
         if terms.member_claim_window_secs > MAX_MEMBER_CLAIM_WINDOW_SECS {
             return Err(Error::InvalidMemberClaimWindow);
         }
+        terms.depeg_loss_bearer.validate()?;
+        if terms.attestation_window_secs > 0
+            && env
+                .ledger()
+                .timestamp()
+                .checked_add(terms.delivery_window_secs)
+                .and_then(|d| d.checked_add(terms.attestation_window_secs))
+                .is_none()
+        {
+            return Err(Error::InvalidWindow);
+        }
         Ok(())
     }
 
@@ -12041,6 +12412,8 @@ impl EscrowContract {
             departed_member_policy,
             member_claim_window_secs,
             kyb_attestor,
+            attestation_window_secs,
+            depeg_loss_bearer,
         } = terms;
         // Stored only when they differ from the Rung 1 defaults
         // `payout_terms` falls back to, so a default commitment's storage is
@@ -12113,6 +12486,8 @@ impl EscrowContract {
             caller_bounty_bps,
             draft_deadline,
             kyb_attestor,
+            attestation_window_secs,
+            depeg_loss_bearer,
         };
         Self::save(env, &commitment);
         if let Some(oc) = oracle_config {

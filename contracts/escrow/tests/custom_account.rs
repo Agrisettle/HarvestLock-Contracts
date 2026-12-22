@@ -389,6 +389,8 @@ impl Scene {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         }
     }
 

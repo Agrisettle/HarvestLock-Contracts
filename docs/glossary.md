@@ -22,7 +22,7 @@ file explains what the code means, not what it does.
 | `Settled` | Settlement has completed; all escrow funds have been distributed to the cooperative and/or refunded to the buyer. The commitment is finished. |
 | `Cancelled` | Both the buyer and the cooperative agreed to unwind the deal; any escrowed funds were returned to the buyer. |
 | `Defaulted` | The buyer failed to fund the remainder before its deadline, **or** failed to pay an FX shortfall before its deadline; escrowed funds were swept to the cooperative. |
-| `Forfeited` | The cooperative never reached `Delivered` before the delivery deadline; escrowed funds were returned to the buyer. |
+| `Forfeited` | The cooperative never reached `Delivered` before the delivery deadline (or the agreed attestation window); escrowed funds were returned to the buyer. |
 | `Disputed` | One of the three named parties froze the commitment; every other state-changing call is blocked until the freeze is lifted by unanimous consent or its deadline passes. |
 
 ---
@@ -137,6 +137,11 @@ file explains what the code means, not what it does.
 | 146 | `KybAttestationExpired` | The buyer's KYB attestation at `kyb_attestor` has expired (`expiry <= now`); renew it off-chain and retry. |
 | 147 | `EscrowTokenUnauthorized` | The escrow contract address is deauthorized on the settlement token's SAC (issuer freeze). Re-authorize it before any value-moving call. |
 | 148 | `RecipientTokenUnauthorized` | A payout recipient is deauthorized on the settlement token's SAC. Re-authorize the recipient before retrying. |
+| 149 | `DepegTopupUnfunded` | `settle` needs the buyer's depeg top-up funded before it can pay the cooperative's adjusted entitlement. |
+| 150 | `NoDepegTopup` | `fund_depeg_topup` or `expire_depeg_topup_window` was called when no depeg top-up is open or owed. |
+| 151 | `DepegTopupAlreadyFunded` | The depeg top-up was already funded. |
+| 152 | `DepegTopupWindowPassed` | `fund_depeg_topup` was called after `depeg_topup_deadline`. |
+| 153 | `DepegTopupWindowNotPassed` | `expire_depeg_topup_window` was called at or before `depeg_topup_deadline`. |
 
 ---
 

@@ -300,6 +300,11 @@
       "returns": "Result<(), Error>"
     },
     {
+      "name": "expire_depeg_topup_window",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
       "name": "expire_dispute_window",
       "args": [],
       "returns": "Result<(), Error>"
@@ -407,6 +412,11 @@
       "returns": "Result<(), Error>"
     },
     {
+      "name": "fund_depeg_topup",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
       "name": "fund_floor_topup",
       "args": [],
       "returns": "Result<(), Error>"
@@ -470,6 +480,11 @@
       "name": "get_depeg_config",
       "args": [],
       "returns": "Result<Option<DepegConfig>, Error>"
+    },
+    {
+      "name": "get_depeg_topup",
+      "args": [],
+      "returns": "Result<Option<DepegTopUp>, Error>"
     },
     {
       "name": "get_dispute_context",
@@ -1381,6 +1396,44 @@
         {
           "name": "adjusted",
           "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DepegTopupFunded",
+      "topics": [
+        "depeg_topup_funded"
+      ],
+      "fields": [
+        {
+          "name": "from",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DepegTopupRequired",
+      "topics": [
+        "depeg_topup_required"
+      ],
+      "fields": [
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "deadline",
+          "type": "u64",
           "location": "data"
         }
       ],
@@ -3059,6 +3112,26 @@
     {
       "name": "RecipientTokenUnauthorized",
       "code": 148
+    },
+    {
+      "name": "DepegTopupUnfunded",
+      "code": 149
+    },
+    {
+      "name": "NoDepegTopup",
+      "code": 150
+    },
+    {
+      "name": "DepegTopupAlreadyFunded",
+      "code": 151
+    },
+    {
+      "name": "DepegTopupWindowPassed",
+      "code": 152
+    },
+    {
+      "name": "DepegTopupWindowNotPassed",
+      "code": 153
     }
   ],
   "types": {
@@ -3306,6 +3379,10 @@
           "type": "bool"
         },
         {
+          "name": "attestation_window_secs",
+          "type": "u64"
+        },
+        {
           "name": "buyer",
           "type": "Address"
         },
@@ -3336,6 +3413,10 @@
         {
           "name": "delivery_deadline",
           "type": "u64"
+        },
+        {
+          "name": "depeg_loss_bearer",
+          "type": "DepegLossBearer"
         },
         {
           "name": "dispute_count",
@@ -3597,6 +3678,10 @@
           "type": "u32"
         },
         {
+          "name": "attestation_window_secs",
+          "type": "u64"
+        },
+        {
           "name": "caller_bounty_bps",
           "type": "u32"
         },
@@ -3619,6 +3704,10 @@
         {
           "name": "departed_member_policy",
           "type": "DepartedMemberPolicy"
+        },
+        {
+          "name": "depeg_loss_bearer",
+          "type": "DepegLossBearer"
         },
         {
           "name": "draft_expiry_secs",
@@ -3804,6 +3893,54 @@
         {
           "name": "stellar_asset",
           "type": "Option<Address>"
+        }
+      ]
+    },
+    "DepegLossBearer": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Buyer",
+          "types": null
+        },
+        {
+          "name": "Cooperative",
+          "types": null
+        },
+        {
+          "name": "Split",
+          "types": [
+            "u32"
+          ]
+        }
+      ]
+    },
+    "DepegTopUp": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "adjusted",
+          "type": "i128"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "deadline",
+          "type": "u64"
+        },
+        {
+          "name": "funded",
+          "type": "bool"
+        },
+        {
+          "name": "price",
+          "type": "i128"
+        },
+        {
+          "name": "unadjusted",
+          "type": "i128"
         }
       ]
     },

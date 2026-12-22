@@ -544,6 +544,8 @@ fn scene_with_policy(
         departed_member_policy,
         member_claim_window_secs: 0,
         kyb_attestor: None,
+        attestation_window_secs: 0,
+        depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
     };
     contract.initialize(
         &buyer,
@@ -682,6 +684,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -965,6 +969,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -1140,6 +1146,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -1204,6 +1212,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -1454,6 +1464,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(

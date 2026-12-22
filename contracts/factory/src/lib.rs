@@ -96,6 +96,15 @@ pub enum DepartedMemberPolicy {
     RedistributeProRata,
 }
 
+/// Same variants and order as `harvestlock_escrow::DepegLossBearer` (#418).
+#[contracttype]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DepegLossBearer {
+    Buyer,
+    Cooperative,
+    Split(u32),
+}
+
 /// Same fields, order and types as `harvestlock_escrow::CommitmentTerms`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +126,8 @@ pub struct CommitmentTerms {
     pub departed_member_policy: DepartedMemberPolicy,
     pub member_claim_window_secs: u64,
     pub kyb_attestor: Option<Address>,
+    pub attestation_window_secs: u64,
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 /// Same fields, order and types as `harvestlock_escrow::TrancheView`.
@@ -970,6 +981,8 @@ mod test {
             departed_member_policy: DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: DepegLossBearer::Cooperative,
         }
     }
 
@@ -1026,6 +1039,12 @@ mod test {
             },
             member_claim_window_secs: t.member_claim_window_secs,
             kyb_attestor: t.kyb_attestor.clone(),
+            attestation_window_secs: t.attestation_window_secs,
+            depeg_loss_bearer: match t.depeg_loss_bearer {
+                DepegLossBearer::Buyer => harvestlock_escrow::DepegLossBearer::Buyer,
+                DepegLossBearer::Cooperative => harvestlock_escrow::DepegLossBearer::Cooperative,
+                DepegLossBearer::Split(bps) => harvestlock_escrow::DepegLossBearer::Split(bps),
+            },
         }
     }
 

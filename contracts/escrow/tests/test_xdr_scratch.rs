@@ -106,6 +106,8 @@ fn test_generate_xdr_fixtures() {
         departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
         member_claim_window_secs: 0,
         kyb_attestor: None,
+        attestation_window_secs: 0,
+        depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
     };
 
     let args_with_oracle: [Val; 8] = [
@@ -264,6 +266,8 @@ fn test_generate_xdr_fixtures() {
         caller_bounty_bps: 0,
         draft_deadline: 0,
         kyb_attestor: None,
+        attestation_window_secs: 0,
+        depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
     };
     let scval_commitment = ScVal::try_from_val(
         &env,

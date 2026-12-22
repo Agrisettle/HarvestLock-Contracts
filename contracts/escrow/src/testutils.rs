@@ -50,8 +50,8 @@
 //! unification and there is no behavior worth changing in renaming them.
 
 use crate::{
-    CommitmentMeta, CommitmentTerms, DepartedMemberPolicy, EscrowContract, EscrowContractClient,
-    PayoutRung, Status,
+    CommitmentMeta, CommitmentTerms, DepartedMemberPolicy, DepegLossBearer, EscrowContract,
+    EscrowContractClient, PayoutRung, Status,
 };
 use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuthInvoke, StellarAssetIssuer};
 use soroban_sdk::{
@@ -118,6 +118,8 @@ pub struct Terms {
     pub departed_member_policy: DepartedMemberPolicy,
     pub member_claim_window_secs: u64,
     pub kyb_attestor: Option<Address>,
+    pub attestation_window_secs: u64,
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 impl Default for Terms {
@@ -140,6 +142,8 @@ impl Default for Terms {
             departed_member_policy: DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: DepegLossBearer::Cooperative,
         }
     }
 }
@@ -221,6 +225,18 @@ impl Terms {
         self.kyb_attestor = Some(attestor);
         self
     }
+
+    /// Optional bounded attestation window after `delivery_deadline` (#416).
+    pub fn attestation_window_secs(mut self, attestation_window_secs: u64) -> Self {
+        self.attestation_window_secs = attestation_window_secs;
+        self
+    }
+
+    /// Agreed depeg loss bearer (#418).
+    pub fn depeg_loss_bearer(mut self, depeg_loss_bearer: DepegLossBearer) -> Self {
+        self.depeg_loss_bearer = depeg_loss_bearer;
+        self
+    }
 }
 
 /// [`Terms`] as the single agreed-terms struct `initialize` takes (#270) —
@@ -245,6 +261,8 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         departed_member_policy: terms.departed_member_policy,
         member_claim_window_secs: terms.member_claim_window_secs,
         kyb_attestor: terms.kyb_attestor.clone(),
+        attestation_window_secs: terms.attestation_window_secs,
+        depeg_loss_bearer: terms.depeg_loss_bearer,
     }
 }
 

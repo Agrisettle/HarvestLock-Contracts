@@ -92,6 +92,8 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `peg_hold_entered` | `AAAADwAAABBwZWdfaG9sZF9lbnRlcmVk` |
 | `peg_hold_recovered` | `AAAADwAAABJwZWdfaG9sZF9yZWNvdmVyZWQAAA==` |
 | `depeg_loss_allocated` | `AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA==` |
+| `depeg_topup_required` | `AAAADwAAABRkZXBlZ190b3B1cF9yZXF1aXJlZA==` |
+| `depeg_topup_funded` | `AAAADwAAABJkZXBlZ190b3B1cF9mdW5kZWQ=` |
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
 | `allocation_recorded` | `AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA==` |
 | `allocation_root_set` | `AAAADwAAABNhbGxvY2F0aW9uX3Jvb3Rfc2V0AA==` |
@@ -202,7 +204,9 @@ indexed topic you want to narrow.
 | `depeg_breaker_configured` | `configure_depeg_breaker` | once in `Draft` (#417) |
 | `peg_hold_entered` | `check_peg` | when the commitment's one peg hold opens (#417) |
 | `peg_hold_recovered` | `check_peg` | when a fresh in-band quote closes the open hold (#417) |
-| `depeg_loss_allocated` | `settle` | when a peg hold ran out off-peg and the loss-allocation rule moved the payout (#417) |
+| `depeg_loss_allocated` | `settle` | when a peg hold ran out off-peg and the loss-allocation rule moved the payout (#417, #418) |
+| `depeg_topup_required` | `check_peg`, `fund_depeg_topup` | when the buyer's share of a depeg loss exceeds the escrow balance and a buyer top-up window opens (#418) |
+| `depeg_topup_funded` | `fund_depeg_topup` | after the buyer funds the depeg top-up (#418) |
 
 `initialize` emits `commitment_created` (carrying `CommitmentMeta`, #456) and
 deliberately emits no `status_changed`: a commitment created in `Draft` is an
@@ -667,11 +671,31 @@ pinned in `contracts/escrow/events.snapshot`; costs are in
 - Topics: `[symbol("depeg_loss_allocated")]`
 - Data: `{ price: i128, unadjusted: i128, adjusted: i128 }`
 - Emitted by `settle` when the hold ran out with the token still off its peg
-  and the agreed loss-allocation rule was applied (#417). `unadjusted` is the
-  cooperative's token payment before the rule, `adjusted` after it; the
-  difference came out of (or went back to) the buyer's refund in the
-  companion `payout` events.
+  and the agreed `CommitmentTerms::depeg_loss_bearer` rule was applied (#417,
+  #418). `unadjusted` is the cooperative's face-value token payment before the
+  rule, `adjusted` after it; the difference came out of (or went back to) the
+  buyer's refund in the companion `payout` events, or was funded through the
+  buyer top-up window.
 - RPC filter (all): `topics: [["AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA=="]]`
+
+### `depeg_topup_required`
+
+- Topics: `[symbol("depeg_topup_required")]`
+- Data: `{ amount: i128, deadline: u64 }`
+- Emitted by `check_peg` (after the one peg hold expires off-peg) or
+  `fund_depeg_topup` (on demand) when the buyer's share of the depeg
+  difference pushes the cooperative's adjusted entitlement above the escrow
+  balance (#418). `deadline` is the inclusive `fund_depeg_topup` deadline
+  (`opened_at + remainder_window_secs`).
+- RPC filter (all): `topics: [["AAAADwAAABRkZXBlZ190b3B1cF9yZXF1aXJlZA=="]]`
+
+### `depeg_topup_funded`
+
+- Topics: `[symbol("depeg_topup_funded")]`
+- Data: `{ from: Address, amount: i128 }`
+- Emitted by `fund_depeg_topup` after the buyer transfers the top-up into
+  escrow (#418). `settle` can then pay the cooperative's adjusted entitlement.
+- RPC filter (all): `topics: [["AAAADwAAABJkZXBlZ190b3B1cF9mdW5kZWQ="]]`
 
 ---
 

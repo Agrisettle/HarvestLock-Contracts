@@ -65,93 +65,96 @@ Each method entry has the following fields:
 | 27 | `escalate_dispute` | `none` | `Result<(), Error>` |
 | 28 | `expire_delivery_window` | `none` | `Result<(), Error>` |
 | 29 | `expire_delivery_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 30 | `expire_dispute_window` | `none` | `Result<(), Error>` |
-| 31 | `expire_draft` | `none` | `Result<(), Error>` |
-| 32 | `expire_floor_topup_window` | `caller: Option<Address>` | `Result<(), Error>` |
-| 33 | `expire_fx_shortfall_window` | `none` | `Result<(), Error>` |
-| 34 | `expire_fx_shortfall_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 35 | `expire_remainder_window` | `none` | `Result<(), Error>` |
-| 36 | `expire_remainder_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 37 | `extend_delivery_deadline` | `new_deadline: u64` | `Result<(), Error>` |
-| 38 | `flag_dispute` | `flagger: Address, reason_code: Option<u32>, evidence_hash: Option<BytesN<32>>` | `Result<(), Error>` |
-| 39 | `flag_dispute_with_reason` | `flagger: Address, reason: DisputeReason` | `Result<(), Error>` |
-| 40 | `forfeit_arbiter_bond` | `none` | `Result<(), Error>` |
-| 41 | `fund_arbiter_fee` | `payer: Address` | `Result<(), Error>` |
-| 42 | `fund_floor_topup` | `none` | `Result<(), Error>` |
-| 43 | `fund_fx_shortfall` | `none` | `Result<(), Error>` |
-| 44 | `fund_remainder` | `none` | `Result<(), Error>` |
-| 45 | `get_allocation` | `none` | `Result<Vec<AllocationMember>, Error>` |
-| 46 | `get_allocation_root` | `none` | `Result<Option<AllocationCommitment>, Error>` |
-| 47 | `get_allocation_version` | `none` | `Result<u32, Error>` |
-| 48 | `get_arbiter_config` | `none` | `Result<Option<ArbiterConfig>, Error>` |
-| 49 | `get_arbitration_state` | `none` | `Result<ArbitrationState, Error>` |
-| 50 | `get_commitment` | `none` | `Result<Commitment, Error>` |
-| 51 | `get_commitment_view` | `none` | `Result<CommitmentView, Error>` |
-| 52 | `get_cover` | `none` | `Option<Address>` |
-| 53 | `get_departed_members` | `none` | `Result<Vec<DepartedMember>, Error>` |
-| 54 | `get_depeg_config` | `none` | `Result<Option<DepegConfig>, Error>` |
-| 55 | `get_dispute_context` | `none` | `Result<Option<DisputeContext>, Error>` |
-| 56 | `get_dispute_evidence` | `none` | `Result<Vec<DisputeEvidence>, Error>` |
-| 57 | `get_escalation_config` | `none` | `Result<Option<EscalationConfig>, Error>` |
-| 58 | `get_fx_health` | `none` | `Result<FxHealth, Error>` |
-| 59 | `get_member_entitlement` | `member_hash: BytesN<32>` | `Result<MemberEntitlement, Error>` |
-| 60 | `get_member_pool` | `none` | `Result<Option<MemberPool>, Error>` |
-| 61 | `get_member_registry` | `none` | `Result<Option<Address>, Error>` |
-| 62 | `get_member_wallet` | `member_hash: BytesN<32>` | `Option<MemberWallet>` |
-| 63 | `get_metadata` | `none` | `Result<CommitmentMeta, Error>` |
-| 64 | `get_oracle_config` | `none` | `Result<Option<OracleConfig>, Error>` |
-| 65 | `get_panel_config` | `none` | `Result<Option<PanelConfig>, Error>` |
-| 66 | `get_panel_state` | `none` | `Result<Option<PanelState>, Error>` |
-| 67 | `get_peg_hold` | `none` | `Result<Option<PegHold>, Error>` |
-| 68 | `get_previous_escrow` | `none` | `Result<Option<Address>, Error>` |
-| 69 | `get_price_index_base` | `none` | `Result<Option<i128>, Error>` |
-| 70 | `get_price_index_config` | `none` | `Result<Option<PriceIndexConfig>, Error>` |
-| 71 | `get_receivable` | `none` | `Result<Option<ReceivableAssignment>, Error>` |
-| 72 | `get_receivable_view` | `none` | `Result<Receivable, Error>` |
-| 73 | `get_status` | `none` | `Result<Status, Error>` |
-| 74 | `get_token_authorization` | `none` | `Result<TokenAuthorization, Error>` |
-| 75 | `get_unwind_terms` | `none` | `Result<Option<UnwindTerms>, Error>` |
-| 76 | `get_yield_config` | `none` | `Result<Option<YieldConfig>, Error>` |
-| 77 | `get_yield_state` | `none` | `Result<YieldState, Error>` |
-| 78 | `has_claimed` | `member_hash: BytesN<32>` | `bool` |
-| 79 | `initialize` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>` | `Result<(), Error>` |
-| 80 | `initialize_rollover` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>` | `Result<(), Error>` |
-| 81 | `is_buyer_approved` | `candidate: Address` | `bool` |
-| 82 | `lock` | `none` | `Result<(), Error>` |
-| 83 | `mark_checkpoint` | `none` | `Result<(), Error>` |
-| 84 | `mark_member_departed` | `member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>` | `Result<(), Error>` |
-| 85 | `oracle_rate` | `none` | `Result<OracleRate, Error>` |
-| 86 | `push_shares` | `entries: Vec<MemberShare>` | `Result<u32, Error>` |
-| 87 | `quote_share` | `share_bps: u32` | `Result<i128, Error>` |
-| 88 | `ready_for_delivery` | `none` | `Result<(), Error>` |
-| 89 | `reassign_buyer` | `new_buyer: Address` | `Result<(), Error>` |
-| 90 | `reassign_operator` | `new_operator: Address` | `Result<(), Error>` |
-| 91 | `reclaim_advance` | `tranche: u32` | `Result<(), Error>` |
-| 92 | `reclaim_advance_1` | `none` | `Result<(), Error>` |
-| 93 | `reclaim_advance_2` | `none` | `Result<(), Error>` |
-| 94 | `reclaim_on_nondelivery` | `none` | `Result<(), Error>` |
-| 95 | `refresh_fx_quote_status` | `none` | `Result<(), Error>` |
-| 96 | `release_advance_1` | `none` | `Result<(), Error>` |
-| 97 | `release_advance_2` | `none` | `Result<(), Error>` |
-| 98 | `release_members` | `offset: u32, limit: u32` | `Result<u32, Error>` |
-| 99 | `replace_oracle_config` | `new_config: OracleConfig` | `Result<(), Error>` |
-| 100 | `resolve_dispute` | `none` | `Result<(), Error>` |
-| 101 | `resolve_dispute_split` | `cooperative_bps: u32` | `Result<(), Error>` |
-| 102 | `resolve_fx_shortfall` | `none` | `Result<(), Error>` |
-| 103 | `retry_withdrawal` | `none` | `Result<(), Error>` |
-| 104 | `reveal_panel_vote` | `arbiter: Address, vote: PanelVote, salt: BytesN<32>` | `Result<(), Error>` |
-| 105 | `revoke_receivable` | `none` | `Result<(), Error>` |
-| 106 | `set_allocation` | `members: Vec<AllocationMember>` | `Result<(), Error>` |
-| 107 | `set_allocation_root` | `root: BytesN<32>` | `Result<(), Error>` |
-| 108 | `set_buyer_approval` | `candidate: Address, approved: bool` | `Result<(), Error>` |
-| 109 | `set_cover` | `cover: Option<Address>` | `Result<(), Error>` |
-| 110 | `set_member_registry` | `registry: Address` | `Result<(), Error>` |
-| 111 | `settle` | `none` | `Result<(), Error>` |
-| 112 | `settle_with_options` | `payout_asset: Option<Address>, max_slippage_bps: Option<u32>` | `Result<(), Error>` |
-| 113 | `sweep_member_pool` | `none` | `Result<i128, Error>` |
-| 114 | `sweep_unclaimed_member_shares` | `limit: u32` | `Result<i128, Error>` |
-| 115 | `tally_panel` | `none` | `Result<(), Error>` |
-| 116 | `transfer_buyer` | `new_buyer: Address` | `Result<(), Error>` |
+| 30 | `expire_depeg_topup_window` | `none` | `Result<(), Error>` |
+| 31 | `expire_dispute_window` | `none` | `Result<(), Error>` |
+| 32 | `expire_draft` | `none` | `Result<(), Error>` |
+| 33 | `expire_floor_topup_window` | `caller: Option<Address>` | `Result<(), Error>` |
+| 34 | `expire_fx_shortfall_window` | `none` | `Result<(), Error>` |
+| 35 | `expire_fx_shortfall_with_bounty` | `caller: Address` | `Result<(), Error>` |
+| 36 | `expire_remainder_window` | `none` | `Result<(), Error>` |
+| 37 | `expire_remainder_with_bounty` | `caller: Address` | `Result<(), Error>` |
+| 38 | `extend_delivery_deadline` | `new_deadline: u64` | `Result<(), Error>` |
+| 39 | `flag_dispute` | `flagger: Address, reason_code: Option<u32>, evidence_hash: Option<BytesN<32>>` | `Result<(), Error>` |
+| 40 | `flag_dispute_with_reason` | `flagger: Address, reason: DisputeReason` | `Result<(), Error>` |
+| 41 | `forfeit_arbiter_bond` | `none` | `Result<(), Error>` |
+| 42 | `fund_arbiter_fee` | `payer: Address` | `Result<(), Error>` |
+| 43 | `fund_depeg_topup` | `none` | `Result<(), Error>` |
+| 44 | `fund_floor_topup` | `none` | `Result<(), Error>` |
+| 45 | `fund_fx_shortfall` | `none` | `Result<(), Error>` |
+| 46 | `fund_remainder` | `none` | `Result<(), Error>` |
+| 47 | `get_allocation` | `none` | `Result<Vec<AllocationMember>, Error>` |
+| 48 | `get_allocation_root` | `none` | `Result<Option<AllocationCommitment>, Error>` |
+| 49 | `get_allocation_version` | `none` | `Result<u32, Error>` |
+| 50 | `get_arbiter_config` | `none` | `Result<Option<ArbiterConfig>, Error>` |
+| 51 | `get_arbitration_state` | `none` | `Result<ArbitrationState, Error>` |
+| 52 | `get_commitment` | `none` | `Result<Commitment, Error>` |
+| 53 | `get_commitment_view` | `none` | `Result<CommitmentView, Error>` |
+| 54 | `get_cover` | `none` | `Option<Address>` |
+| 55 | `get_departed_members` | `none` | `Result<Vec<DepartedMember>, Error>` |
+| 56 | `get_depeg_config` | `none` | `Result<Option<DepegConfig>, Error>` |
+| 57 | `get_depeg_topup` | `none` | `Result<Option<DepegTopUp>, Error>` |
+| 58 | `get_dispute_context` | `none` | `Result<Option<DisputeContext>, Error>` |
+| 59 | `get_dispute_evidence` | `none` | `Result<Vec<DisputeEvidence>, Error>` |
+| 60 | `get_escalation_config` | `none` | `Result<Option<EscalationConfig>, Error>` |
+| 61 | `get_fx_health` | `none` | `Result<FxHealth, Error>` |
+| 62 | `get_member_entitlement` | `member_hash: BytesN<32>` | `Result<MemberEntitlement, Error>` |
+| 63 | `get_member_pool` | `none` | `Result<Option<MemberPool>, Error>` |
+| 64 | `get_member_registry` | `none` | `Result<Option<Address>, Error>` |
+| 65 | `get_member_wallet` | `member_hash: BytesN<32>` | `Option<MemberWallet>` |
+| 66 | `get_metadata` | `none` | `Result<CommitmentMeta, Error>` |
+| 67 | `get_oracle_config` | `none` | `Result<Option<OracleConfig>, Error>` |
+| 68 | `get_panel_config` | `none` | `Result<Option<PanelConfig>, Error>` |
+| 69 | `get_panel_state` | `none` | `Result<Option<PanelState>, Error>` |
+| 70 | `get_peg_hold` | `none` | `Result<Option<PegHold>, Error>` |
+| 71 | `get_previous_escrow` | `none` | `Result<Option<Address>, Error>` |
+| 72 | `get_price_index_base` | `none` | `Result<Option<i128>, Error>` |
+| 73 | `get_price_index_config` | `none` | `Result<Option<PriceIndexConfig>, Error>` |
+| 74 | `get_receivable` | `none` | `Result<Option<ReceivableAssignment>, Error>` |
+| 75 | `get_receivable_view` | `none` | `Result<Receivable, Error>` |
+| 76 | `get_status` | `none` | `Result<Status, Error>` |
+| 77 | `get_token_authorization` | `none` | `Result<TokenAuthorization, Error>` |
+| 78 | `get_unwind_terms` | `none` | `Result<Option<UnwindTerms>, Error>` |
+| 79 | `get_yield_config` | `none` | `Result<Option<YieldConfig>, Error>` |
+| 80 | `get_yield_state` | `none` | `Result<YieldState, Error>` |
+| 81 | `has_claimed` | `member_hash: BytesN<32>` | `bool` |
+| 82 | `initialize` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>` | `Result<(), Error>` |
+| 83 | `initialize_rollover` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>` | `Result<(), Error>` |
+| 84 | `is_buyer_approved` | `candidate: Address` | `bool` |
+| 85 | `lock` | `none` | `Result<(), Error>` |
+| 86 | `mark_checkpoint` | `none` | `Result<(), Error>` |
+| 87 | `mark_member_departed` | `member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>` | `Result<(), Error>` |
+| 88 | `oracle_rate` | `none` | `Result<OracleRate, Error>` |
+| 89 | `push_shares` | `entries: Vec<MemberShare>` | `Result<u32, Error>` |
+| 90 | `quote_share` | `share_bps: u32` | `Result<i128, Error>` |
+| 91 | `ready_for_delivery` | `none` | `Result<(), Error>` |
+| 92 | `reassign_buyer` | `new_buyer: Address` | `Result<(), Error>` |
+| 93 | `reassign_operator` | `new_operator: Address` | `Result<(), Error>` |
+| 94 | `reclaim_advance` | `tranche: u32` | `Result<(), Error>` |
+| 95 | `reclaim_advance_1` | `none` | `Result<(), Error>` |
+| 96 | `reclaim_advance_2` | `none` | `Result<(), Error>` |
+| 97 | `reclaim_on_nondelivery` | `none` | `Result<(), Error>` |
+| 98 | `refresh_fx_quote_status` | `none` | `Result<(), Error>` |
+| 99 | `release_advance_1` | `none` | `Result<(), Error>` |
+| 100 | `release_advance_2` | `none` | `Result<(), Error>` |
+| 101 | `release_members` | `offset: u32, limit: u32` | `Result<u32, Error>` |
+| 102 | `replace_oracle_config` | `new_config: OracleConfig` | `Result<(), Error>` |
+| 103 | `resolve_dispute` | `none` | `Result<(), Error>` |
+| 104 | `resolve_dispute_split` | `cooperative_bps: u32` | `Result<(), Error>` |
+| 105 | `resolve_fx_shortfall` | `none` | `Result<(), Error>` |
+| 106 | `retry_withdrawal` | `none` | `Result<(), Error>` |
+| 107 | `reveal_panel_vote` | `arbiter: Address, vote: PanelVote, salt: BytesN<32>` | `Result<(), Error>` |
+| 108 | `revoke_receivable` | `none` | `Result<(), Error>` |
+| 109 | `set_allocation` | `members: Vec<AllocationMember>` | `Result<(), Error>` |
+| 110 | `set_allocation_root` | `root: BytesN<32>` | `Result<(), Error>` |
+| 111 | `set_buyer_approval` | `candidate: Address, approved: bool` | `Result<(), Error>` |
+| 112 | `set_cover` | `cover: Option<Address>` | `Result<(), Error>` |
+| 113 | `set_member_registry` | `registry: Address` | `Result<(), Error>` |
+| 114 | `settle` | `none` | `Result<(), Error>` |
+| 115 | `settle_with_options` | `payout_asset: Option<Address>, max_slippage_bps: Option<u32>` | `Result<(), Error>` |
+| 116 | `sweep_member_pool` | `none` | `Result<i128, Error>` |
+| 117 | `sweep_unclaimed_member_shares` | `limit: u32` | `Result<i128, Error>` |
+| 118 | `tally_panel` | `none` | `Result<(), Error>` |
+| 119 | `transfer_buyer` | `new_buyer: Address` | `Result<(), Error>` |
 
 ### Events
 
@@ -174,6 +177,8 @@ Each method entry has the following fields:
 | `DeliveryConfirmed` | `delivery_confirmed` | `grade_index: u32 (topic), delivered_quantity: u32 (data), settlement_bps: u32 (data)` | map |
 | `DepegBreakerConfigured` | `depeg_breaker_configured` | `oracle_contract: Address (data), peg_price: i128 (data), depeg_threshold_bps: u32 (data), max_hold_secs: u64 (data), buyer_loss_share_bps: u32 (data)` | map |
 | `DepegLossAllocated` | `depeg_loss_allocated` | `price: i128 (data), unadjusted: i128 (data), adjusted: i128 (data)` | map |
+| `DepegTopupFunded` | `depeg_topup_funded` | `from: Address (data), amount: i128 (data)` | map |
+| `DepegTopupRequired` | `depeg_topup_required` | `amount: i128 (data), deadline: u64 (data)` | map |
 | `DisputeEnded` | `dispute_ended` | `outcome: DisputeOutcome (topic), restored: Status (data)` | map |
 | `DisputeEscalated` | `dispute_escalated` | `arbiter: Address (topic), reason: DisputeReason (topic), escalated_at: u64 (data)` | map |
 | `DisputeFlagged` | `dispute_flagged` | `flagger: Address (topic), pre_status: Status (data), deadline: u64 (data), reason_code: Option<u32> (data)` | map |
@@ -372,6 +377,11 @@ Each method entry has the following fields:
 | 146 | `KybAttestationExpired` |
 | 147 | `EscrowTokenUnauthorized` |
 | 148 | `RecipientTokenUnauthorized` |
+| 149 | `DepegTopupUnfunded` |
+| 150 | `NoDepegTopup` |
+| 151 | `DepegTopupAlreadyFunded` |
+| 152 | `DepegTopupWindowPassed` |
+| 153 | `DepegTopupWindowNotPassed` |
 
 <!-- END GENERATED: interface tables -->
 
@@ -420,6 +430,8 @@ document all use the same field names:
 | `floor_price_per_unit` | `i128` | minimum guaranteed payout per delivered unit in settlement-token units regardless of grade (#451); `0` = disabled, must be in `0..=total_amount` |
 | `caller_bounty_bps` | `u32` | caller bounty in basis points paid out of swept balances on permissionless terminal expiry calls (#453); `0` = disabled, capped at `MAX_CALLER_BOUNTY_BPS` (`100`) |
 | `draft_expiry_secs` | `u64` | optional lifetime in seconds for an unlocked `Draft` commitment (#454); `0` = no expiry |
+| `attestation_window_secs` | `u64` | optional bounded attestation window in seconds measured from `delivery_deadline` (#416); `confirm_delivery` is accepted through `delivery_deadline + attestation_window_secs`, after which it returns `DeliveryDeadlinePassed` and only the non-delivery path remains; `0` = disabled (historical boundary at `delivery_deadline`) |
+| `depeg_loss_bearer` | `DepegLossBearer` | who absorbs the difference between the cooperative's face-value token payment and its reference-asset entitlement when a peg hold expires off-peg (#418): `Cooperative` (default), `Buyer`, or `Split(bps)` where `bps` is the buyer's share (`0..=10_000`) |
 
 Before #270 these eight terms were positional arguments. Three adjacent
 `u64` windows and two adjacent `u32` bps values meant a swap type-checked and
@@ -801,7 +813,7 @@ All six fields may be absent on input, which means single source and last price.
 }
 ```
 
-*ReadyForDelivery → Delivered. Warehouse-operator-attested delivery confirmation. Applies the PRD §7 shortfall/grade adjustment schedule.*
+*ReadyForDelivery → Delivered. Warehouse-operator-attested delivery confirmation. Applies the PRD §7 shortfall/grade adjustment schedule. Accepted only while `now <= delivery_deadline + attestation_window_secs` (`0` = `delivery_deadline` itself, #416); strictly after the cutoff it returns `DeliveryDeadlinePassed` and only the non-delivery path remains.*
 
 ### 22. `settle`
 
@@ -810,13 +822,13 @@ All six fields may be absent on input, which means single source and last price.
   "name": "settle",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "DepegTopupUnfunded", "PegHoldActive", "DepegDetected", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
   "state_transition": { "from": "Delivered", "to": "Settled" },
   "auth_requirement": "permissionless"
 }
 ```
 
-*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded. With a depeg circuit breaker agreed (#417), `settle` also reads the settlement token's price: off-peg with no hold yet returns `DepegDetected` (call `check_peg`), an unreadable feed returns the oracle error, an open hold returns `PegHoldActive`, and once the hold has run out with the token still off-peg the agreed loss-allocation rule moves part of the payout between the two legs (emitting `DepegLossAllocated`).*
+*Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded. With a depeg circuit breaker agreed (#417), `settle` also reads the settlement token's price: off-peg with no hold yet returns `DepegDetected` (call `check_peg`), an unreadable feed returns the oracle error, an open hold returns `PegHoldActive`, and once the hold has run out with the token still off-peg the cooperative's entitlement is recomputed in the reference asset and settled with the agreed `depeg_loss_bearer` absorbing the difference (#418, emitting `DepegLossAllocated`). If the buyer's share exceeds the escrow balance, `settle` returns `DepegTopupUnfunded` until the buyer funds the window opened by `check_peg`/`fund_depeg_topup`.*
 
 ### 23. `resolve_fx_shortfall`
 
@@ -1838,7 +1850,7 @@ The branch-by-branch walkthrough and worked numbers are in
     { "name": "max_slippage_bps", "type": "Option<u32>" }
   ],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "InvalidSlippageBps", "SwapNotConfigured"],
+  "errors": ["InvalidState", "TrancheUnresolved", "FxNotResolved", "FxShortfallUnfunded", "FloorTopupUnfunded", "DepegTopupUnfunded", "InvalidSlippageBps", "SwapNotConfigured"],
   "state_transition": { "from": "Delivered", "to": "Settled" },
   "auth_requirement": "permissionless"
 }
@@ -2026,7 +2038,7 @@ The branch-by-branch walkthrough and worked numbers are in
 }
 ```
 
-*One-time, `Draft`-only agreement of the depeg circuit breaker (#417, PRD §16.3): the oracle feed for the settlement token (exactly one of `price_asset` / `stellar_asset`), `peg_price`, `depeg_threshold_bps` (`1..=10_000`), `max_hold_secs` (`1..=MAX_PEG_HOLD_SECS`) and the loss-allocation rule `buyer_loss_share_bps` (`0..=10_000`). Requires buyer and cooperative auth. Emits `DepegBreakerConfigured`. See `docs/fx.md` §"Depeg circuit breaker".*
+*One-time, `Draft`-only agreement of the depeg circuit breaker (#417, PRD §16.3): the oracle feed for the settlement token (exactly one of `price_asset` / `stellar_asset`), `peg_price`, `depeg_threshold_bps` (`1..=10_000`) and `max_hold_secs` (`1..=MAX_PEG_HOLD_SECS`). `buyer_loss_share_bps` (`0..=10_000`) is retained for ABI compatibility and range-checked, but settlement uses `CommitmentTerms::depeg_loss_bearer` (#418) instead. Requires buyer and cooperative auth. Emits `DepegBreakerConfigured`. See `docs/fx.md` §"Depeg circuit breaker".*
 
 ### 93. `get_depeg_config`
 
@@ -2071,7 +2083,7 @@ The branch-by-branch walkthrough and worked numbers are in
 }
 ```
 
-*Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds.*
+*Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. Once the hold has expired with the token still off-peg, it also recomputes the depeg loss allocation and opens a buyer top-up window if the escrow balance cannot cover the cooperative's adjusted entitlement (#418, emitting `DepegTopupRequired`); a fresh in-band quote clears an unfunded top-up. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds itself.*
 
 ### 96. `set_allocation_root`
 
@@ -2427,14 +2439,59 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view of the escrow address's authorization state on its settlement token (#494): `TokenAuthorization { token, available, escrow_authorized }`. `available` is false for non-SAC tokens without `authorized`, in which case `escrow_authorized` is true by convention.*
 
+### 117. `get_depeg_topup`
+
+```json
+{
+  "name": "get_depeg_topup",
+  "args": [],
+  "returns": "Result<Option<DepegTopUp>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view of the buyer's depeg top-up window (#418), if `check_peg` or `fund_depeg_topup` opened one: `{ price, unadjusted, adjusted, amount, deadline, funded }`.*
+
+### 118. `fund_depeg_topup`
+
+```json
+{
+  "name": "fund_depeg_topup",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "EscrowTokenUnauthorized", "InvalidWindow", "DepegDetected", "PegHoldActive", "NoDepegTopup", "DepegTopupAlreadyFunded", "DepegTopupWindowPassed", "OracleUnavailable", "OraclePriceUnavailable", "OraclePriceInvalid", "OracleTimestampInFuture", "OracleStale"],
+  "state_transition": null,
+  "auth_requirement": "buyer"
+}
+```
+
+*Buyer funds the depeg top-up (#418). Requires buyer auth; deadline-inclusive (`now <= deadline`). If `check_peg` did not open a window yet, computes the quote on demand after the hold expires and opens it (`DepegTopupRequired`). Transfers `amount` into escrow and emits `DepegTopupFunded`; afterwards `settle` pays the adjusted cooperative entitlement.*
+
+### 119. `expire_depeg_topup_window`
+
+```json
+{
+  "name": "expire_depeg_topup_window",
+  "args": [],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "RecipientTokenUnauthorized", "NoDepegTopup", "DepegTopupAlreadyFunded", "DepegTopupWindowNotPassed"],
+  "state_transition": { "from": "Delivered", "to": "Defaulted" },
+  "auth_requirement": "permissionless"
+}
+```
+
+*Permissionless buyer-default expiry when a depeg top-up goes unfunded strictly past `depeg_topup_deadline` (#418). Sweeps the escrow balance to the cooperative and transitions `Delivered -> Defaulted`.*
+
 ## Summary
 
-| Total Methods | 116 public methods |
+| Total Methods | 119 public methods |
 |---|---|
-| Auth-gated | 54 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
-| Permissionless | 62 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 31 methods declare a `state_transition`, 34 are read-only views |
-| Error variants | 143 distinct `Error` variants across all methods |
+| Auth-gated | 55 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 64 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 32 methods declare a `state_transition`, 34 are read-only views |
+| Error variants | 149 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

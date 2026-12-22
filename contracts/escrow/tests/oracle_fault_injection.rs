@@ -79,8 +79,8 @@ mod common;
 use common::{world, World};
 use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    panel_commitment, CommitmentTerms, DataKey, DepegConfig, DepegLossAllocated, Error,
-    EscalationConfig, EscrowContract, EscrowContractClient, FallbackRate, FallbackRateUsed,
+    panel_commitment, CommitmentTerms, DataKey, DepegConfig, DepegLossAllocated, DepegLossBearer,
+    Error, EscalationConfig, EscrowContract, EscrowContractClient, FallbackRate, FallbackRateUsed,
     OracleConfig, PanelConfig, PanelVote, PegHold, PegHoldEntered, PegHoldRecovered, RouterConfig,
     RulingOutcome, Status, SwapExecuted, SwapFellBackToToken, FX_COLLAR_BPS,
     FX_FALLBACK_GRACE_SECS, MAX_PEG_HOLD_SECS,
@@ -546,6 +546,8 @@ fn build_with_collar(
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -1656,8 +1658,20 @@ fn peg_world(buyer_loss_share_bps: u32) -> PegWorld {
 }
 
 /// [`peg_world`] with extra `Draft` configuration.
+fn bearer_for(buyer_loss_share_bps: u32) -> DepegLossBearer {
+    match buyer_loss_share_bps {
+        0 => DepegLossBearer::Cooperative,
+        10_000 => DepegLossBearer::Buyer,
+        bps => DepegLossBearer::Split(bps),
+    }
+}
+
 fn peg_world_with(buyer_loss_share_bps: u32, configure: impl FnOnce(&World)) -> PegWorld {
-    let w = common::world(1_500, 1_500);
+    let w = common::world_with_terms(
+        common::Terms::default()
+            .advances(1_500, 1_500)
+            .depeg_loss_bearer(bearer_for(buyer_loss_share_bps)),
+    );
     configure(&w);
     let id = w.env.register(faulty_oracle::FaultyOracle, ());
     let peg_oracle = faulty_oracle::FaultyOracleClient::new(&w.env, &id);
@@ -1915,15 +1929,21 @@ fn prolonged_depeg_loss_allocation_covers_both_extremes_and_never_exceeds_the_re
     p.w.contract.settle();
     assert_eq!(coop_received(&p), 210_526);
 
-    // A near-total collapse cannot pay out more than is escrowed.
+    // A near-total collapse puts a top-up larger than escrow on the buyer:
+    // `settle` refuses instead of silently moving the loss onto the
+    // cooperative (#418), leaving the escrow untouched until it is funded or
+    // the window is defaulted.
     let p = peg_world(10_000);
     p.quote(1);
     p.w.contract.check_peg();
     p.w.set_time(HOLD + 1);
     p.quote(1);
-    p.w.contract.settle();
-    assert_eq!(coop_received(&p), REMAINDER);
-    assert_eq!(p.w.token.balance(&p.w.contract.address), 0);
+    assert_eq!(
+        p.w.contract.try_settle(),
+        Err(Ok(Error::DepegTopupUnfunded))
+    );
+    assert_eq!(p.w.status(), Status::Delivered);
+    assert_eq!(p.w.token.balance(&p.w.contract.address), REMAINDER);
 }
 
 #[test]

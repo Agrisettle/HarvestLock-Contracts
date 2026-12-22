@@ -518,3 +518,120 @@ fn every_instant_around_the_claim_deadline_belongs_to_exactly_one_side() {
         );
     }
 }
+
+
+// ---------- #416: bounded attestation window ----------
+//
+// `attestation_window_secs` is measured from `delivery_deadline`. Unset (0)
+// keeps the historical cutoff at the deadline itself. When set, the final
+// second the warehouse operator may confirm delivery is
+// `delivery_deadline + attestation_window_secs`; one tick later only the
+// non-delivery path remains and the buyer's forfeiture is exclusive.
+
+fn attestation_window_world(window: u64) -> common::World {
+    let w = common::world_with_terms(
+        common::Terms::default()
+            .advances(1_500, 1_500)
+            .attestation_window_secs(window),
+    );
+    w.contract.lock();
+    common::advance_to_remainder_funded(&w);
+    w
+}
+
+fn assert_state_untouched(w: &common::World) {
+    assert_eq!(w.status(), Status::ReadyForDelivery);
+    let c = w.contract.get_commitment();
+    assert!(c.remainder_funded);
+    assert_eq!(c.delivered_quantity, 0);
+    assert_eq!(c.settlement_bps, 0);
+}
+
+#[test]
+fn attestation_window_unset_keeps_the_delivery_deadline_boundary() {
+    let w = attestation_window_world(0);
+    let deadline = w.contract.get_commitment().delivery_deadline;
+
+    w.set_time(deadline);
+    w.contract
+        .confirm_delivery(&common::CONTRACTED_QUANTITY, &common::FULL_PRICE_GRADE);
+    assert_eq!(w.status(), Status::Delivered);
+
+    let w2 = attestation_window_world(0);
+    let deadline2 = w2.contract.get_commitment().delivery_deadline;
+    w2.set_time(deadline2 + 1);
+    assert_eq!(
+        w2.contract
+            .try_confirm_delivery(&common::CONTRACTED_QUANTITY, &common::FULL_PRICE_GRADE),
+        Err(Ok(Error::DeliveryDeadlinePassed))
+    );
+    assert_eq!(w2.status(), Status::ReadyForDelivery);
+}
+
+#[test]
+fn attestation_window_extends_confirmation_through_its_exact_final_second() {
+    let w = attestation_window_world(3_600);
+    let deadline = w.contract.get_commitment().delivery_deadline;
+    let final_second = deadline + 3_600;
+
+    // Still legal strictly after the delivery deadline but inside the window.
+    w.set_time(deadline + 1);
+    w.contract
+        .confirm_delivery(&common::CONTRACTED_QUANTITY, &common::FULL_PRICE_GRADE);
+    assert_eq!(w.status(), Status::Delivered);
+
+    let edge = attestation_window_world(3_600);
+    let edge_deadline = edge.contract.get_commitment().delivery_deadline;
+    edge.set_time(edge_deadline + 3_600);
+    edge.contract
+        .confirm_delivery(&common::CONTRACTED_QUANTITY, &common::FULL_PRICE_GRADE);
+    assert_eq!(edge.status(), Status::Delivered);
+
+    let late = attestation_window_world(3_600);
+    let late_deadline = late.contract.get_commitment().delivery_deadline;
+    late.set_time(late_deadline + 3_600 + 1);
+    assert_eq!(
+        late.contract
+            .try_confirm_delivery(&common::CONTRACTED_QUANTITY, &common::FULL_PRICE_GRADE),
+        Err(Ok(Error::DeliveryDeadlinePassed))
+    );
+    assert_state_untouched(&late);
+    assert_eq!(final_second, edge_deadline + 3_600);
+}
+
+#[test]
+fn after_the_attestation_window_only_non_delivery_remains() {
+    let w = attestation_window_world(3_600);
+    let deadline = w.contract.get_commitment().delivery_deadline;
+    w.set_time(deadline + 3_600 + 1);
+
+    assert_eq!(
+        w.contract
+            .try_confirm_delivery(&common::CONTRACTED_QUANTITY, &common::FULL_PRICE_GRADE),
+        Err(Ok(Error::DeliveryDeadlinePassed))
+    );
+    w.contract.reclaim_on_nondelivery();
+    assert_eq!(w.status(), Status::Forfeited);
+}
+
+#[test]
+fn extending_the_delivery_deadline_moves_the_attestation_window_with_it() {
+    let w = attestation_window_world(3_600);
+    let original = w.contract.get_commitment().delivery_deadline;
+    let extended = original + 86_400;
+    w.contract.extend_delivery_deadline(&extended);
+
+    w.set_time(extended + 3_600 + 1);
+    assert_eq!(
+        w.contract
+            .try_confirm_delivery(&common::CONTRACTED_QUANTITY, &common::FULL_PRICE_GRADE),
+        Err(Ok(Error::DeliveryDeadlinePassed))
+    );
+    let w2 = attestation_window_world(3_600);
+    let d2 = w2.contract.get_commitment().delivery_deadline;
+    w2.contract.extend_delivery_deadline(&(d2 + 86_400));
+    w2.set_time(d2 + 86_400 + 3_600);
+    w2.contract
+        .confirm_delivery(&common::CONTRACTED_QUANTITY, &common::FULL_PRICE_GRADE);
+    assert_eq!(w2.status(), Status::Delivered);
+}
