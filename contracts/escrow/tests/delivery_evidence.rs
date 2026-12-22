@@ -63,6 +63,17 @@ fn evidence_is_recorded_in_the_view_and_the_event() {
 
     w.contract
         .confirm_delivery_with_evidence(&CONTRACTED_QUANTITY, &1, &ev);
+    // `events().all()` holds only the last invocation's events, so check the
+    // event before any further call.
+    assert!(emitted(
+        &w,
+        DeliveryConfirmed {
+            grade_index: 1,
+            delivered_quantity: CONTRACTED_QUANTITY,
+            settlement_bps: 9_000,
+            evidence: Some(ev.clone()),
+        }
+    ));
 
     let view = w.contract.get_commitment_view();
     assert_eq!(view.schema_version, 6);
@@ -71,16 +82,7 @@ fn evidence_is_recorded_in_the_view_and_the_event() {
     assert_eq!(view.delivery.delivered_quantity, CONTRACTED_QUANTITY);
     assert_eq!(view.delivery.grade_index, 1);
     assert_eq!(view.delivery.settlement_bps, 9_000);
-    assert_eq!(view.delivery.evidence, EvidenceRecord::Recorded(ev.clone()));
-    assert!(emitted(
-        &w,
-        DeliveryConfirmed {
-            grade_index: 1,
-            delivered_quantity: CONTRACTED_QUANTITY,
-            settlement_bps: 9_000,
-            evidence: Some(ev),
-        }
-    ));
+    assert_eq!(view.delivery.evidence, EvidenceRecord::Recorded(ev));
 }
 
 #[test]
@@ -92,10 +94,6 @@ fn plain_confirm_records_no_evidence() {
     );
 
     w.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
-
-    let view = w.contract.get_commitment_view();
-    assert_eq!(view.status, Status::Delivered);
-    assert_eq!(view.delivery.evidence, EvidenceRecord::NotRecorded);
     assert!(emitted(
         &w,
         DeliveryConfirmed {
@@ -105,6 +103,10 @@ fn plain_confirm_records_no_evidence() {
             evidence: None,
         }
     ));
+
+    let view = w.contract.get_commitment_view();
+    assert_eq!(view.status, Status::Delivered);
+    assert_eq!(view.delivery.evidence, EvidenceRecord::NotRecorded);
 }
 
 #[test]
