@@ -1,0 +1,1 @@
+topics=[Symbol(commitment_deployed), Address, Address, Address] data=Map({Symbol(terms_hash): Bytes(32), Symbol(token): Address, Symbol(warehouse_operator): Address, Symbol(wasm_hash): Bytes(32)})
