@@ -8,6 +8,30 @@
       "returns": "Result<(), Error>"
     },
     {
+      "name": "accept_excess",
+      "args": [
+        {
+          "name": "excess_quantity",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "add_delivery_record",
+      "args": [
+        {
+          "name": "delivered_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "grade_index",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
       "name": "add_evidence",
       "args": [
         {
@@ -307,6 +331,21 @@
     {
       "name": "expire_draft",
       "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_excess_window",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_excess_with_bounty",
+      "args": [
+        {
+          "name": "caller",
+          "type": "Address"
+        }
+      ],
       "returns": "Result<(), Error>"
     },
     {
@@ -744,6 +783,20 @@
     {
       "name": "ready_for_delivery",
       "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reassess_grade",
+      "args": [
+        {
+          "name": "new_grade_index",
+          "type": "u32"
+        },
+        {
+          "name": "evidence_hash",
+          "type": "BytesN<32>"
+        }
+      ],
       "returns": "Result<(), Error>"
     },
     {
@@ -3059,6 +3112,30 @@
     {
       "name": "RecipientTokenUnauthorized",
       "code": 148
+    },
+    {
+      "name": "GradeIndexOutOfBounds",
+      "code": 149
+    },
+    {
+      "name": "ReassessmentWindowNotPassed",
+      "code": 150
+    },
+    {
+      "name": "ExcessAlreadyFunded",
+      "code": 151
+    },
+    {
+      "name": "ExcessWindowNotPassed",
+      "code": 152
+    },
+    {
+      "name": "DeliveryRecordLimitExceeded",
+      "code": 153
+    },
+    {
+      "name": "ContractedQuantityExceeded",
+      "code": 154
     }
   ],
   "types": {
@@ -3274,6 +3351,10 @@
       "kind": "struct",
       "fields": [
         {
+          "name": "accumulated_grade_bps",
+          "type": "i128"
+        },
+        {
           "name": "advance1_bps",
           "type": "u32"
         },
@@ -3304,6 +3385,10 @@
         {
           "name": "advance2_expired",
           "type": "bool"
+        },
+        {
+          "name": "bond",
+          "type": "i128"
         },
         {
           "name": "buyer",
@@ -3338,6 +3423,10 @@
           "type": "u64"
         },
         {
+          "name": "delivery_record_count",
+          "type": "u32"
+        },
+        {
           "name": "dispute_count",
           "type": "u32"
         },
@@ -3352,6 +3441,18 @@
         {
           "name": "draft_deadline",
           "type": "u64"
+        },
+        {
+          "name": "excess_funded",
+          "type": "bool"
+        },
+        {
+          "name": "excess_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "excess_unit_price",
+          "type": "i128"
         },
         {
           "name": "floor_price_per_unit",
@@ -3406,6 +3507,10 @@
           "type": "u32"
         },
         {
+          "name": "grade_loss_bearer",
+          "type": "u32"
+        },
+        {
           "name": "grade_price_bps",
           "type": "Vec<u32>"
         },
@@ -3448,6 +3553,10 @@
         {
           "name": "total_amount",
           "type": "i128"
+        },
+        {
+          "name": "total_delivered_quantity",
+          "type": "u32"
         },
         {
           "name": "warehouse_operator",

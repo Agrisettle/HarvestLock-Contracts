@@ -3,7 +3,7 @@ mod common;
 
 use common::{world, world_with_terms, Terms, World};
 use harvestlock_escrow::{Commitment, DataKey, Error, Status};
-use soroban_sdk::testutils::{Address as _, Ledger as _};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
 use soroban_sdk::{Address, BytesN};
 
 fn delivered_world(quantity: u32, caller_bounty_bps: u32) -> World {
@@ -23,6 +23,18 @@ fn store_commitment(w: &World, commitment: &Commitment) {
             .instance()
             .set(&DataKey::Commitment, commitment);
     });
+}
+
+/// True when the invocation that just ran emitted no event from the settlement
+/// token, i.e. moved no tokens. `events().all()` only holds the most recent
+/// invocation, so call this straight after the call under test.
+fn no_token_events(w: &World) -> bool {
+    w.env
+        .events()
+        .all()
+        .filter_by_contract(&w.token.address)
+        .events()
+        .is_empty()
 }
 
 fn after_excess_window(w: &World) {
@@ -214,4 +226,50 @@ fn excess_expiry_handles_window_funding_and_bounty_cases() {
     let before = bounty.token.balance(&keeper);
     bounty.contract.expire_excess_with_bounty(&keeper);
     assert_eq!(bounty.token.balance(&keeper) - before, 2);
+}
+
+#[test]
+fn accept_excess_window_closes_inclusively_at_deadline_plus_remainder_window() {
+    // The last second of the window still accepts: the guard is
+    // `now > delivery_deadline + remainder_window_secs`.
+    let w = delivered_world(1_200, 0);
+    w.token_admin.mint(&w.buyer, &200_000);
+    let c = w.contract.get_commitment();
+    assert!(c.remainder_window_secs > 0);
+    w.env
+        .ledger()
+        .set_timestamp(c.delivery_deadline + c.remainder_window_secs);
+    w.contract.accept_excess(&200);
+    assert!(w.contract.get_commitment().excess_funded);
+}
+
+#[test]
+fn delivery_record_deadline_is_inclusive() {
+    let w = delivered_world(1_000, 0);
+    let c = w.contract.get_commitment();
+    w.env.ledger().set_timestamp(c.delivery_deadline);
+    w.contract.add_delivery_record(&400, &0);
+    assert_eq!(w.contract.get_commitment().delivery_record_count, 1);
+}
+
+#[test]
+fn zero_value_excess_paths_move_no_tokens() {
+    // Funding excess at a zero unit price transfers nothing, not a 0 transfer.
+    let zero_price_terms = Terms {
+        total_amount: 999,
+        ..Terms::default().advances(1_500, 2_000)
+    };
+    let zero_price = world_with_terms(zero_price_terms);
+    zero_price.drive_to_remainder_funded();
+    zero_price.contract.confirm_delivery(&1_200, &0);
+    zero_price.contract.accept_excess(&200);
+    assert!(no_token_events(&zero_price));
+
+    // A bounty that rounds to zero pays nothing either.
+    let no_bounty = delivered_world(1_200, 0);
+    after_excess_window(&no_bounty);
+    let keeper = Address::generate(&no_bounty.env);
+    no_bounty.contract.expire_excess_with_bounty(&keeper);
+    assert!(no_token_events(&no_bounty));
+    assert_eq!(no_bounty.token.balance(&keeper), 0);
 }
