@@ -113,7 +113,7 @@ impl Passkey {
     }
 
     pub fn public_key(&self, env: &Env) -> BytesN<65> {
-        let point = self.key.verifying_key().to_encoded_point(false);
+        let point = self.key.verifying_key().to_sec1_point(false);
         BytesN::from_array(env, point.as_bytes().try_into().expect("65-byte SEC1 key"))
     }
 
@@ -138,7 +138,7 @@ impl Passkey {
         let mut signed = auth_data.clone();
         signed.extend_from_slice(&sha256(client_data.as_bytes()));
         let sig: P256Signature = self.key.sign_prehash(&sha256(&signed)).expect("signs");
-        let sig = sig.normalize_s().unwrap_or(sig);
+        let sig = sig.normalize_s();
         WebAuthnAssertion {
             authenticator_data: Bytes::from_slice(env, &auth_data),
             client_data_json: Bytes::from_slice(env, client_data.as_bytes()),

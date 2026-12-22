@@ -110,7 +110,7 @@ jobs:
           cargo llvm-cov report --lcov --output-path lcov.info
 
       - name: Upload coverage reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-reports
           path: |
@@ -175,7 +175,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           # 24.x: native TypeScript type-stripping and `.ts` ESM imports are on
           # by default (they are flagged/absent before Node 22.18, which is why
@@ -197,7 +197,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -453,6 +453,15 @@ jobs:
       - name: stellar contract build
         working-directory: .
         run: stellar contract build --locked
+
+      # docs/interface-spec.json and the generated tables / args / returns in
+      # docs/0002-interface-spec.md come from this WASM's contract spec; fails
+      # on any drift (#488). Fix with `bash .github/scripts/check_interface_spec_generated.sh --update`.
+      - name: Check generated interface spec for drift
+        working-directory: .
+        env:
+          WASM: target/wasm32v1-none/release/harvestlock_escrow.wasm
+        run: bash .github/scripts/check_interface_spec_generated.sh
 
       - name: Verify WASM build reproducibility
         working-directory: .

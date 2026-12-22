@@ -15,14 +15,18 @@
 # and commit the result with the change that caused it.
 
 error Error::AllocationAlreadySet = 21
+error Error::AllocationHasDepartures = 135
 error Error::AllocationNotSet = 23
 error Error::AllocationRootAlreadySet = 112
 error Error::AllocationRootNotSet = 113
 error Error::AllocationRootRequired = 120
 error Error::AllocationTooLarge = 38
+error Error::AllocationTotalChanged = 134
 error Error::AlreadyClaimed = 8
 error Error::AlreadyExpired = 9
 error Error::AlreadyInitialized = 1
+error Error::AmendmentAfterClaims = 144
+error Error::AmendmentRootRequired = 141
 error Error::AmountTooLarge = 39
 error Error::ArbiterAlreadyConfigured = 50
 error Error::ArbiterFeeAlreadyFunded = 53
@@ -52,6 +56,7 @@ error Error::DisputeWindowNotPassed = 36
 error Error::DraftExpired = 85
 error Error::DraftExpiryNotSet = 83
 error Error::DraftNotExpired = 84
+error Error::EscrowTokenUnauthorized = 147
 error Error::EvidenceCapReached = 49
 error Error::FallbackGraceNotPassed = 124
 error Error::FallbackRateAlreadySet = 126
@@ -76,9 +81,11 @@ error Error::InvalidBps = 4
 error Error::InvalidCallerBounty = 81
 error Error::InvalidCoopMargin = 118
 error Error::InvalidDepegConfig = 91
+error Error::InvalidEstateWallet = 137
 error Error::InvalidFloorPrice = 74
 error Error::InvalidGradeIndex = 20
 error Error::InvalidGradeSchedule = 19
+error Error::InvalidMemberClaimWindow = 139
 error Error::InvalidMemberWallet = 122
 error Error::InvalidOracleConfig = 24
 error Error::InvalidPriceIndexConfig = 67
@@ -91,9 +98,13 @@ error Error::InvalidTranche = 89
 error Error::InvalidUnwindTerms = 80
 error Error::InvalidWindow = 6
 error Error::InvalidYieldConfig = 62
+error Error::KybAttestationExpired = 146
+error Error::KybAttestationMissing = 145
 error Error::LockAfterDeliveryDeadline = 47
 error Error::MemberAlreadyClaimed = 115
 error Error::MemberAlreadyCommitted = 110
+error Error::MemberAlreadyDeparted = 136
+error Error::MemberConsentUnverifiable = 138
 error Error::MemberNotInAllocation = 133
 error Error::MemberRegistryAlreadySet = 108
 error Error::MemberRegistryNotSet = 109
@@ -107,6 +118,7 @@ error Error::NotAParty = 35
 error Error::NotInitialized = 2
 error Error::NotYetOpened = 7
 error Error::NothingToClaim = 132
+error Error::NothingToSweep = 143
 error Error::OracleConversionOutOfRange = 44
 error Error::OracleHistoryTooThin = 107
 error Error::OracleNotConfigured = 25
@@ -131,6 +143,8 @@ error Error::PredecessorNotSettled = 72
 error Error::PushBatchTooLarge = 123
 error Error::ReceivableAlreadyAssigned = 64
 error Error::ReceivableNotAssigned = 65
+error Error::RecipientTokenUnauthorized = 148
+error Error::RedistributionFixed = 140
 error Error::RemainderAlreadyFunded = 13
 error Error::RemainderNotFunded = 16
 error Error::RemainderWindowNotPassed = 15
@@ -141,12 +155,14 @@ error Error::RulingWindowNotPassed = 58
 error Error::RulingWindowPassed = 57
 error Error::SwapNotConfigured = 130
 error Error::SwapSlippageBreached = 129
+error Error::TooManyDepartedMembers = 142
 error Error::TrancheCapReached = 88
 error Error::TrancheUnresolved = 12
 error Error::WalletRebindTooSoon = 121
 error Error::YieldAlreadyConfigured = 60
 error Error::YieldNotConfigured = 61
 error Error::ZeroAmount = 5
+event AllocationAmended(topics: [allocation_amended]; version: u32 @topic, member_count: u32 @data, total_share_bps: u32 @data, root: Option<BytesN<32>> @data; data: map)
 event AllocationRecorded(topics: [allocation_recorded]; member_count: u32 @data, total_share_bps: u32 @data; data: map)
 event AllocationRemainder(topics: [allocation_remainder]; amount: i128 @data, recipient: Address @data; data: map)
 event AllocationRootSet(topics: [allocation_root_set]; root: BytesN<32> @data, member_count: u32 @data, total_share_bps: u32 @data; data: map)
@@ -179,8 +195,11 @@ event FxQuoteStaleChanged(topics: [fx_quote_stale_changed]; stale: bool @data; d
 event FxResolved(topics: [fx_resolved]; rate: i128 @data, raw_rate: i128 @data, rate_timestamp: u64 @data, fx_adjusted_total: i128 @data, shortfall: i128 @data, deadline: u64 @data; data: map)
 event FxShortfallFunded(topics: [fx_shortfall_funded]; from: Address @data, amount: i128 @data; data: map)
 event MemberAdvanceFunded(topics: [member_advance_funded]; tranche: u32 @topic, amount: i128 @data, pool_funded: i128 @data; data: map)
+event MemberDeparted(topics: [member_departed]; member_hash: BytesN<32> @topic, share_bps: u32 @data, voluntary: bool @data, policy: DepartedMemberPolicy @data; data: map)
 event MemberPoolFundedEvent(topics: [member_pool_funded_event]; amount: i128 @data, total_share_bps: u32 @data, claim_deadline: u64 @data; data: map)
 event MemberPoolSwept(topics: [member_pool_swept]; amount: i128 @data, unclaimed_members: u32 @data; data: map)
+event MemberShareRedirected(topics: [member_share_redirected]; member_hash: BytesN<32> @topic, recipient: Address @topic, amount: i128 @data, policy: DepartedMemberPolicy @data; data: map)
+event MemberShareSwept(topics: [member_share_swept]; member_hash: BytesN<32> @topic, amount: i128 @data; data: map)
 event MemberWalletBound(topics: [member_wallet_bound]; member_hash: BytesN<32> @topic, wallet: Address @data; data: map)
 event OracleConfigReplaced(topics: [oracle_config_replaced]; new_oracle_contract: Address @data; data: map)
 event PanelRuled(topics: [panel_ruled]; reason: DisputeReason @topic, outcome: RulingOutcome @data, votes: u32 @data, target_status: Status @data, coop_amount: i128 @data, buyer_amount: i128 @data; data: map)
@@ -209,6 +228,7 @@ fn accept_arbitration() -> Result<(), Error>
 fn add_evidence(caller: Address, evidence_hash: BytesN<32>) -> Result<(), Error>
 fn add_tranche(bps: u32, claim_window_secs: u64) -> Result<u32, Error>
 fn agree_fallback_rate(rate: i128, source_ref_hash: BytesN<32>) -> Result<(), Error>
+fn amend_allocation(members: Vec<AllocationMember>, root: Option<BytesN<32>>) -> Result<u32, Error>
 fn arbiter_rule(outcome: RulingOutcome, coop_bps: u32) -> Result<(), Error>
 fn arbiter_rule_split(cooperative_bps: u32) -> Result<(), Error>
 fn assign_receivable(lender: Address, amount_cap: i128) -> Result<(), Error>
@@ -250,11 +270,13 @@ fn fund_fx_shortfall() -> Result<(), Error>
 fn fund_remainder() -> Result<(), Error>
 fn get_allocation() -> Result<Vec<AllocationMember>, Error>
 fn get_allocation_root() -> Result<Option<AllocationCommitment>, Error>
+fn get_allocation_version() -> Result<u32, Error>
 fn get_arbiter_config() -> Result<Option<ArbiterConfig>, Error>
 fn get_arbitration_state() -> Result<ArbitrationState, Error>
 fn get_commitment() -> Result<Commitment, Error>
 fn get_commitment_view() -> Result<CommitmentView, Error>
 fn get_cover() -> Option<Address>
+fn get_departed_members() -> Result<Vec<DepartedMember>, Error>
 fn get_depeg_config() -> Result<Option<DepegConfig>, Error>
 fn get_dispute_context() -> Result<Option<DisputeContext>, Error>
 fn get_dispute_evidence() -> Result<Vec<DisputeEvidence>, Error>
@@ -275,6 +297,7 @@ fn get_price_index_config() -> Result<Option<PriceIndexConfig>, Error>
 fn get_receivable() -> Result<Option<ReceivableAssignment>, Error>
 fn get_receivable_view() -> Result<Receivable, Error>
 fn get_status() -> Result<Status, Error>
+fn get_token_authorization() -> Result<TokenAuthorization, Error>
 fn get_unwind_terms() -> Result<Option<UnwindTerms>, Error>
 fn get_yield_config() -> Result<Option<YieldConfig>, Error>
 fn get_yield_state() -> Result<YieldState, Error>
@@ -286,6 +309,7 @@ fn initialize_rollover_managed(previous_escrow: Address, buyer: Address, coopera
 fn is_buyer_approved(candidate: Address) -> bool
 fn lock() -> Result<(), Error>
 fn mark_checkpoint() -> Result<(), Error>
+fn mark_member_departed(member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>) -> Result<(), Error>
 fn oracle_rate() -> Result<OracleRate, Error>
 fn push_shares(entries: Vec<MemberShare>) -> Result<u32, Error>
 fn quote_share(share_bps: u32) -> Result<i128, Error>
@@ -315,6 +339,7 @@ fn set_member_registry(registry: Address) -> Result<(), Error>
 fn settle() -> Result<(), Error>
 fn settle_with_options(payout_asset: Option<Address>, max_slippage_bps: Option<u32>) -> Result<(), Error>
 fn sweep_member_pool() -> Result<i128, Error>
+fn sweep_unclaimed_member_shares(limit: u32) -> Result<i128, Error>
 fn tally_panel() -> Result<(), Error>
 fn transfer_buyer(new_buyer: Address) -> Result<(), Error>
 struct Action.auth: AuthParty
@@ -371,6 +396,7 @@ struct Commitment.fx_shortfall_deadline: u64
 struct Commitment.fx_shortfall_funded: bool
 struct Commitment.grade_index: u32
 struct Commitment.grade_price_bps: Vec<u32>
+struct Commitment.kyb_attestor: Option<Address>
 struct Commitment.meta: CommitmentMeta
 struct Commitment.previous_escrow: Option<Address>
 struct Commitment.remainder_deadline: u64
@@ -413,9 +439,12 @@ struct CommitmentTerms.claim_window_secs: u64
 struct CommitmentTerms.contracted_quantity: u32
 struct CommitmentTerms.coop_margin_bps: u32
 struct CommitmentTerms.delivery_window_secs: u64
+struct CommitmentTerms.departed_member_policy: DepartedMemberPolicy
 struct CommitmentTerms.draft_expiry_secs: u64
 struct CommitmentTerms.floor_price_per_unit: i128
 struct CommitmentTerms.grade_price_bps: Vec<u32>
+struct CommitmentTerms.kyb_attestor: Option<Address>
+struct CommitmentTerms.member_claim_window_secs: u64
 struct CommitmentTerms.payout_rung: PayoutRung
 struct CommitmentTerms.remainder_window_secs: u64
 struct CommitmentTerms.total_amount: i128
@@ -434,6 +463,12 @@ struct CommitmentView.schema_version: u32
 struct CommitmentView.status: Status
 struct CommitmentView.terms: CommitmentTerms
 struct CommitmentView.tranches: CommitmentTranches
+struct DepartedMember.departed_at: u64
+struct DepartedMember.estate_wallet: Option<Address>
+struct DepartedMember.member_hash: BytesN<32>
+struct DepartedMember.resolved: bool
+struct DepartedMember.share_bps: u32
+struct DepartedMember.voluntary: bool
 struct DepegConfig.buyer_loss_share_bps: u32
 struct DepegConfig.depeg_threshold_bps: u32
 struct DepegConfig.max_age_secs: u64
@@ -460,6 +495,8 @@ struct FxHealth.last_rate: i128
 struct FxHealth.last_timestamp: u64
 struct FxHealth.peg_ok: bool
 struct FxHealth.stale: bool
+struct MemberConsent.proof: Vec<BytesN<32>>
+struct MemberConsent.wallet: Address
 struct MemberEntitlement.advance_received: i128
 struct MemberEntitlement.claimed: i128
 struct MemberEntitlement.payout_rung: PayoutRung
@@ -525,6 +562,9 @@ struct Receivable.settled: i128
 struct ReceivableAssignment.amount_cap: i128
 struct ReceivableAssignment.lender: Address
 struct ReceivableAssignment.paid: i128
+struct TokenAuthorization.available: bool
+struct TokenAuthorization.escrow_authorized: bool
+struct TokenAuthorization.token: Address
 struct TrancheView.claimed: bool
 struct TrancheView.deadline: u64
 struct TrancheView.expired: bool
@@ -558,6 +598,9 @@ union AuthParty::Cooperative
 union AuthParty::CooperativeAndLender
 union AuthParty::PanelArbiter
 union AuthParty::WarehouseOperator
+union DepartedMemberPolicy::RedistributeProRata
+union DepartedMemberPolicy::ToCooperative
+union DepartedMemberPolicy::ToEstate
 union DisputeOutcome::Arbitrated
 union DisputeOutcome::Expired
 union DisputeOutcome::Resolved

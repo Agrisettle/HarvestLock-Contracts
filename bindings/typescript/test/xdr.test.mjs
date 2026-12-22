@@ -54,6 +54,8 @@ test("CommitmentTerms XDR and terms hash match the Rust golden fixture", () => {
     payout_rung: { tag: "Transparent" },
     coop_margin_bps: 0,
     wallet_rebind_cooldown_secs: 0n,
+    departed_member_policy: { tag: "ToCooperative" },
+    kyb_attestor: undefined,
   };
   const termsType = spec.getFunc("initialize").inputs()[4].type();
   const xdr = spec.nativeToScVal(terms, termsType).toXDR("raw");

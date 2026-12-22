@@ -79,6 +79,7 @@ fn escrow(w: &World) -> (Address, EscrowContractClient<'static>) {
             wallet_rebind_cooldown_secs: 0,
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &harvestlock_escrow::CommitmentMeta {
             crop: Symbol::new(&w.env, "MAIZE"),
@@ -626,9 +627,30 @@ fn members_are_releasable_on_every_terminal_path() {
                 "{target:?}: member {n} should be free"
             );
         }
+
         // Re-running the page is harmless.
         assert_eq!(a.contract.release_members(&0, &10), 0);
     }
+}
+
+#[test]
+fn report_terminal_accepts_terminal_escrows_and_rejects_live_ones() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (registry_id, a, _) = two_commitments(&env);
+    let registry = MemberRegistryContractClient::new(&env, &registry_id);
+
+    registry.register_escrow(&a.contract.address);
+    assert_eq!(
+        registry.try_report_terminal(&a.contract.address, &Status::Draft),
+        Err(Ok(RegistryError::HolderStillLive))
+    );
+
+    drive_to_terminal(&a, EscrowStatus::Settled);
+    assert_eq!(
+        registry.report_terminal(&a.contract.address, &Status::Settled),
+        ()
+    );
 }
 
 /// A missed release is not a stuck member: the registry treats a slot held by

@@ -160,3 +160,7 @@ AmendmentRootRequired = 141
 TooManyDepartedMembers = 142
 NothingToSweep = 143
 AmendmentAfterClaims = 144
+KybAttestationMissing = 145
+KybAttestationExpired = 146
+EscrowTokenUnauthorized = 147
+RecipientTokenUnauthorized = 148
