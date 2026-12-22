@@ -22,6 +22,8 @@ fx_shortfall_funded topics=[Symbol(fx_shortfall_funded)] data=Map({Symbol(amount
 buyer_reassigned topics=[Symbol(buyer_reassigned), Address, Address] data=Map({})
 buyer_approval_set topics=[Symbol(buyer_approval_set), Address] data=Map({Symbol(approved): Bool(true)})
 cover_set topics=[Symbol(cover_set)] data=Map({Symbol(cover): Address})
+withholding_set topics=[Symbol(withholding_set)] data=Map({Symbol(withholding): Map({Symbol(bps): U32(500), Symbol(recipient): Address})})
+tax_withheld topics=[Symbol(tax_withheld), Address] data=Map({Symbol(bps): U32(500), Symbol(cooperative_part): I128(0,67), Symbol(gross): I128(0,700003), Symbol(members_part): I128(0,664936), Symbol(withheld): I128(0,35000)})
 dispute_flagged topics=[Symbol(dispute_flagged), Address] data=Map({Symbol(deadline): U64(604800), Symbol(pre_status): Vec([Symbol(Locked)]), Symbol(reason_code): U32(1)})
 dispute_ended topics=[Symbol(dispute_ended), Vec([Symbol(Resolved)])] data=Map({Symbol(restored): Vec([Symbol(Locked)])})
 evidence_added topics=[Symbol(evidence_added), Address] data=Map({Symbol(evidence_hash): Bytes(<32 bytes>), Symbol(index): U32(0)})

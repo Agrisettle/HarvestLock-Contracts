@@ -164,3 +164,4 @@ KybAttestationMissing = 145
 KybAttestationExpired = 146
 EscrowTokenUnauthorized = 147
 RecipientTokenUnauthorized = 148
+InvalidWithholding = 149

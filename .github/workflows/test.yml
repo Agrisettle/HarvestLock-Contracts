@@ -188,6 +188,24 @@ jobs:
         # instead of discovering .ts test files inside it.
         run: node --test "tools/model-ts/test/**/*.ts"
 
+  # Event-sourcing projection (#487). Folds the golden fixtures that
+  # contracts/escrow/tests/projection_fixtures.rs generates from the real
+  # contract and requires the result to equal get_commitment_view(). No
+  # dependencies; Node's built-in TypeScript type-stripping, as above.
+  projection-ts:
+    name: "#487 event projection tests"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.x"
+
+      - name: Run the projection tests against the shared fixtures
+        run: node --test "packages/projection/test/**/*.ts"
+
   # Economic simulation (#477). Pure-stdlib Monte Carlo model of the deal
   # economics and its unit tests; no third-party dependencies.
   econ-sim:

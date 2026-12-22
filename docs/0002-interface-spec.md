@@ -2427,14 +2427,46 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view of the escrow address's authorization state on its settlement token (#494): `TokenAuthorization { token, available, escrow_authorized }`. `available` is false for non-SAC tokens without `authorized`, in which case `escrow_authorized` is true by convention.*
 
+### 117. `set_withholding`
+
+```json
+{
+  "name": "set_withholding",
+  "args": [
+    { "name": "withholding", "type": "Option<Withholding>" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "InvalidWithholding"],
+  "state_transition": null,
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Draft only, buyer and cooperative auth (#490, PRD §16.1): agree a withholding-tax split on the settlement payment, or clear it with `None`. At `settle`, `floor(payment × bps / 10_000)` is paid to `recipient` before the member pool, the Rung 3 margin and any receivable lender are served from the rest; `TaxWithheld` is published. See [withholding.md](./withholding.md).*
+
+### 118. `get_withholding`
+
+```json
+{
+  "name": "get_withholding",
+  "args": [],
+  "returns": "Option<Withholding>",
+  "errors": [],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — read-only view: the agreed `Withholding { bps, recipient }`, if any (#490).*
+
 ## Summary
 
-| Total Methods | 116 public methods |
+| Total Methods | 118 public methods |
 |---|---|
-| Auth-gated | 54 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
-| Permissionless | 62 methods are permissionless reads or state transitions that don't require auth |
+| Auth-gated | 55 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 63 methods are permissionless reads or state transitions that don't require auth |
 | State transitions | 31 methods declare a `state_transition`, 34 are read-only views |
-| Error variants | 143 distinct `Error` variants across all methods |
+| Error variants | 144 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 

@@ -949,6 +949,9 @@ pub enum Error {
     EscrowTokenUnauthorized = 147,
     /// A payout recipient is not authorised on the settlement token (#494).
     RecipientTokenUnauthorized = 148,
+    /// `set_withholding` was given a rate outside `1..=MAX_WITHHOLDING_BPS`, or
+    /// a recipient that is the escrow contract itself (#490).
+    InvalidWithholding = 149,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -973,6 +976,8 @@ pub enum DataKey {
     ApprovedBuyer(Address),
     /// Present only while `set_cover` has a parametric cover attached.
     Cover,
+    /// The agreed `Withholding` split on settlement payouts (#490).
+    Withholding,
     /// Present only once `configure_arbiter` has run (#444) — absence means
     /// no arbiter escalation path is configured for this commitment.
     EscalationConfig,
@@ -1637,6 +1642,8 @@ pub enum PayoutParty {
     Cooperative,
     /// The lender on record under `assign_receivable` (#432).
     Lender,
+    /// The withholding recipient agreed with `set_withholding` (#490).
+    Withholding,
 }
 
 /// A payout the escrow owes but could not make because the lending pool
@@ -3829,6 +3836,58 @@ pub struct DeliveryConfirmed {
 #[soroban_sdk::contractclient(name = "CoverClient")]
 trait Cover {
     fn activate(env: Env, buyer: Address);
+}
+
+/// Largest withholding rate `set_withholding` accepts: 100% of the settlement
+/// payment. Real rates are a few percent; the bound only keeps the arithmetic
+/// inside `0..=payment`.
+pub const MAX_WITHHOLDING_BPS: u32 = 10_000;
+
+/// A withholding-tax split on settlement payouts (#490, PRD §16.1): `bps` of
+/// the settlement payment goes to `recipient` before anyone else is paid.
+/// Agreed by the buyer and the cooperative in `Draft` and fixed from `lock`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Withholding {
+    /// Share of the settlement payment withheld, in basis points
+    /// (`1..=MAX_WITHHOLDING_BPS`), rounded down.
+    pub bps: u32,
+    /// Who receives the withheld amount, e.g. the buyer's tax account.
+    pub recipient: Address,
+}
+
+/// Emitted by `set_withholding` when the buyer and the cooperative agree a
+/// withholding split, or clear it (#490).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithholdingSet {
+    /// The agreed split, or `None` when it was cleared.
+    pub withholding: Option<Withholding>,
+}
+
+/// Emitted by `settle` / `settle_with_options` when a withholding split took
+/// part of the settlement payment (#490). `gross` is the payment before the
+/// split, `withheld` goes to `recipient`, and `members_part` and
+/// `cooperative_part` are what the rest of the payment was divided into
+/// (the pool held for members, and the cooperative's own leg, which a
+/// receivable assignment may in turn route to its lender).
+/// `withheld + members_part + cooperative_part == gross`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaxWithheld {
+    /// Who received the withheld amount.
+    #[topic]
+    pub recipient: Address,
+    /// The agreed rate, in basis points.
+    pub bps: u32,
+    /// The settlement payment before the split.
+    pub gross: i128,
+    /// What was paid to `recipient`.
+    pub withheld: i128,
+    /// What the split left for the member pool (Rung 2/3).
+    pub members_part: i128,
+    /// What the split left for the cooperative's own leg.
+    pub cooperative_part: i128,
 }
 
 /// Emitted by `set_cover` when both parties attach a parametric cover or
@@ -6552,6 +6611,47 @@ impl EscrowContract {
         Self::attached_cover(&env)
     }
 
+    /// Draft only, **buyer and cooperative auth**: agree a withholding-tax
+    /// split on the settlement payment (#490, PRD §16.1), or clear it with
+    /// `None`. At `settle`, `bps` of the payment the cooperative side would
+    /// receive (before the member pool is split off, so members bear their
+    /// share of it) is paid to `recipient` and the rest follows the usual
+    /// rung and receivable rules. Rounded down; a payment of zero withholds
+    /// nothing. Fixed once the commitment is locked, like the other terms.
+    /// Only `settle` withholds; tranche advances, cancellations and dispute
+    /// outcomes are not settlement payouts.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`], [`Error::InvalidState`] (not `Draft`).
+    /// - [`Error::InvalidWithholding`] — `bps` outside `1..=MAX_WITHHOLDING_BPS`
+    ///   or `recipient` is the escrow contract.
+    pub fn set_withholding(env: Env, withholding: Option<Withholding>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_set_cover(&c)?;
+        if let Some(w) = &withholding {
+            if w.bps == 0
+                || w.bps > MAX_WITHHOLDING_BPS
+                || w.recipient == env.current_contract_address()
+            {
+                return Err(Error::InvalidWithholding);
+            }
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        let storage = env.storage().instance();
+        match &withholding {
+            Some(w) => storage.set(&DataKey::Withholding, w),
+            None => storage.remove(&DataKey::Withholding),
+        }
+        WithholdingSet { withholding }.publish(&env);
+        Ok(())
+    }
+
+    /// No auth required — read-only view: the agreed withholding split, if any.
+    pub fn get_withholding(env: Env) -> Option<Withholding> {
+        env.storage().instance().get(&DataKey::Withholding)
+    }
+
     /// Locked -> Advance1Released. Opens tranche 1's claim window — does
     /// **not** move funds. The cooperative claims via `claim_advance_1`,
     /// or the buyer reclaims via `reclaim_advance_1` after the window
@@ -7399,6 +7499,14 @@ impl EscrowContract {
         }
         Self::require_payout_authorized(&env, &c, &c.cooperative)?;
         Self::require_payout_authorized(&env, &c, &c.buyer)?;
+        // One read serves the authorization check, the split and the event.
+        let withholding = env
+            .storage()
+            .instance()
+            .get::<_, Withholding>(&DataKey::Withholding);
+        if let Some(w) = &withholding {
+            Self::require_payout_authorized(&env, &c, &w.recipient)?;
+        }
         // #417: the depeg circuit breaker, if configured. `Some` only when a
         // peg hold has run out with the token still off its peg.
         let depeg = Self::settlement_depeg(&env)?;
@@ -7416,10 +7524,25 @@ impl EscrowContract {
         // the cooperative's payment stays in the contract for them to claim.
         // Without one this returns `coop_payment` untouched — Rung 1, which is
         // every commitment that has not opted in.
+        // #490: the agreed withholding comes off the whole payment first, so
+        // members and the cooperative each bear their share of it.
+        let gross_payment = coop_payment;
+        let (coop_payment, withheld) = Self::split_withholding(withholding.as_ref(), coop_payment);
+        let after_withholding = coop_payment;
         let coop_payment = Self::fund_member_pool(&env, &c, coop_payment, None);
+        let members_part = after_withholding - coop_payment;
         // #381: departures recorded before settlement are resolved now that
         // the pool holds everything it ever will.
         let coop_payment = coop_payment + Self::resolve_departures(&env, &c);
+        let withholding_leg = Self::announce_withholding(
+            &env,
+            &c,
+            withholding.as_ref(),
+            gross_payment,
+            withheld,
+            members_part,
+            coop_payment,
+        );
 
         // Attempt the swap payout when requested and the coop is owed
         // something. On slippage breach or router failure, fall back to
@@ -7464,6 +7587,7 @@ impl EscrowContract {
                             &c,
                             soroban_sdk::vec![
                                 &env,
+                                withholding_leg.clone(),
                                 Self::leg(
                                     PayoutParty::Buyer,
                                     &c.buyer,
@@ -7507,6 +7631,7 @@ impl EscrowContract {
             &c,
             soroban_sdk::vec![
                 &env,
+                withholding_leg,
                 Self::leg(
                     PayoutParty::Cooperative,
                     &c.cooperative,
@@ -7522,6 +7647,62 @@ impl EscrowContract {
             ],
         );
         Ok(())
+    }
+
+    /// Splits the agreed withholding (#490) off `payment`: returns what is
+    /// left for the cooperative side and what is withheld. Rounds the
+    /// withheld amount down, so the remainder is never short.
+    fn split_withholding(withholding: Option<&Withholding>, payment: i128) -> (i128, i128) {
+        let Some(w) = withholding else {
+            return (payment, 0);
+        };
+        if payment <= 0 {
+            return (payment, 0);
+        }
+        // `payment` is bounded by `MAX_TOTAL_AMOUNT`, far below `i128::MAX / 10_000`.
+        let withheld = payment
+            .checked_mul(i128::from(w.bps))
+            .map_or(0, |v| v / 10_000);
+        (payment - withheld, withheld)
+    }
+
+    /// Publishes `TaxWithheld` and returns the leg paying the recipient. With
+    /// no withholding on record (or nothing withheld) the leg is for zero and
+    /// `disburse` skips it, so the payout events are exactly what they were.
+    fn announce_withholding(
+        env: &Env,
+        c: &Commitment,
+        withholding: Option<&Withholding>,
+        gross: i128,
+        withheld: i128,
+        members_part: i128,
+        cooperative_part: i128,
+    ) -> PendingWithdrawal {
+        let Some(w) = withholding else {
+            return Self::leg(
+                PayoutParty::Withholding,
+                &c.cooperative,
+                0,
+                symbol_short!("withheld"),
+            );
+        };
+        if withheld > 0 {
+            TaxWithheld {
+                recipient: w.recipient.clone(),
+                bps: w.bps,
+                gross,
+                withheld,
+                members_part,
+                cooperative_part,
+            }
+            .publish(env);
+        }
+        Self::leg(
+            PayoutParty::Withholding,
+            &w.recipient,
+            withheld,
+            symbol_short!("withheld"),
+        )
     }
 
     /// Attempts to pay the cooperative's share through the configured swap
@@ -12460,16 +12641,18 @@ impl EscrowContract {
                 }
             }
         }
-        let order: [PayoutParty; 3] = match bearer {
+        let order: [PayoutParty; 4] = match bearer {
             LossBearer::Cooperative => [
                 PayoutParty::Cooperative,
                 PayoutParty::Lender,
                 PayoutParty::Buyer,
+                PayoutParty::Withholding,
             ],
             LossBearer::Buyer | LossBearer::ProRata => [
                 PayoutParty::Buyer,
                 PayoutParty::Cooperative,
                 PayoutParty::Lender,
+                PayoutParty::Withholding,
             ],
         };
         for party in order {

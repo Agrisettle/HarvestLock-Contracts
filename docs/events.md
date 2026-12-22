@@ -75,6 +75,8 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `buyer_reassigned` | `AAAADwAAABBidXllcl9yZWFzc2lnbmVk` |
 | `buyer_approval_set` | `AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA==` |
 | `cover_set` | `AAAADwAAAAljb3Zlcl9zZXQAAAA=` |
+| `withholding_set` | `AAAADwAAAA93aXRoaG9sZGluZ19zZXQA` |
+| `tax_withheld` | `AAAADwAAAAx0YXhfd2l0aGhlbGQ=` |
 | `dispute_flagged` | `AAAADwAAAA9kaXNwdXRlX2ZsYWdnZWQA` |
 | `dispute_ended` | `AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA` |
 | `evidence_added` | `AAAADwAAAA5ldmlkZW5jZV9hZGRlZAAA` |
@@ -157,6 +159,8 @@ indexed topic you want to narrow.
 | `buyer_reassigned` | `reassign_buyer`, `transfer_buyer` | after the buyer address changes |
 | `buyer_approval_set` | `set_buyer_approval` | every time the cooperative approves an address or revokes it |
 | `cover_set` | `set_cover` | every time both parties attach or detach a parametric cover |
+| `withholding_set` | `set_withholding` | every time both parties agree or clear a withholding split (#490) |
+| `tax_withheld` | `settle`, `settle_with_options` | when a withholding split took part of the settlement payment (#490) |
 | `dispute_flagged` | `flag_dispute` | after entering `Disputed` |
 | `dispute_ended` | `resolve_dispute`, `expire_dispute_window`, `resolve_dispute_split`, `arbiter_rule_split` | after restoring pre-dispute status or settling into `SettledBySplit` |
 | `evidence_added` | `flag_dispute` (when `evidence_hash` is `Some`), `add_evidence` | after anchoring a 32-byte evidence digest |
@@ -331,6 +335,23 @@ shortfall refund).
 - Emitted by `set_cover`. No funds move. The cover contract publishes its own
   `cover_activated` and `cover_paid`.
 - RPC filter (all): `topics: [["AAAADwAAAAljb3Zlcl9zZXQAAAA="]]`
+
+### `withholding_set`
+
+- Topics: `[symbol("withholding_set")]`
+- Data: `{ withholding: Option<Withholding> }`, where `Withholding` is
+  `{ bps: u32, recipient: Address }` and `None` means cleared
+- Emitted by `set_withholding` in `Draft`. No funds move.
+- RPC filter (all): `topics: [["AAAADwAAAA93aXRoaG9sZGluZ19zZXQA"]]`
+
+### `tax_withheld`
+
+- Topics: `[symbol("tax_withheld"), recipient: Address @topic]`
+- Data: `{ bps: u32, gross: i128, withheld: i128, members_part: i128, cooperative_part: i128 }`
+- Emitted by `settle` and `settle_with_options` only when something was
+  withheld. `withheld + members_part + cooperative_part == gross`; see
+  [withholding.md](./withholding.md).
+- RPC filter (all): `topics: [["AAAADwAAAAx0YXhfd2l0aGhlbGQ="]]`
 
 ### `dispute_flagged`
 

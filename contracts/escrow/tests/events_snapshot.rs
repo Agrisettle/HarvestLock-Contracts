@@ -32,7 +32,7 @@
 
 use harvestlock_escrow::{
     AllocationAmended, DepartedMemberPolicy, MemberDeparted, MemberShareRedirected,
-    MemberShareSwept,
+    MemberShareSwept, TaxWithheld, Withholding, WithholdingSet,
 };
 use harvestlock_escrow::{
     AllocationRecorded, AllocationRemainder, AllocationRootSet, ArbiterAccepted,
@@ -210,6 +210,28 @@ fn every_event_matches_the_committed_snapshot() {
             &contract,
             CoverSet {
                 cover: Some(party.clone()),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            WithholdingSet {
+                withholding: Some(Withholding {
+                    bps: 500,
+                    recipient: party.clone(),
+                }),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            TaxWithheld {
+                recipient: party.clone(),
+                bps: 500,
+                gross: 700_003,
+                withheld: 35_000,
+                members_part: 664_936,
+                cooperative_part: 67,
             },
         ),
         line(
