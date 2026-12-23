@@ -193,6 +193,14 @@ extern crate std;
 
 mod reflector;
 
+/// Pure, `no_std`, dependency-free arithmetic for settlement (#473): the bps,
+/// FX-conversion, settlement/quantity-bps, deadline and member-split helpers,
+/// lifted here so Kani can prove them for all inputs (`#[cfg(kani)]` harnesses)
+/// and `cargo test` can sweep them with `proptest`. The contract's own
+/// `bps_amount`/`checked_fx_conversion` delegate to this module. See
+/// `docs/spike-formal-verification.md`.
+pub mod arith;
+
 /// The shared test harness (#274): one copy of the fixtures, constants and
 /// clock helpers behind every suite — the in-crate unit tests in
 /// `src/test.rs` and the integration suites in `tests/`. Declared here rather
@@ -13002,7 +13010,11 @@ impl EscrowContract {
     }
 
     fn bps_amount(total: i128, bps: u32) -> i128 {
-        total * i128::from(bps) / 10_000
+        // Delegates to the pure, Kani-proved `arith` module (#473). Identical
+        // arithmetic (`total * bps / 10_000`); the proofs cover overflow-
+        // freedom below the documented caps, monotonicity and the rounding
+        // bound this call site relies on.
+        crate::arith::bps_amount(total, bps)
     }
 
     /// Applies the optional index-linked adjustment to the settlement total
@@ -13237,13 +13249,10 @@ impl EscrowContract {
     }
 
     fn checked_fx_conversion(ngn_owed: i128, price: i128, decimals: u32) -> Result<i128, Error> {
-        let numerator = ngn_owed
-            .checked_mul(price)
-            .ok_or(Error::OracleConversionOutOfRange)?;
-        let divisor = 10i128
-            .checked_pow(decimals)
-            .ok_or(Error::OracleConversionOutOfRange)?;
-        Ok(numerator / divisor)
+        // Delegates to `arith::fx_convert`, which performs the same checked
+        // multiply and power-of-ten divide; `None` (an out-of-range quote)
+        // maps to the same error this returned before (#473).
+        crate::arith::fx_convert(ngn_owed, price, decimals).ok_or(Error::OracleConversionOutOfRange)
     }
 
     /// Calls `require_auth()` once per distinct address, in first-seen order.
