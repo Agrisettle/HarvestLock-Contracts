@@ -150,3 +150,38 @@ publishes a `status_changed` event on every real transition — see
 cache-refresh trade-off from the *observation* side without touching the
 create-commitment flow. Batching and eventing are independent decisions;
 nothing in this doc changes because events now exist.
+
+## 6. Batching a buyer's season programme (#395)
+
+The factory's `deploy_programme` is a separate, additive path: it deploys and
+initializes several commitments in one invocation, but it does not introduce
+an escrow `__constructor` and does not fuse initialization with `lock`.
+`set_allocation` remains available during each commitment's Draft window.
+The factory itself is constructed with the trusted escrow WASM hash; each
+deployment must match it, so a caller cannot substitute code that bypasses
+initialization or forges the capacity-release callback.
+
+Every entry shares the buyer, token, template terms, metadata, and optional
+oracle configuration. Each tuple supplies a unique salt, cooperative,
+warehouse operator, and contracted quantity. The programme ID is copied into
+the shared metadata's `agreement_hash`; callers should use a stable identifier
+for the agreement. A failed capacity check or initialization reverts the
+entire invocation, including earlier deployments, indexes, reservations, and
+events.
+
+The measured maximum is **15 entries per call**. The dedicated budget test
+builds the escrow WASM, tries increasing programme sizes, and compares CPU,
+memory, ledger-entry, and event measurements to the Soroban SDK 30.0.0
+mainnet resource-limit snapshot. At 15 entries the test measured about 69.5M
+CPU instructions, 39.81MB of modelled memory, 342 total ledger entries
+(154 writes), and 11.6KB of events; 16 entries exceeded the 40MiB memory
+ceiling at 42.70MB. This is a fixed
+safety bound, not a configurable parameter. Re-run the budget test when the
+escrow code, factory accounting, SDK, or network resource limits change.
+
+Run the measurement after building the WASM:
+
+```sh
+stellar contract build --locked
+cargo test --locked -p harvestlock-factory --features programme-budget-tests programme_budget_discovers_maximum_safe_batch_size -- --nocapture
+```

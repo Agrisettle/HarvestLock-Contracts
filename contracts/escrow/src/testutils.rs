@@ -49,9 +49,14 @@
 //! because `src/test.rs`'s thousands of existing assertions predate the
 //! unification and there is no behavior worth changing in renaming them.
 
-use crate::{CommitmentMeta, CommitmentTerms, EscrowContract, EscrowContractClient, Status};
+use crate::{
+    CommitmentMeta, CommitmentTerms, DepartedMemberPolicy, DepegLossBearer, EscrowContract,
+    EscrowContractClient, PayoutRung, Status,
+};
 use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuthInvoke, StellarAssetIssuer};
-use soroban_sdk::{token, Address, BytesN, Env, Symbol, Val, Vec};
+use soroban_sdk::{
+    contract, contractimpl, contracttype, token, Address, BytesN, Env, Symbol, Val, Vec,
+};
 
 /// Default claim window: 7 days, arbitrary but realistic.
 pub const WINDOW: u64 = 7 * 24 * 60 * 60;
@@ -94,7 +99,7 @@ pub const TOTAL_AMOUNT: i128 = 1_000_000;
 /// Every field is public, so a term with no builder method below is still a
 /// struct-update away:
 /// `Terms { contracted_quantity: 5, ..Terms::default() }`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Terms {
     pub total_amount: i128,
     pub advance1_bps: u32,
@@ -107,6 +112,14 @@ pub struct Terms {
     pub floor_price_per_unit: i128,
     pub caller_bounty_bps: u32,
     pub draft_expiry_secs: u64,
+    pub payout_rung: PayoutRung,
+    pub coop_margin_bps: u32,
+    pub wallet_rebind_cooldown_secs: u64,
+    pub departed_member_policy: DepartedMemberPolicy,
+    pub member_claim_window_secs: u64,
+    pub kyb_attestor: Option<Address>,
+    pub attestation_window_secs: u64,
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 impl Default for Terms {
@@ -123,6 +136,14 @@ impl Default for Terms {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: DepegLossBearer::Cooperative,
         }
     }
 }
@@ -168,9 +189,52 @@ impl Terms {
         self
     }
 
+    /// The transparency-ladder rung, Rung 3 margin and wallet re-binding
+    /// cooldown (#378, #379).
+    pub fn payout(
+        mut self,
+        payout_rung: PayoutRung,
+        coop_margin_bps: u32,
+        wallet_rebind_cooldown_secs: u64,
+    ) -> Self {
+        self.payout_rung = payout_rung;
+        self.coop_margin_bps = coop_margin_bps;
+        self.wallet_rebind_cooldown_secs = wallet_rebind_cooldown_secs;
+        self
+    }
+
+    /// The departed-member policy (#381) and member claim window (#382).
+    pub fn members(
+        mut self,
+        departed_member_policy: DepartedMemberPolicy,
+        member_claim_window_secs: u64,
+    ) -> Self {
+        self.departed_member_policy = departed_member_policy;
+        self.member_claim_window_secs = member_claim_window_secs;
+        self
+    }
+
     /// Optional lifetime (seconds) for an unlocked `Draft` commitment (#454).
     pub fn draft_expiry_secs(mut self, draft_expiry_secs: u64) -> Self {
         self.draft_expiry_secs = draft_expiry_secs;
+        self
+    }
+
+    /// Optional on-chain KYB attestation contract (#491).
+    pub fn kyb_attestor(mut self, attestor: Address) -> Self {
+        self.kyb_attestor = Some(attestor);
+        self
+    }
+
+    /// Optional bounded attestation window after `delivery_deadline` (#416).
+    pub fn attestation_window_secs(mut self, attestation_window_secs: u64) -> Self {
+        self.attestation_window_secs = attestation_window_secs;
+        self
+    }
+
+    /// Agreed depeg loss bearer (#418).
+    pub fn depeg_loss_bearer(mut self, depeg_loss_bearer: DepegLossBearer) -> Self {
+        self.depeg_loss_bearer = depeg_loss_bearer;
         self
     }
 }
@@ -191,6 +255,14 @@ pub fn commitment_terms(env: &Env, terms: &Terms) -> CommitmentTerms {
         floor_price_per_unit: terms.floor_price_per_unit,
         caller_bounty_bps: terms.caller_bounty_bps,
         draft_expiry_secs: terms.draft_expiry_secs,
+        payout_rung: terms.payout_rung,
+        coop_margin_bps: terms.coop_margin_bps,
+        wallet_rebind_cooldown_secs: terms.wallet_rebind_cooldown_secs,
+        departed_member_policy: terms.departed_member_policy,
+        member_claim_window_secs: terms.member_claim_window_secs,
+        kyb_attestor: terms.kyb_attestor.clone(),
+        attestation_window_secs: terms.attestation_window_secs,
+        depeg_loss_bearer: terms.depeg_loss_bearer,
     }
 }
 
@@ -430,6 +502,33 @@ pub fn setup_shaped(shape: PartyShape) -> World {
     world_in(&env, buyer, cooperative, warehouse, 1_500, 1_500, WINDOW)
 }
 
+/// Minimal KYB attestation contract used by the #491 tests.
+#[contracttype]
+pub enum MockKybKey {
+    Expiry(Address),
+}
+
+/// Mock attestation registry: keyed by subject, stores an expiry timestamp.
+#[contract]
+pub struct MockKybAttestation;
+
+#[contractimpl]
+impl MockKybAttestation {
+    /// Sets (or clears) a subject's attestation expiry.
+    pub fn set_expiry(env: Env, account: Address, expiry: Option<u64>) {
+        let key = MockKybKey::Expiry(account);
+        match expiry {
+            Some(ts) => env.storage().persistent().set(&key, &ts),
+            None => env.storage().persistent().remove(&key),
+        }
+    }
+
+    /// Returns the attestation expiry, if one exists.
+    pub fn attestation_expiry(env: Env, account: Address) -> Option<u64> {
+        env.storage().persistent().get(&MockKybKey::Expiry(account))
+    }
+}
+
 /// A `MockAuth`-compatible invocation descriptor: the exact contract, method,
 /// and serialized arguments that an authorization entry is scoped to. Soroban
 /// binds each auth entry to a specific invocation tree (contract + fn_name +
@@ -591,4 +690,71 @@ impl World {
         self.drive_to_remainder_funded();
         self.contract.confirm_delivery(&CONTRACTED_QUANTITY, &0);
     }
+}
+
+// The integration suites link this module without `cfg(test)`, where the
+// crate root has no `std`; the tree builder below needs a growable vector.
+extern crate std;
+
+/// One member of a Rung 2/3 allocation as the cooperative's off-chain list
+/// holds them: the three values its leaf commits to (#376,
+/// `docs/transparency-ladder.md` §5).
+#[derive(Clone)]
+pub struct MemberLeaf {
+    pub member_hash: BytesN<32>,
+    pub share_bps: u32,
+    pub wallet: Address,
+}
+
+/// Build the allocation tree over `leaves` exactly as
+/// `examples/ts/member-claim/merkle.ts` does — leaves sorted ascending, pairs
+/// hashed with [`crate::allocation_node`], an odd node promoted — and return
+/// the root plus each leaf's bottom-up proof, in `leaves`' order.
+///
+/// Written independently of the contract's verifier
+/// ([`crate::allocation_root_from_proof`]), so the two agreeing means
+/// something.
+pub fn allocation_tree(
+    env: &Env,
+    leaves: &[MemberLeaf],
+) -> (BytesN<32>, std::vec::Vec<soroban_sdk::Vec<BytesN<32>>>) {
+    assert!(!leaves.is_empty(), "an allocation tree needs a member");
+    let mut indexed: std::vec::Vec<(usize, BytesN<32>)> = leaves
+        .iter()
+        .map(|l| crate::allocation_leaf(env, &l.member_hash, l.share_bps, &l.wallet))
+        .enumerate()
+        .collect();
+    indexed.sort_by_key(|(_, h)| h.to_array());
+    let order: std::vec::Vec<usize> = indexed.iter().map(|(i, _)| *i).collect();
+    let mut level: std::vec::Vec<BytesN<32>> = indexed.into_iter().map(|(_, h)| h).collect();
+    let mut paths: std::vec::Vec<std::vec::Vec<BytesN<32>>> =
+        (0..level.len()).map(|_| std::vec::Vec::new()).collect();
+    let mut positions: std::vec::Vec<usize> = (0..level.len()).collect();
+    while level.len() > 1 {
+        let next: std::vec::Vec<BytesN<32>> = level
+            .chunks(2)
+            .map(|pair| match pair {
+                [a, b] => crate::allocation_node(env, a, b),
+                [a] => a.clone(),
+                _ => unreachable!(),
+            })
+            .collect();
+        for (leaf, pos) in positions.iter_mut().enumerate() {
+            let sibling = if *pos % 2 == 0 { *pos + 1 } else { *pos - 1 };
+            if sibling < level.len() {
+                paths[leaf].push(level[sibling].clone());
+            }
+            *pos /= 2;
+        }
+        level = next;
+    }
+    let mut proofs: std::vec::Vec<soroban_sdk::Vec<BytesN<32>>> = (0..leaves.len())
+        .map(|_| soroban_sdk::Vec::new(env))
+        .collect();
+    for (sorted, original) in order.iter().enumerate() {
+        for h in &paths[sorted] {
+            proofs[*original].push_back(h.clone());
+        }
+    }
+    (level[0].clone(), proofs)
 }

@@ -43,7 +43,10 @@ mod common;
 
 use common::{commitment_terms, mock_oracle, Terms};
 use harvestlock_escrow::testutils::test_meta;
-use harvestlock_escrow::{EscrowContract, EscrowContractClient, OracleConfig, Status};
+use harvestlock_escrow::{
+    EscrowContract, EscrowContractClient, LossBearer, OracleConfig, Status, YieldConfig,
+    YieldRecipient,
+};
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, Env,
@@ -226,6 +229,168 @@ pub mod mock_token {
 use mock_token::{CallbackKind, MockToken, MockTokenClient};
 
 // ---------------------------------------------------------------------------
+// The re-entrant mock lending pool (#429–#431)
+// ---------------------------------------------------------------------------
+
+/// A minimal three-call lending-pool adapter (`supply`, `withdraw`,
+/// `balance`) that attempts a configured escrow call on every entry point.
+/// Every pool call site in `lib.rs` is wrapped in `try_invoke_contract`, so a
+/// pool callback that the host rejects still lets the pool return its
+/// measured balance — exactly what the outer escrow call must survive.
+pub mod mock_pool {
+    use super::*;
+
+    #[contracttype]
+    pub struct PoolCallback {
+        pub target: Address,
+        pub function: Symbol,
+        pub args: Vec<Val>,
+    }
+
+    #[contracttype]
+    pub enum PoolKey {
+        Token,
+        Pos(Address),
+        Callback,
+        Attempts,
+        LastKind,
+        Frozen,
+    }
+
+    #[contract]
+    pub struct MockPool;
+
+    fn token(env: &Env) -> token::Client<'_> {
+        let t: Address = env.storage().instance().get(&PoolKey::Token).unwrap();
+        token::Client::new(env, &t)
+    }
+
+    fn pos(env: &Env, id: &Address) -> i128 {
+        env.storage()
+            .instance()
+            .get(&PoolKey::Pos(id.clone()))
+            .unwrap_or(0)
+    }
+
+    fn set_pos(env: &Env, id: &Address, value: i128) {
+        env.storage()
+            .instance()
+            .set(&PoolKey::Pos(id.clone()), &value);
+    }
+
+    fn frozen(env: &Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&PoolKey::Frozen)
+            .unwrap_or(false)
+    }
+
+    #[contractimpl]
+    impl MockPool {
+        pub fn init(env: Env, token: Address) {
+            env.storage().instance().set(&PoolKey::Token, &token);
+        }
+
+        pub fn set_frozen(env: Env, frozen: bool) {
+            env.storage().instance().set(&PoolKey::Frozen, &frozen);
+        }
+
+        pub fn supply(env: Env, from: Address, amount: i128) {
+            from.require_auth();
+            if frozen(&env) {
+                panic!("pool frozen");
+            }
+            token(&env).transfer(&from, &env.current_contract_address(), &amount);
+            let next = pos(&env, &from) + amount;
+            set_pos(&env, &from, next);
+            Self::attempt_reentry(&env);
+        }
+
+        pub fn withdraw(env: Env, from: Address, to: Address, amount: i128) {
+            from.require_auth();
+            if frozen(&env) {
+                panic!("pool frozen");
+            }
+            let me = env.current_contract_address();
+            let send = amount
+                .min(pos(&env, &from))
+                .min(token(&env).balance(&me))
+                .max(0);
+            if send > 0 {
+                token(&env).transfer(&me, &to, &send);
+                set_pos(&env, &from, pos(&env, &from) - send);
+            }
+            Self::attempt_reentry(&env);
+        }
+
+        pub fn balance(env: Env, id: Address) -> i128 {
+            Self::attempt_reentry(&env);
+            pos(&env, &id)
+        }
+
+        pub fn set_callback(env: Env, target: Address, function: Symbol, args: Vec<Val>) {
+            env.storage().instance().set(
+                &PoolKey::Callback,
+                &PoolCallback {
+                    target,
+                    function,
+                    args,
+                },
+            );
+            env.storage().instance().set(&PoolKey::Attempts, &0u32);
+            env.storage()
+                .instance()
+                .set(&PoolKey::LastKind, &CallbackKind::NotAttempted);
+        }
+
+        pub fn attempts(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&PoolKey::Attempts)
+                .unwrap_or(0)
+        }
+
+        pub fn last_callback_kind(env: Env) -> CallbackKind {
+            env.storage()
+                .instance()
+                .get(&PoolKey::LastKind)
+                .unwrap_or(CallbackKind::NotAttempted)
+        }
+
+        fn attempt_reentry(env: &Env) {
+            let Some(callback) = env
+                .storage()
+                .instance()
+                .get::<_, PoolCallback>(&PoolKey::Callback)
+            else {
+                return;
+            };
+            let attempts = env
+                .storage()
+                .instance()
+                .get::<_, u32>(&PoolKey::Attempts)
+                .unwrap_or(0);
+            env.storage()
+                .instance()
+                .set(&PoolKey::Attempts, &(attempts + 1));
+            let result = env.try_invoke_contract::<(), InvokeError>(
+                &callback.target,
+                &callback.function,
+                callback.args,
+            );
+            let kind = match result {
+                Ok(Ok(())) => CallbackKind::Succeeded,
+                Ok(Err(_)) | Err(Ok(InvokeError::Contract(_))) => CallbackKind::ContractError,
+                Err(Ok(InvokeError::Abort)) | Err(Err(_)) => CallbackKind::HostAbort,
+            };
+            env.storage().instance().set(&PoolKey::LastKind, &kind);
+        }
+    }
+}
+
+use mock_pool::{MockPool, MockPoolClient};
+
+// ---------------------------------------------------------------------------
 // Harness: a real escrow instance whose settlement token is the mock
 // ---------------------------------------------------------------------------
 
@@ -234,6 +399,8 @@ struct Harness {
     escrow: EscrowContractClient<'static>,
     escrow_id: Address,
     mock: MockTokenClient<'static>,
+    pool: MockPoolClient<'static>,
+    pool_id: Address,
     token: token::Client<'static>,
     buyer: Address,
     cooperative: Address,
@@ -253,6 +420,10 @@ fn harness_with(env: Env, terms: Terms, oracle: Option<OracleConfig>) -> Harness
     mock.mint(&buyer, &(terms.total_amount * 3));
     let token = token::Client::new(&env, &token_id);
 
+    let pool_id = env.register(MockPool, ());
+    let pool = MockPoolClient::new(&env, &pool_id);
+    pool.init(&token_id);
+
     let escrow_id = env.register(EscrowContract, ());
     let escrow = EscrowContractClient::new(&env, &escrow_id);
     escrow.initialize(
@@ -271,6 +442,8 @@ fn harness_with(env: Env, terms: Terms, oracle: Option<OracleConfig>) -> Harness
         escrow,
         escrow_id,
         mock,
+        pool,
+        pool_id,
         token,
         buyer,
         cooperative,
@@ -301,6 +474,38 @@ impl Harness {
     fn arm(&self, method: &str) {
         self.mock
             .set_callback(&self.escrow_id, &Symbol::new(&self.env, method));
+    }
+
+    /// Opt into the lending-pool path before `lock`, with the hostile mock
+    /// pool registered in `harness_with`.
+    fn enable_yield(&self) {
+        self.escrow.configure_yield(&YieldConfig {
+            pool: self.pool_id.clone(),
+            max_utilisation_bps: 10_000,
+            recipient: YieldRecipient::Buyer,
+            loss_bearer: LossBearer::Buyer,
+        });
+    }
+
+    /// Point the pool's callback at the escrow method `method`.
+    fn arm_pool(&self, method: &str) {
+        self.pool.set_callback(
+            &self.escrow_id,
+            &Symbol::new(&self.env, method),
+            &Vec::new(&self.env),
+        );
+    }
+
+    fn assert_pool_callback_blocked(&self) {
+        assert!(
+            self.pool.attempts() >= 1,
+            "pool callback was never attempted"
+        );
+        assert_eq!(
+            self.pool.last_callback_kind(),
+            CallbackKind::HostAbort,
+            "expected the host re-entry ban to stop the pool callback"
+        );
     }
 
     fn assert_callback_blocked(&self) {
@@ -562,9 +767,18 @@ fn oracle_harness() -> Harness {
     mock_oracle::MockOracleClient::new(&env, &oracle_id).set_price(&66_700_000_000, &0);
     let oracle = OracleConfig {
         oracle_contract: oracle_id,
-        price_asset: symbol_short!("NGN"),
+        price_asset: Some(symbol_short!("NGN")),
+        stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 2_000_000_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
     harness_with(env, Terms::default(), Some(oracle))
 }
@@ -632,4 +846,175 @@ fn mock_token_transfer_moves_balances_without_a_callback() {
     assert_eq!(h.token.balance(&h.buyer), buyer_before - h.deposit());
     assert_eq!(h.escrow_balance(), h.deposit());
     assert_eq!(h.mock.attempts(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Lending-pool paths (#429–#431, issue #479)
+//
+// The pool is the third external contract the escrow calls. Every pool entry
+// point (`supply`, `withdraw`, `balance`) attempts to call back into the
+// escrow method that is currently running. The host re-entry ban rejects the
+// callback; the outer call must still succeed and leave the documented state
+// and balances intact.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lock_cannot_reenter_lock_from_pool_supply() {
+    let h = harness();
+    h.enable_yield();
+    h.arm_pool("lock");
+    let buyer_before = h.token.balance(&h.buyer);
+
+    h.escrow.lock();
+
+    h.assert_pool_callback_blocked();
+    assert_eq!(h.escrow.get_status(), Status::Locked);
+    // 300_000 deposit, 150_000 of it supplied to the pool.
+    assert_eq!(h.escrow_balance(), h.deposit() - h.bps(1_500));
+    assert_eq!(h.escrow.get_yield_state().principal_supplied, h.bps(1_500));
+    assert_eq!(h.token.balance(&h.buyer), buyer_before - h.deposit());
+}
+
+#[test]
+fn claim_advance_2_cannot_reenter_itself_from_pool_withdraw() {
+    let h = harness();
+    h.enable_yield();
+    h.escrow.lock();
+    h.escrow.release_advance_1();
+    h.escrow.claim_advance_1();
+    h.escrow.mark_checkpoint();
+    h.escrow.release_advance_2();
+    h.arm_pool("claim_advance_2");
+
+    h.escrow.claim_advance_2();
+
+    h.assert_pool_callback_blocked();
+    assert!(h.escrow.get_commitment().advance2_claimed);
+    assert_eq!(h.token.balance(&h.cooperative), h.bps(3_000));
+    assert_eq!(h.escrow.get_yield_state().principal_supplied, 0);
+}
+
+#[test]
+fn claim_all_open_tranches_cannot_reenter_itself_from_pool_withdraw() {
+    let h = harness();
+    h.enable_yield();
+    h.escrow.lock();
+    h.escrow.release_advance_1();
+    h.escrow.mark_checkpoint();
+    h.escrow.release_advance_2();
+    h.arm_pool("claim_all_open_tranches");
+
+    h.escrow.claim_all_open_tranches();
+
+    h.assert_pool_callback_blocked();
+    let c = h.escrow.get_commitment();
+    assert!(c.advance1_claimed && c.advance2_claimed);
+    assert_eq!(h.token.balance(&h.cooperative), h.bps(3_000));
+}
+
+#[test]
+fn settle_cannot_reenter_itself_from_pool_balance() {
+    let h = harness();
+    h.enable_yield();
+    h.drive_to_delivered(1_000);
+    h.arm_pool("settle");
+
+    h.escrow.settle();
+
+    h.assert_pool_callback_blocked();
+    assert_eq!(h.escrow.get_status(), Status::Settled);
+    assert_eq!(h.escrow_balance(), 0);
+    assert_eq!(h.escrow.get_yield_state().principal_supplied, 0);
+}
+
+#[test]
+fn cancel_cannot_reenter_itself_from_pool_withdraw() {
+    let h = harness();
+    h.enable_yield();
+    h.escrow.lock();
+    h.arm_pool("cancel");
+    let buyer_before = h.token.balance(&h.buyer);
+
+    h.escrow.cancel();
+
+    h.assert_pool_callback_blocked();
+    assert_eq!(h.escrow.get_status(), Status::Cancelled);
+    assert_eq!(h.escrow_balance(), 0);
+    assert_eq!(h.token.balance(&h.buyer), buyer_before + h.deposit());
+    assert_eq!(h.escrow.get_yield_state().principal_supplied, 0);
+}
+
+#[test]
+fn expire_remainder_window_cannot_reenter_itself_from_pool_withdraw() {
+    let h = harness();
+    h.enable_yield();
+    h.escrow.lock();
+    h.escrow.release_advance_1();
+    h.escrow.claim_advance_1();
+    h.escrow.mark_checkpoint();
+    h.escrow.release_advance_2();
+    h.escrow.ready_for_delivery();
+    let deadline = h.escrow.get_commitment().remainder_deadline;
+    h.env.ledger().set_timestamp(deadline + 1);
+    h.arm_pool("expire_remainder_window");
+
+    h.escrow.expire_remainder_window();
+
+    h.assert_pool_callback_blocked();
+    assert_eq!(h.escrow.get_status(), Status::Defaulted);
+    assert_eq!(h.escrow_balance(), 0);
+    assert_eq!(h.token.balance(&h.cooperative), h.deposit());
+}
+
+#[test]
+fn reclaim_on_nondelivery_cannot_reenter_itself_from_pool_withdraw() {
+    let h = harness();
+    h.enable_yield();
+    h.escrow.lock();
+    let deadline = h.escrow.get_commitment().delivery_deadline;
+    h.env.ledger().set_timestamp(deadline + 1);
+    h.arm_pool("reclaim_on_nondelivery");
+    let buyer_before = h.token.balance(&h.buyer);
+
+    h.escrow.reclaim_on_nondelivery();
+
+    h.assert_pool_callback_blocked();
+    assert_eq!(h.escrow.get_status(), Status::Forfeited);
+    assert_eq!(h.escrow_balance(), 0);
+    assert_eq!(h.token.balance(&h.buyer), buyer_before + h.deposit());
+}
+
+#[test]
+fn retry_withdrawal_cannot_reenter_itself_from_pool_withdraw() {
+    let h = harness();
+    h.enable_yield();
+    h.escrow.lock();
+    h.escrow.release_advance_1();
+    h.escrow.claim_advance_1();
+    h.escrow.mark_checkpoint();
+    h.escrow.release_advance_2();
+    // Freeze the pool so the tranche-2 claim queues a pending payout.
+    h.pool.set_frozen(&true);
+    h.escrow.claim_advance_2();
+    assert_eq!(h.escrow.get_yield_state().pending.len(), 1);
+    h.pool.set_frozen(&false);
+    h.arm_pool("retry_withdrawal");
+
+    h.escrow.retry_withdrawal();
+
+    h.assert_pool_callback_blocked();
+    assert_eq!(h.escrow.get_yield_state().pending.len(), 0);
+    assert_eq!(h.token.balance(&h.cooperative), h.bps(3_000));
+}
+
+/// The mock pool itself moves tokens and reports positions correctly, so the
+/// assertions above are not vacuous. This guards the harness, not the contract.
+#[test]
+fn mock_pool_moves_tokens_without_a_callback() {
+    let h = harness();
+    h.enable_yield();
+    h.escrow.lock();
+    assert_eq!(h.escrow.get_yield_state().principal_supplied, h.bps(1_500));
+    assert_eq!(h.pool.balance(&h.escrow_id), h.bps(1_500));
+    assert_eq!(h.pool.attempts(), 0);
 }

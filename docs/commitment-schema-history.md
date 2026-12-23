@@ -567,7 +567,115 @@ once by `initialize`.
 `get_price_index_base`, `claim_all_open_tranches`. `initialize` gains `meta`
 and `price_index_config` arguments.
 
-## 15. Maintaining this file
+## 15. Next unreleased — member pool and the transparency ladder (#376–#379, #388–#391), view schema 4
+
+**WASM:** not uploaded yet. Adds to §14's shape; the next upload records its
+hash and version label here and in CHANGELOG.
+
+**`Commitment` — unchanged** (34 fields). Everything below is stored apart
+from it, so `get_commitment` returns the same shape and no old reader breaks.
+
+**`CommitmentTerms` (the `initialize` argument and `CommitmentView.terms`) —
+3 fields added (#378, #379):**
+
+| field | type | meaning |
+| --- | --- | --- |
+| `payout_rung` | `PayoutRung` | transparency-ladder rung, fixed at `initialize` |
+| `coop_margin_bps` | `u32` | the cooperative's Rung 3 margin, `0..=10_000`; `0` in Rungs 1 and 2 |
+| `wallet_rebind_cooldown_secs` | `u64` | minimum time between two bindings of one member's wallet; `0` = none |
+
+`PayoutRung` is a unit enum (`ScVec([Symbol])` on the wire): `Transparent`
+(Rung 1), `MemberClaims` (Rung 2), `DirectByDefault` (Rung 3).
+
+**Read view:** `CommitmentView` schema version bumped `3` → `4`. A commitment
+initialized without the new terms reads `Transparent`, `0`, `0` — the Rung 1
+behaviour every version-3 commitment without a root has. An `initialize`
+caller built against the version-3 `CommitmentTerms` must add the three
+fields (Soroban decodes a missing non-`Option` key as an error, §0 rule 2).
+
+**New stored entries (not `Commitment` fields):**
+
+| key | storage | type | written by |
+| --- | --- | --- | --- |
+| `DataKey::MemberRegistry` | instance | `Address` | `set_member_registry` (#391) |
+| `DataKey::AllocationRoot` | instance | `AllocationCommitment { root, member_count, total_share_bps }` | `set_allocation_root` (#388) |
+| `DataKey::MemberPoolFunded` | instance | `i128` | `settle` in Rungs 2/3 |
+| `DataKey::MemberPool` | instance | `MemberPool { remaining, claim_deadline, claimed_count }` | `settle`; removed by `sweep_member_pool` |
+| `DataKey::MemberClaimed(member_hash)` | persistent | `bool` | `claim_share`, `push_shares` |
+| `DataKey::PayoutTerms` | instance | `PayoutTerms { payout_rung, coop_margin_bps, wallet_rebind_cooldown_secs }` | `initialize`, only when not the Rung 1 defaults (#378) |
+| `DataKey::MemberWallet(member_hash)` | persistent | `MemberWallet { wallet, bound_at }` | `bind_member_wallet` (#379) |
+
+**Error — 16 added:** `MemberRegistryAlreadySet=108`,
+`MemberRegistryNotSet=109`, `MemberAlreadyCommitted=110`,
+`MemberReleaseNotTerminal=111`, `AllocationRootAlreadySet=112`,
+`AllocationRootNotSet=113`, `InvalidProof=114`, `MemberAlreadyClaimed=115`,
+`ClaimWindowClosed=116`, `ClaimWindowOpen=117` (#388–#391);
+`InvalidCoopMargin=118`, `PayoutRungMismatch=119`,
+`AllocationRootRequired=120`, `WalletRebindTooSoon=121`,
+`InvalidMemberWallet=122`, `PushBatchTooLarge=123` (#378, #379).
+
+**Events added (8):** `allocation_root_set`, `member_pool_funded_event`,
+`share_claimed`, `member_pool_swept` (#388); `share_pushed`,
+`share_to_cooperative`, `member_wallet_bound`, `allocation_remainder`
+(#377–#379) — see [events.md](./events.md).
+
+**Functions added (14):** `set_allocation_root`, `get_allocation_root`,
+`get_member_pool`, `has_claimed`, `quote_share`, `claim_share`,
+`sweep_member_pool`, `set_member_registry`, `get_member_registry`,
+`consent_multi_commitment`, `release_members` (#388–#391); `push_shares`,
+`bind_member_wallet`, `get_member_wallet` (#378, #379).
+
+## 16. Next unreleased — the member lifecycle (#380–#383), view schema 5
+
+**WASM:** not uploaded yet. Adds to §15's shape; the next upload records its
+hash and version label here and in CHANGELOG.
+
+**`Commitment` — unchanged** (34 fields).
+
+**`CommitmentTerms` (the `initialize` argument and `CommitmentView.terms`) —
+2 fields added (#381, #382):**
+
+| field | type | meaning |
+| --- | --- | --- |
+| `departed_member_policy` | `DepartedMemberPolicy` | where a departed member's share goes, fixed at `initialize` |
+| `member_claim_window_secs` | `u64` | how long members may claim once the pool is funded; `0` = `claim_window_secs`; at most 90 days |
+
+`DepartedMemberPolicy` is a unit enum (`ScVec([Symbol])` on the wire):
+`ToCooperative`, `ToEstate`, `RedistributeProRata`. `PayoutTerms` gains the
+same two fields, and is now also stored when either differs from its
+default.
+
+**Read view:** `CommitmentView` schema version bumped `4` → `5`. A commitment
+initialized without the new terms reads `ToCooperative`, `0` — exactly how a
+version-4 commitment behaves. An `initialize` caller built against the
+version-4 `CommitmentTerms` must add the two fields (§0 rule 2). The factory's
+mirror `CommitmentTerms` and `DepartedMemberPolicy` change in step.
+
+**New stored entries (not `Commitment` fields):**
+
+| key | storage | type | written by |
+| --- | --- | --- | --- |
+| `DataKey::AllocationVersion` | instance | `u32` | `amend_allocation` (#380); absent = version 1 |
+| `DataKey::DepartedMembers` | instance | `Vec<DepartedMember { member_hash, share_bps, estate_wallet, voluntary, departed_at, resolved }>` | `mark_member_departed`, `settle` (#381); at most 20 |
+| `DataKey::SweepCursor` | instance | `u32` | `sweep_unclaimed_member_shares` (#382) |
+
+**Error — 11 added** (after main's `MemberNotInAllocation=133`, which
+`mark_member_departed` reuses): `AllocationTotalChanged=134`,
+`AllocationHasDepartures=135`, `MemberAlreadyDeparted=136`,
+`InvalidEstateWallet=137`, `MemberConsentUnverifiable=138`,
+`InvalidMemberClaimWindow=139`, `RedistributionFixed=140`,
+`AmendmentRootRequired=141`, `TooManyDepartedMembers=142`,
+`NothingToSweep=143`, `AmendmentAfterClaims=144`.
+
+**Events added (4):** `allocation_amended` (#380), `member_departed`,
+`member_share_redirected` (#381), `member_share_swept` (#382) — see
+[events.md](./events.md).
+
+**Functions added (5):** `amend_allocation`, `get_allocation_version`
+(#380); `mark_member_departed`, `get_departed_members` (#381);
+`sweep_unclaimed_member_shares` (#382).
+
+## 17. Maintaining this file
 
 A new deployment that changes any of these five shapes needs a section here in
 the same PR that adds its CHANGELOG entry: the added fields with types, the new

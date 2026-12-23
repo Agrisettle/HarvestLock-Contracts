@@ -25,6 +25,14 @@ each status pays), [`dispute-stalling.md`](./dispute-stalling.md)
   is callable by anyone after `delivery_deadline + remainder_window_secs`.
   It sets `Forfeited` and returns the balance to the buyer's address,
   so a lost key no longer locks funds forever. See §2.
+- **Late operator attestation is bounded by an agreed window (#416).**
+  `CommitmentTerms::attestation_window_secs`, measured from
+  `delivery_deadline`, extends `confirm_delivery`'s cutoff to
+  `delivery_deadline + attestation_window_secs`. After that window lapses,
+  `confirm_delivery` returns `DeliveryDeadlinePassed` and only the
+  non-delivery path (`reclaim_on_nondelivery` / `expire_delivery_window`)
+  remains. The default `0` keeps the pre-#416 boundary at
+  `delivery_deadline` itself.
 - **The settlement asset's issuer sits above every one of these paths**
   (§4.5). For an issued stablecoin, the issuer can deauthorize the escrow
   address — freezing every transfer, including every deadline rescue — or
@@ -70,7 +78,7 @@ human-readable explanation of *why* each row is legal or not.
 | `mark_checkpoint` | Operator | Tranche 2 never opens; `ReadyForDelivery` unreachable | ***Nobody.*** The buyer's only exit is `reclaim_on_nondelivery` after `delivery_deadline` | 0; no record | **Griefing hole** (§4.3) |
 | `ready_for_delivery` | Cooperative | Remainder is never requested; the deal stalls at `Advance2Released` | Nobody early. Buyer waits out `delivery_deadline`, then `reclaim_on_nondelivery`; or both sign `cancel` | 0; no record | **Griefing hole** (§4.2) |
 | `fund_remainder` | Buyer | Delivery cannot be confirmed or settled | **Anyone** via `expire_remainder_window` (or `expire_remainder_with_bounty`) after the window; balance to the cooperative (minus optional `<= 100` bps caller bounty), buyer permanently barred | Loses the whole remaining escrow + bar | Complete remedy (§3.1) |
-| `confirm_delivery` | Operator | `settle` never runs; the remainder is locked | Buyer after `delivery_deadline` via `reclaim_on_nondelivery`; or both sign `cancel`/`cancel_with_unwind` | 0; no record; can even attest late | **Griefing hole** (§4.3), plus the race in `dispute-frontrunning.md` §3.1 |
+| `confirm_delivery` | Operator | `settle` never runs; the remainder is locked | Buyer after `delivery_deadline` via `reclaim_on_nondelivery`; or both sign `cancel`/`cancel_with_unwind` | 0; no record. The operator can attest late only inside the agreed `attestation_window_secs`; after it lapses `confirm_delivery` returns `DeliveryDeadlinePassed` and only the non-delivery path remains | Bounded by the agreed window; `0` keeps the historical boundary. See §4.3 and `dispute-frontrunning.md` §3.1 |
 | `fund_floor_topup` | Buyer | `settle` blocked when floor price exceeds available escrow | **Anyone** via `expire_floor_topup_window` after `floor_topup_deadline`; balance to the cooperative (minus optional `<= 100` bps caller bounty), buyer barred | Loses remaining escrow + bar | Same deadline-gated remedy as `fund_fx_shortfall` |
 | `fund_fx_shortfall` | Buyer | `settle` never runs; escrow sits in `Delivered` | **Anyone** via `expire_fx_shortfall_window` (or `expire_fx_shortfall_with_bounty`); cooperative gets the escrow (minus optional `<= 100` bps caller bounty), buyer barred | Keeps the shortfall; loses the bar only | **Remedy is incomplete** (§3.2) |
 | `resolve_dispute` | All three | The freeze continues | **Anyone** via `expire_dispute_window` after the window; status restored exactly | 0; re-flag possible | Bounded per flag, unbounded in aggregate (`dispute-stalling.md`) |
@@ -262,6 +270,15 @@ operator's own process, which is not implemented here. The operator's
 incentive to do this is whatever the buyer is willing to pay off-chain —
 and again, no consequence attaches to the operator itself.
 
+The late-attestation part is now bounded (#416). `confirm_delivery` is
+accepted only while `now <= delivery_deadline + attestation_window_secs`;
+strictly after that it returns `DeliveryDeadlinePassed` and the buyer's
+non-delivery path is exclusive. `attestation_window_secs = 0`, the default,
+makes the cutoff `delivery_deadline` itself, so a commitment that does not
+opt in behaves exactly as before. A positive window preserves the
+operator's ability to attest late for at most the agreed period; it does not
+remove the operator's power to attest a low quantity inside that period.
+
 ### 4.4 Mutual cancellation is the only rescue from a dead counterparty key
 
 `cancel` requires buyer and cooperative, so it cannot rescue a deal from
@@ -299,6 +316,15 @@ whose issuer has `AUTH_REVOCABLE` / `AUTH_CLAWBACK_ENABLED` set:
   the loss at full delivery, the buyer's refund stays as computed (zero in
   the pinned case), and the clawed-back tokens are simply burned. That is
   an economic loss, not a stuck state.
+
+The escrow now checks SAC authorization before moving value and fails early
+with `Error::EscrowTokenUnauthorized` when its own address is frozen, or
+`Error::RecipientTokenUnauthorized` when a payout recipient is frozen (#494).
+The permissionless `get_token_authorization` view reports `token`, whether the
+token exposes SAC `authorized` (`available`), and the escrow address's
+`escrow_authorized` state, so operators can tell a freeze from other failures.
+These checks turn the token-layer failure into a clear contract error and
+prevent partial state changes; they cannot lift the freeze.
 
 No contract change can prevent any of this; the issuer's powers are a
 property of the chosen settlement asset. A pilot should treat them as a
@@ -366,17 +392,20 @@ value-for-complexity order:
    `expire_delivery_window` (callable after `delivery_deadline +
    remainder_window_secs`, permissionless, transfers to the buyer,
    status `Forfeited`). The genuinely-stuck scenario in §2 is closed.
-2. **A `delivery_deadline` guard on `confirm_delivery`**, so late
-   delivery cannot beat the forfeiture right — the headline finding of
-   [`dispute-frontrunning.md`](./dispute-frontrunning.md), and it also
-   narrows the cooperative's §4.2 leverage.
+2. ~~**A `delivery_deadline` guard on `confirm_delivery`**~~ **Implemented
+   (#199, extended by #416)**: `confirm_delivery` is rejected with
+   `DeliveryDeadlinePassed` after `delivery_deadline +
+   attestation_window_secs` (`0` = the original `delivery_deadline`). With a
+   positive window the operator and the buyer can both act during that
+   window; after it lapses only the non-delivery path remains. See
+   [`dispute-frontrunning.md`](./dispute-frontrunning.md) §3.1.
 3. **Require resolved tranches before either expiry sweep**, mirroring
    `settle`'s `TrancheUnresolved` guard, so a sweep cannot eat a vested
    reclaim right.
-4. **An operator replacement or attestation-expiry path** (a
-   three-party-consented `reassign_operator`, or a bounded attestation
-   window after which the buyer's forfeiture is exclusive). The contract
-   currently has no way to recover from a lost operator key.
+4. **An operator replacement path.** The bounded attestation window
+   (#416) now caps how long a late attestation can race forfeiture, but a
+   lost operator key still has no recovery path: the contract has no
+   three-party-consented `reassign_operator` alternative.
 5. ~~**A caller bounty on permissionless terminal calls**~~ **Implemented (#453)**
    via `CommitmentTerms::caller_bounty_bps` (default `0`, capped at
    `MAX_CALLER_BOUNTY_BPS = 100` bps = 1% of swept balance) and the

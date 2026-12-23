@@ -243,9 +243,18 @@ fn allocation_and_oracle_config_carry_over() {
     let s = world(1_500, 1_500);
     let oracle = OracleConfig {
         oracle_contract: Address::generate(&s.env),
-        price_asset: Symbol::new(&s.env, "NGN"),
+        price_asset: Some(Symbol::new(&s.env, "NGN")),
+        stellar_asset: None,
         max_age_secs: 300,
         denominated_amount: 500_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
     let mut snapshot = s.contract.export_snapshot();
     snapshot.oracle_config = Vec::from_array(&s.env, [oracle.clone()]);

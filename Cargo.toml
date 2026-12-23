@@ -1,11 +1,17 @@
 [workspace]
 resolver = "2"
-members = ["contracts/escrow", "contracts/factory", "contracts/position", "contracts/cover"]
+members = ["contracts/blend-adapter", "contracts/escrow", "contracts/factory", "contracts/member-registry", "contracts/receipt-registry", "contracts/position", "contracts/cover", "contracts/household-account", "contracts/coop-account", "contracts/receipts"]
 
 [workspace.package]
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/agrisettle/HarvestLock-Contracts"
+
+# Tests spend most of their time inside the Soroban host, so optimise the
+# dependencies only. Workspace crates stay unoptimised, and release builds (the
+# deployed WASM) don't use this profile.
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.release]
 opt-level = "z"

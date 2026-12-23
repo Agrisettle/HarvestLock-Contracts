@@ -23,6 +23,16 @@ implementation surfaces things neither anticipated. When it drifts, trust
 this file for "what actually exists" and flag the drift rather than
 silently reconciling it.
 
+## Reflector feed selection (#427)
+
+Each commitment selects a symbol or a Stellar token address. The
+[interface guide](docs/0002-interface-spec.md#2-get_oracle_config) covers
+client migration and the delivery quote on replacement. The
+[offline example](examples/reflector-replay/EXAMPLE.md) calls the locally
+built escrow against both Testnet oracles at ledger 6,304,213. No deployment
+was made. Regenerate clients for the new contract only. Existing deployed
+contracts keep their original interface.
+
 ## Toolchain state (as of this session)
 
 - Rust `1.97.1`, target `wasm32v1-none` already installed (this is the
@@ -93,9 +103,31 @@ silently reconciling it.
 
 ## What's implemented
 
-One contract, `contracts/escrow`, crate name `harvestlock-escrow`. One
-`Commitment` per contract instance, matching PRD §4.8's "one instance per
-commitment."
+Two contracts are implemented: `contracts/escrow` (`harvestlock-escrow`),
+with one `Commitment` per instance as required by PRD §4.8, and the optional
+`contracts/receipt-registry` (`harvestlock-receipt-registry`) for warehouse
+capacity and lot reservations.
+
+### Receipt registry (#412–#415)
+
+The registry stores warehouse-published capacity by depot and season, lot
+quantities with evidence hashes, per-escrow bookings, and cooperative
+pledges. It rejects overbooking and double-pledging within the registry;
+splits can consume only unpledged quantity. When an escrow opts in during
+`Draft`, its `lock` verifies a matching booking and pledged quantity covering
+the contracted terms. Older escrows remain unaffected.
+
+Terminal resources are released explicitly through permissionless
+`release_terminal`, rather than calling back into the registry from escrow
+terminal methods. This avoids re-entry; delayed cleanup leaves capacity
+temporarily unavailable but cannot reopen a live commitment's reservation.
+Cross-system pledges, false operator attestations, and evidence retention are
+not defended; see [`docs/receipts-threat-model.md`](docs/receipts-threat-model.md).
+The property state machine is in
+[`contracts/receipt-registry/tests/state_machine_model.rs`](contracts/receipt-registry/tests/state_machine_model.rs).
+CI runs the receipt lifecycle against a local quickstart network and uploads
+the execution transcript; this checkout has no container runtime, so no
+local-network transcript has been generated here.
 
 The state machine, now with **two-phase funding** and the **buyer-default /
 seller-non-delivery forfeiture paths** — this was the top item in last
@@ -1710,3 +1742,96 @@ ignored) and static guards (`check_interface_spec.sh`, `check_auth_docs.sh`,
 `check_error_discriminants.sh`) pass. Remaining before merge: full integration
 suite, regenerate `contracts/escrow/interface.snapshot` and TS bindings/XDR
 fixtures with stellar-cli, and capture the #458 zero-XLM testnet transcript.
+
+## Session 2026-12-18 — arbiter panel, bounded arbiter, Blend, cover funding (#436, #438, #441, #442)
+
+- **#442**: k-of-n commit-reveal panel in the escrow (`configure_arbiter_panel`,
+  `commit_panel_vote`, `reveal_panel_vote`, `tally_panel`). No winner means the
+  ordinary dispute timeout; with a winner the timeout is refused until the tally
+  runs. Tests: `contracts/escrow/tests/arbiter_panel.rs`.
+- **#441**: most of it existed as `configure_arbiter`/`arbiter_rule` (#444). Added
+  `RulingOutcome::SettleAsAttested`, refused a party as arbiter, and fixed
+  `arbiter_rule` paying from the raw token balance. All rulings now share
+  `apply_ruling`. `docs/dispute-scope.md` rewritten where it said no arbiter exists.
+- **#438**: `contracts/blend-adapter`, run against the live Blend V2 testnet pool by
+  `scripts/blend-e2e.sh`. Results and limits: `docs/blend-testnet-integration.md`.
+- **#436**: `docs/drought-cover-funding.md` recommends a capped donor-funded pool
+  with a buyer-paid pure premium for the pilot. **Still to do:** link it from the
+  PRD roadmap, which lives in the sibling `HarvestLock` repo.
+
+- With #433/#434 (merged the same day): `transfer_buyer` also refuses an arbiter,
+  and `get_receivable_view` reports what a `SplitFunds` ruling paid.
+
+**The escrow cannot be uploaded as built.** The release WASM is 219,620 bytes
+against a network limit of 131,072, and `main` was already over it: the 129,775 in
+`wasm_size.baseline` predates the merge of #504. About 108 KB is doc-comment text in
+`contractspecv0`. `scripts/strip-spec-docs.mjs` writes a copy without it (110,976
+bytes, all code sections identical), and that copy is what ran on testnet. Moving
+long `///` text to `//` remains the real fix. `scripts/deploy.sh` and
+`scripts/e2e.sh` still upload the full build.
+
+## Session 2026-12-19 — Rung 3, the rung as a term, rounding disclosure (#376–#379)
+
+Built on #519's Rung 2 (#388–#391), not beside it: its root, leaf encoding,
+pool and claims are unchanged. What #376–#379 added on top, and the calls a
+reviewer may question:
+
+- **#378**: `payout_rung` / `coop_margin_bps` / `wallet_rebind_cooldown_secs`
+  in `CommitmentTerms`, view schema 4. The rung is now a term the buyer signs:
+  `set_allocation_root` refuses Rung 1 and Rungs 2/3 cannot `lock` without a
+  root. #519's Rung 2 tests now initialize with `MemberClaims` (`rung2_world`).
+  Rung 3: margin to the cooperative at `settle`, pool = payment − margin,
+  `push_shares` with leaves + proofs (the contract never sees wallets, so the
+  spec's `PushCursor` could not exist). Page cap 20 from measurement.
+- **#379**: `bind_member_wallet` is the push opt-in, not a route — §6 ("the
+  wallet is in the leaf") still holds; a push pays only a leaf whose own
+  wallet is the bound one.
+- **Fallback** (#378): a member with no wallet is a leaf whose wallet is the
+  cooperative's address, visible to the buyer at `Draft`; pushes pay it with
+  `share_to_cooperative`.
+- **#377**: `sweep_member_pool` emits `allocation_remainder`; policy and the
+  Hamilton comparison in `transparency-ladder.md` §14, worked example in
+  `0003-lifecycle-narrative.md` §13.
+- **#376**: the root itself was #519's; added golden fixtures (TS writes, both
+  languages check), 1,000-member proof tests and the cost comparison in
+  `gas-costs.md`. `set_allocation` stays (ladder §4), so on-chain claims stay
+  capped at 200 members.
+- Also fixed what was red on `main`: `docs/0002-interface-spec.md` had no
+  sections for #519's functions (the "auth doc comments" CI job).
+
+## Session 2026-12-19 — household account, passkey costs, recovery drills, coop-account guide (#463–#466)
+
+- **#463**: new crate `contracts/household-account`. One `C...` address per
+  shared handset, one ed25519 sub-key per member, a per-member ledger.
+  Members `claim` their own share (the account calls `claim_share` itself and
+  credits the measured balance change) and `withdraw` only their own balance.
+  Key changes need the cooperative and one member. It does not depend on the
+  coop account. Suite: `contracts/household-account/tests/household.rs`,
+  against a real Rung 2 commitment.
+- **#464–#466** run against the real `contracts/coop-account` from #523:
+  - `tests/passkey_costs.rs` (#464): about 3M instructions per passkey;
+    table in `gas-costs.md`, regenerated with `BLESS_COOP_BUDGET=1`.
+  - `tests/recovery_drill.rs` (#465): the four scenarios; table in
+    `coop-account.md` §10, regenerated with `BLESS_RECOVERY_DRILL=1`.
+  - `tests/threat_model.rs` (#466): one test per threat row in
+    `coop-account.md` §12, plus a test that every row links to a real test,
+    an accepted risk, or an open question.
+  - The guide went into the existing `coop-account.md` as §9–§13. §1–§8 are
+    unchanged apart from one pointer at the end of §5.
+- **Added `contracts/coop-account` to the workspace members.** #523 did not,
+  so nothing built or tested it in CI, and `cargo` refused to build it from
+  its own directory. Its tests now run in the coverage job
+  (`cargo llvm-cov --workspace`), and `stellar contract build` now builds its
+  WASM.
+- **Found while doing this:** `coop-account.md` (from #523) refers to
+  `tests/check_auth.rs`, `tests/escrow_lifecycle.rs`,
+  `tests/webauthn_vectors.rs`, `tests/budget.rs` and `tests/common/mod.rs`
+  in `contracts/coop-account`. None of them is in the repo. The new suites
+  use different file names (and `tests/support/`) so they cannot collide if
+  those files are added later.
+- **Open, for the maintainers:** drills 2 and 4 confirm what §8 says: a lead
+  key in the wrong hands can veto every recovery. The drills pin today's
+  behaviour; if one of the §8 options is chosen, those two tests change.
+- Not verified here: the WASM builds (the `wasm32v1-none` target could not
+  be installed in this environment) and coverage (`cargo llvm-cov` not
+  available). Tests ran with Rust 1.97.0, not the pinned 1.97.1.

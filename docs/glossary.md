@@ -22,7 +22,7 @@ file explains what the code means, not what it does.
 | `Settled` | Settlement has completed; all escrow funds have been distributed to the cooperative and/or refunded to the buyer. The commitment is finished. |
 | `Cancelled` | Both the buyer and the cooperative agreed to unwind the deal; any escrowed funds were returned to the buyer. |
 | `Defaulted` | The buyer failed to fund the remainder before its deadline, **or** failed to pay an FX shortfall before its deadline; escrowed funds were swept to the cooperative. |
-| `Forfeited` | The cooperative never reached `Delivered` before the delivery deadline; escrowed funds were returned to the buyer. |
+| `Forfeited` | The cooperative never reached `Delivered` before the delivery deadline (or the agreed attestation window); escrowed funds were returned to the buyer. |
 | `Disputed` | One of the three named parties froze the commitment; every other state-changing call is blocked until the freeze is lifted by unanimous consent or its deadline passes. |
 
 ---
@@ -87,6 +87,61 @@ file explains what the code means, not what it does.
 | 54 | `DisallowedDisputeOutcome` | `arbiter_rule` requested a `RulingOutcome` that is not in the allowed outcome set for the active dispute's `DisputeReason`. |
 | 55 | `PredecessorNotSettled` | `initialize_rollover` (or factory `rollover`) was given a `previous_escrow` that is self-referential, uninitialized, unreachable, or not in terminal `Status::Settled`. |
 | 56 | `RolloverPartyMismatch` | `initialize_rollover` (or factory `rollover`) was called with a `buyer` or `cooperative` address that does not match the settled predecessor commitment. |
+| 88 | `TrancheCapReached` | `add_tranche` was called when the commitment already has `MAX_TRANCHES` tranches. |
+| 89 | `InvalidTranche` | The tranche index passed to `claim_advance` or `reclaim_advance` does not exist. |
+| 90 | `DepegAlreadyConfigured` | `configure_depeg_breaker` was called a second time. |
+| 91 | `InvalidDepegConfig` | `configure_depeg_breaker` received invalid parameters. |
+| 92 | `DepegNotConfigured` | `check_peg` was called on a commitment with no depeg breaker. |
+| 93 | `PegHoldActive` | Settlement was attempted while a peg hold is open. |
+| 94 | `DepegDetected` | The settlement token is off its peg and no hold is open yet; call `check_peg`. |
+| 95 | `DeliveryNotAttested` | A `SettleAsAttested` ruling was requested for a dispute that was not flagged from `Delivered`, so there is no attestation to settle on. |
+| 96 | `NotAPanelArbiter` | The caller-supplied `arbiter` is not on the configured panel. |
+| 97 | `PanelCommitClosed` | `commit_panel_vote` was called after `commit_deadline`. |
+| 98 | `PanelVoteAlreadyCast` | This arbiter already committed (or already revealed) its vote. |
+| 99 | `PanelRevealNotOpen` | `reveal_panel_vote` was called at or before `commit_deadline`. |
+| 100 | `PanelRevealClosed` | `reveal_panel_vote` was called after `reveal_deadline`; the vote does not count. |
+| 101 | `PanelVoteNotCommitted` | `reveal_panel_vote` was called by an arbiter that never committed. |
+| 102 | `PanelCommitmentMismatch` | The revealed vote and salt do not hash to the arbiter's commitment. |
+| 103 | `PanelVotingOpen` | `tally_panel` was called while a vote can still be cast or revealed. |
+| 104 | `PanelNoRuling` | No vote reached the threshold with a strict lead. The dispute ends by agreement or by timeout instead. |
+| 105 | `PanelRulingPending` | `expire_dispute_window` was called although the panel reached a ruling; call `tally_panel`. |
+| 106 | `OraclePricesDiverged` | Both configured oracle sources are usable but differ by more than `oracle_config.max_divergence_bps`; settlement waits until they agree. |
+| 107 | `OracleHistoryTooThin` | The oracle's records cover less than half of `oracle_config.twap_window_secs`; wait for more rounds to be published. |
+| 108 | `MemberRegistryAlreadySet` | `set_member_registry` was called when a registry is already configured; it is immutable (#391). |
+| 109 | `MemberRegistryNotSet` | A member-uniqueness call on a commitment with no registry configured (#391). |
+| 110 | `MemberAlreadyCommitted` | `set_allocation` was refused: the registry reports a member as already counted by another live commitment (#391). |
+| 111 | `MemberReleaseNotTerminal` | `release_members` before the commitment reached a terminal status (#391). |
+| 112 | `AllocationRootAlreadySet` | `set_allocation_root` called when a root is already committed; it is immutable (#388). |
+| 113 | `AllocationRootNotSet` | A member claim, push or sweep on a commitment with no allocation root (#388). |
+| 114 | `InvalidProof` | `claim_share`'s proof does not reconstruct the committed root (#388). |
+| 115 | `MemberAlreadyClaimed` | This member has already been paid (#388). |
+| 116 | `ClaimWindowClosed` | The member claim window has closed, or the pool was already swept (#388). |
+| 117 | `ClaimWindowOpen` | `sweep_member_pool` while the claim window is still open (#388). |
+| 118 | `InvalidCoopMargin` | `coop_margin_bps` is over 10,000, or non-zero in a rung other than `DirectByDefault` (#378). |
+| 119 | `PayoutRungMismatch` | The call needs a different `payout_rung`: a root on a Rung 1 commitment, or a push or wallet binding outside Rung 3 (#378, #379). |
+| 120 | `AllocationRootRequired` | `lock` in Rung 2 or 3 without an allocation root (#378). |
+| 121 | `WalletRebindTooSoon` | The member's wallet was bound less than `wallet_rebind_cooldown_secs` ago (#379). |
+| 122 | `InvalidMemberWallet` | The wallet to bind is this escrow contract or the cooperative itself (#379). |
+| 123 | `PushBatchTooLarge` | `push_shares` was given more than `MAX_PUSH_SHARES` (20) entries (#378). |
+
+---
+
+## PayoutRung variants (#378)
+
+| Variant | Rung | Settlement |
+| --- | --- | --- |
+| `Transparent` | 1 (default) | `settle` pays the cooperative one lump sum; it distributes off chain. |
+| `MemberClaims` | 2 | `settle` holds the allocated share of the payment; members pull with `claim_share`. |
+| `DirectByDefault` | 3 | The cooperative keeps its `coop_margin_bps`; members split the rest by share, pushed to bound wallets with `push_shares` or pulled. |
+| 145 | `KybAttestationMissing` | `lock` or a buyer reassignment found no KYB attestation for the buyer at the configured `kyb_attestor` contract. |
+| 146 | `KybAttestationExpired` | The buyer's KYB attestation at `kyb_attestor` has expired (`expiry <= now`); renew it off-chain and retry. |
+| 147 | `EscrowTokenUnauthorized` | The escrow contract address is deauthorized on the settlement token's SAC (issuer freeze). Re-authorize it before any value-moving call. |
+| 148 | `RecipientTokenUnauthorized` | A payout recipient is deauthorized on the settlement token's SAC. Re-authorize the recipient before retrying. |
+| 149 | `DepegTopupUnfunded` | `settle` needs the buyer's depeg top-up funded before it can pay the cooperative's adjusted entitlement. |
+| 150 | `NoDepegTopup` | `fund_depeg_topup` or `expire_depeg_topup_window` was called when no depeg top-up is open or owed. |
+| 151 | `DepegTopupAlreadyFunded` | The depeg top-up was already funded. |
+| 152 | `DepegTopupWindowPassed` | `fund_depeg_topup` was called after `depeg_topup_deadline`. |
+| 153 | `DepegTopupWindowNotPassed` | `expire_depeg_topup_window` was called at or before `depeg_topup_deadline`. |
 
 ---
 
@@ -112,3 +167,4 @@ file explains what the code means, not what it does.
 | `ForfeitToBuyer` | Transitions to `Forfeited` and refunds the current escrow balance to `buyer`. |
 | `DefaultToCooperative` | Transitions to `Defaulted` and sweeps the current escrow balance to `cooperative`. |
 | `SplitFunds` | Transitions to `Settled` and splits the current escrow balance between `cooperative` (`coop_bps / 10_000`) and `buyer` (the remainder). |
+| `SettleAsAttested` | Transitions to `Settled` with exactly the payout `settle` computes from the recorded delivery attestation. Only for a dispute flagged from `Delivered`. |

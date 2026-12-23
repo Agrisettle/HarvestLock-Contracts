@@ -114,6 +114,14 @@ fn cannot_initialize_twice() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&s.env),
         &None,
@@ -167,6 +175,14 @@ fn initialize_allows_buyer_cooperative_and_warehouse_to_be_one_address() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -223,6 +239,14 @@ fn zero_total_amount_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -261,6 +285,14 @@ fn zero_claim_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -299,6 +331,14 @@ fn zero_remainder_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -337,6 +377,14 @@ fn zero_delivery_window_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -375,6 +423,14 @@ fn advance_bps_over_10000_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -415,6 +471,14 @@ fn max_total_amount_is_accepted_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -461,6 +525,14 @@ fn total_amount_over_max_is_rejected_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -671,9 +743,18 @@ fn instance_storage_layout_stays_well_below_the_entry_size_limit() {
 
     let oracle_config = OracleConfig {
         oracle_contract: Address::generate(&s.env),
-        price_asset: Symbol::new(&s.env, "NGN"),
+        price_asset: Some(Symbol::new(&s.env, "NGN")),
+        stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 2_000_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
     set_oracle_config_for_size_measurement(&s, &oracle_config);
     let with_oracle_size = stored_instance_entry_size(&s.env);
@@ -1056,13 +1137,30 @@ fn setup_with_oracle_denomination(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs,
             denominated_amount,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1083,6 +1181,142 @@ fn setup_with_oracle_denomination(
     )
 }
 
+// A strict SEP-40 provider so sending the right feed the wrong asset fails.
+mod selective_oracle {
+    use super::mock_oracle::{Asset, PriceData};
+    use soroban_sdk::{contract, contractimpl, Env};
+
+    #[contract]
+    pub struct Oracle;
+
+    #[contractimpl]
+    impl Oracle {
+        pub fn lastprice(env: Env, asset: Asset) -> Option<PriceData> {
+            let price = match asset {
+                Asset::Other(s) if s == soroban_sdk::symbol_short!("EUR") => 107,
+                Asset::Stellar(a) if a == env.current_contract_address() => 45,
+                _ => return None,
+            };
+            Some(PriceData {
+                price,
+                timestamp: env.ledger().timestamp(),
+            })
+        }
+    }
+}
+
+#[test]
+fn oracle_rate_accepts_legacy_fiat_and_dex_wire_configs() {
+    // Send raw maps so this exercises the pre-#427 four-field input too.
+    let env = Env::default();
+    env.mock_all_auths();
+    let oracle = env.register(selective_oracle::Oracle, ());
+    for (field, asset, expected) in [
+        ("price_asset", symbol_short!("EUR").into_val(&env), 107),
+        ("stellar_asset", oracle.clone().into_val(&env), 45),
+    ] {
+        let mut config = soroban_sdk::Map::<Symbol, soroban_sdk::Val>::new(&env);
+        config.set(
+            Symbol::new(&env, "oracle_contract"),
+            oracle.clone().into_val(&env),
+        );
+        config.set(Symbol::new(&env, "max_age_secs"), 300u64.into_val(&env));
+        config.set(
+            Symbol::new(&env, "denominated_amount"),
+            500_000i128.into_val(&env),
+        );
+        config.set(Symbol::new(&env, field), asset);
+        let id = env.register(EscrowContract, ());
+        env.invoke_contract::<()>(
+            &id,
+            &Symbol::new(&env, "initialize"),
+            (
+                Address::generate(&env),
+                Address::generate(&env),
+                Address::generate(&env),
+                Address::generate(&env),
+                commitment_terms(&env, &Terms::default()),
+                crate::testutils::test_meta(&env),
+                config,
+                None::<PriceIndexConfig>,
+            )
+                .into_val(&env),
+        );
+        let client = EscrowContractClient::new(&env, &id);
+        assert_eq!(client.oracle_rate().price, expected);
+    }
+}
+
+#[test]
+fn oracle_config_requires_exactly_one_asset() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract = EscrowContractClient::new(&env, &env.register(EscrowContract, ()));
+    let token = Address::generate(&env);
+    for (price_asset, stellar_asset) in [
+        (Some(symbol_short!("EUR")), Some(token.clone())),
+        (None, None),
+    ] {
+        let config = OracleConfig {
+            oracle_contract: Address::generate(&env),
+            price_asset,
+            stellar_asset,
+            max_age_secs: 300,
+            denominated_amount: 500_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
+        };
+        let result = contract.try_initialize(
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &token,
+            &commitment_terms(&env, &Terms::default()),
+            &crate::testutils::test_meta(&env),
+            &Some(config),
+            &None,
+        );
+        assert_eq!(result, Err(Ok(Error::InvalidOracleConfig)));
+    }
+}
+
+#[test]
+fn switching_to_a_dex_does_not_reuse_the_fiat_delivery_price() {
+    let (s, oracle) = setup_with_oracle(300);
+    s.contract.lock();
+    advance_to_remainder_funded(&s);
+    oracle.set_price(&175_000_000_000_000, &s.env.ledger().timestamp());
+    s.contract
+        .confirm_delivery(&CONTRACTED_QUANTITY, &FULL_PRICE_GRADE);
+    let original = s.contract.get_oracle_config().unwrap();
+    s.contract.replace_oracle_config(&original);
+    assert_eq!(
+        s.contract.get_commitment().fx_recorded_price,
+        175_000_000_000_000
+    );
+
+    let mut dex = original.clone();
+    dex.stellar_asset = Some(Address::generate(&s.env));
+    assert_eq!(
+        s.contract.try_replace_oracle_config(&dex),
+        Err(Ok(Error::InvalidOracleConfig))
+    );
+    assert_eq!(s.contract.get_oracle_config(), Some(original));
+    dex.price_asset = None;
+    s.contract.replace_oracle_config(&dex);
+    assert_eq!(s.contract.get_oracle_config(), Some(dex));
+    assert_eq!(s.contract.get_commitment().fx_recorded_price, 0);
+    oracle.set_price(&150_000_000_000_000, &s.env.ledger().timestamp());
+    s.contract.resolve_fx_shortfall();
+    assert_eq!(s.contract.get_commitment().fx_adjusted_total, 750_000);
+}
+
 #[test]
 fn oracle_rate_returns_the_configured_oracles_fresh_quote() {
     let (s, _oracle) = setup_with_oracle(3_600);
@@ -1096,7 +1330,10 @@ fn get_oracle_config_reflects_what_initialize_set() {
     let (s, _oracle) = setup_with_oracle(3_600);
     let config = s.contract.get_oracle_config();
     assert!(config.is_some());
-    assert_eq!(config.unwrap().price_asset, Symbol::new(&s.env, "NGN"));
+    assert_eq!(
+        config.unwrap().price_asset,
+        Some(Symbol::new(&s.env, "NGN"))
+    );
 }
 
 #[test]
@@ -1147,13 +1384,30 @@ fn oracle_rate_fails_when_the_oracle_has_never_quoted_this_asset() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: 500_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1222,13 +1476,30 @@ fn initialize_rejects_a_zero_max_age_secs_oracle_config() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 0,
             denominated_amount: 500_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1273,13 +1544,30 @@ fn try_initialize_with_denominated_amount(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(env, "NGN"),
+            price_asset: Some(Symbol::new(env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -1456,13 +1744,30 @@ fn resolve_fx_with_token_decimals(token_decimals: u32, total_amount: i128) -> Se
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: 4_000_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -3125,6 +3430,14 @@ fn initialize_rejects_zero_contracted_quantity() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -3163,6 +3476,14 @@ fn initialize_rejects_empty_grade_schedule() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -3201,6 +3522,14 @@ fn initialize_rejects_a_grade_priced_over_10000_bps() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -3244,6 +3573,14 @@ fn initialize_rejects_a_grade_schedule_over_max_entries() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -3287,6 +3624,14 @@ fn initialize_accepts_a_grade_schedule_at_max_entries() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -5513,6 +5858,7 @@ fn delivery_confirmed_event(
         grade_index,
         delivered_quantity,
         settlement_bps,
+        evidence: None,
     }
     .to_xdr(&s.env, &s.contract.address)
 }
@@ -5976,6 +6322,14 @@ fn advance_bps_summing_to_exactly_10000_is_accepted_at_initialize() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -6993,22 +7347,25 @@ fn claimed_by_coop_all_four_combinations() {
     // 1. Neither tranche claimed (false, false)
     c.advance1_claimed = false;
     c.advance2_claimed = false;
-    assert_eq!(EscrowContract::claimed_by_coop(&c), 0);
+    assert_eq!(EscrowContract::claimed_by_coop(&c, &Vec::new(&s.env)), 0);
 
     // 2. Only advance 1 claimed (true, false)
     c.advance1_claimed = true;
     c.advance2_claimed = false;
-    assert_eq!(EscrowContract::claimed_by_coop(&c), adv1);
+    assert_eq!(EscrowContract::claimed_by_coop(&c, &Vec::new(&s.env)), adv1);
 
     // 3. Only advance 2 claimed (false, true)
     c.advance1_claimed = false;
     c.advance2_claimed = true;
-    assert_eq!(EscrowContract::claimed_by_coop(&c), adv2);
+    assert_eq!(EscrowContract::claimed_by_coop(&c, &Vec::new(&s.env)), adv2);
 
     // 4. Both advances claimed (true, true)
     c.advance1_claimed = true;
     c.advance2_claimed = true;
-    assert_eq!(EscrowContract::claimed_by_coop(&c), adv1 + adv2);
+    assert_eq!(
+        EscrowContract::claimed_by_coop(&c, &Vec::new(&s.env)),
+        adv1 + adv2
+    );
 }
 
 #[test]
@@ -7021,22 +7378,31 @@ fn reclaimed_by_buyer_all_four_combinations() {
     // 1. Neither tranche expired/reclaimed (false, false)
     c.advance1_expired = false;
     c.advance2_expired = false;
-    assert_eq!(EscrowContract::reclaimed_by_buyer(&c), 0);
+    assert_eq!(EscrowContract::reclaimed_by_buyer(&c, &Vec::new(&s.env)), 0);
 
     // 2. Only advance 1 expired/reclaimed (true, false)
     c.advance1_expired = true;
     c.advance2_expired = false;
-    assert_eq!(EscrowContract::reclaimed_by_buyer(&c), adv1);
+    assert_eq!(
+        EscrowContract::reclaimed_by_buyer(&c, &Vec::new(&s.env)),
+        adv1
+    );
 
     // 3. Only advance 2 expired/reclaimed (false, true)
     c.advance1_expired = false;
     c.advance2_expired = true;
-    assert_eq!(EscrowContract::reclaimed_by_buyer(&c), adv2);
+    assert_eq!(
+        EscrowContract::reclaimed_by_buyer(&c, &Vec::new(&s.env)),
+        adv2
+    );
 
     // 4. Both advances expired/reclaimed (true, true)
     c.advance1_expired = true;
     c.advance2_expired = true;
-    assert_eq!(EscrowContract::reclaimed_by_buyer(&c), adv1 + adv2);
+    assert_eq!(
+        EscrowContract::reclaimed_by_buyer(&c, &Vec::new(&s.env)),
+        adv1 + adv2
+    );
 }
 
 mod fx_conversion_property {
@@ -7207,6 +7573,14 @@ mod oracle_identity_rate_differential {
                 floor_price_per_unit: 0,
                 caller_bounty_bps: 0,
                 draft_expiry_secs: 0,
+                payout_rung: crate::PayoutRung::Transparent,
+                coop_margin_bps: 0,
+                wallet_rebind_cooldown_secs: 0,
+                departed_member_policy: DepartedMemberPolicy::ToCooperative,
+                member_claim_window_secs: 0,
+                kyb_attestor: None,
+                attestation_window_secs: 0,
+                depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
             },
             &test_meta(&env),
             &oracle_config,
@@ -7310,9 +7684,18 @@ mod oracle_identity_rate_differential {
             let oracle_id = register_identity_oracle(&env_oracle);
             let oracle_config = OracleConfig {
                 oracle_contract: oracle_id,
-                price_asset: Symbol::new(&env_oracle, "NGN"),
+                price_asset: Some(Symbol::new(&env_oracle, "NGN")),
+                stellar_asset: None,
                 max_age_secs: IDENTITY_MAX_AGE_SECS,
                 denominated_amount: TOTAL_AMOUNT,
+                secondary_oracle: None,
+                secondary_price_asset: None,
+                secondary_stellar_asset: None,
+                max_divergence_bps: None,
+                twap_records: None,
+                twap_window_secs: None,
+                fx_floor: None,
+                fx_cap: None,
             };
             let oracle_twin = build_twin(
                 env_oracle,
@@ -7422,7 +7805,7 @@ fn metadata_is_set_at_initialize_exposed_in_view_and_event() {
     assert_eq!(s.contract.get_commitment().meta, expected);
     let view = s.contract.get_commitment_view();
     assert_eq!(view.meta, expected);
-    assert_eq!(view.schema_version, 3);
+    assert_eq!(view.schema_version, 7);
 }
 
 #[test]
@@ -7483,6 +7866,14 @@ fn setup_with_price_index(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -7565,6 +7956,14 @@ fn initialize_rejects_invalid_price_index_config() {
                 floor_price_per_unit: 0,
                 caller_bounty_bps: 0,
                 draft_expiry_secs: 0,
+                payout_rung: crate::PayoutRung::Transparent,
+                coop_margin_bps: 0,
+                wallet_rebind_cooldown_secs: 0,
+                departed_member_policy: DepartedMemberPolicy::ToCooperative,
+                member_claim_window_secs: 0,
+                kyb_attestor: None,
+                attestation_window_secs: 0,
+                depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
             },
             &test_meta(&env),
             &None,
@@ -7700,6 +8099,14 @@ fn missing_index_quote_at_settlement_falls_back_to_fixed_price() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: crate::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: crate::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -7857,4 +8264,521 @@ fn claim_advance_requires_only_the_claimants_auth_never_a_sponsor() {
     s.contract.claim_advance_1();
     assert!(s.contract.get_commitment().advance1_claimed);
     assert!(s.token.balance(&s.cooperative) > 0);
+}
+
+// ---------------------------------------------------------------------------
+// #388 Rung 2: the member pool and member claims
+// ---------------------------------------------------------------------------
+
+/// One member of a Rung 2 allocation, as the cooperative's off-chain list
+/// holds them.
+struct Leaf {
+    member_hash: BytesN<32>,
+    share_bps: u32,
+    wallet: Address,
+}
+
+/// Build the sorted Merkle tree over `leaves` and return the root plus each
+/// member's bottom-up sibling path, in the same order as `leaves`.
+///
+/// This is the client-side half of `docs/transparency-ladder.md` §5, written
+/// independently of the contract's verifier so the two agreeing means
+/// something: the test builds the tree, the contract only re-walks a path.
+fn build_tree(env: &Env, leaves: &[Leaf]) -> (BytesN<32>, std::vec::Vec<Vec<BytesN<32>>>) {
+    let mut level: std::vec::Vec<BytesN<32>> = leaves
+        .iter()
+        .map(|l| allocation_leaf(env, &l.member_hash, l.share_bps, &l.wallet))
+        .collect();
+    // §5 rule 2: leaves are sorted, so the order is a function of the data.
+    let mut indexed: std::vec::Vec<(usize, BytesN<32>)> =
+        level.iter().cloned().enumerate().collect();
+    indexed.sort_by_key(|(_, h)| h.to_array());
+    let order: std::vec::Vec<usize> = indexed.iter().map(|(i, _)| *i).collect();
+    level = indexed.into_iter().map(|(_, h)| h).collect();
+
+    let mut proofs: std::vec::Vec<std::vec::Vec<BytesN<32>>> =
+        (0..level.len()).map(|_| std::vec::Vec::new()).collect();
+    let mut positions: std::vec::Vec<usize> = (0..level.len()).collect();
+
+    while level.len() > 1 {
+        let mut next = std::vec::Vec::new();
+        for pair in level.chunks(2) {
+            if pair.len() == 2 {
+                next.push(allocation_node(env, &pair[0], &pair[1]));
+            } else {
+                // §5 rule 3: an odd node is promoted, never duplicated.
+                next.push(pair[0].clone());
+            }
+        }
+        for (leaf_idx, pos) in positions.iter_mut().enumerate() {
+            let sibling = if *pos % 2 == 0 { *pos + 1 } else { *pos - 1 };
+            if sibling < level.len() {
+                proofs[leaf_idx].push(level[sibling].clone());
+            }
+            *pos /= 2;
+        }
+        level = next;
+    }
+
+    // Map the sorted-order proofs back to the caller's order.
+    let mut out: std::vec::Vec<Vec<BytesN<32>>> =
+        (0..leaves.len()).map(|_| Vec::new(env)).collect();
+    for (sorted_idx, original_idx) in order.iter().enumerate() {
+        let mut v = Vec::new(env);
+        for h in &proofs[sorted_idx] {
+            v.push_back(h.clone());
+        }
+        out[*original_idx] = v;
+    }
+    (level[0].clone(), out)
+}
+
+fn member_hash_of(env: &Env, n: u8) -> BytesN<32> {
+    BytesN::from_array(env, &[n; 32])
+}
+
+/// A fresh Rung 2 commitment: `MemberClaims` agreed at `initialize` (#378),
+/// which `set_allocation_root` requires.
+fn rung2_world() -> World {
+    world_with_terms(
+        Terms::default()
+            .advances(1_500, 2_000)
+            .payout(PayoutRung::MemberClaims, 0, 0),
+    )
+}
+
+/// A settled Rung 2 commitment: three members holding 60 % of the payout
+/// between them, with a committed root.
+fn rung2_settled(shares: [u32; 3]) -> (World, std::vec::Vec<Leaf>, std::vec::Vec<Vec<BytesN<32>>>) {
+    let s = rung2_world();
+    let leaves: std::vec::Vec<Leaf> = shares
+        .iter()
+        .enumerate()
+        .map(|(i, bps)| Leaf {
+            member_hash: member_hash_of(&s.env, i as u8 + 1),
+            share_bps: *bps,
+            wallet: Address::generate(&s.env),
+        })
+        .collect();
+
+    let mut allocation = Vec::new(&s.env);
+    for l in &leaves {
+        allocation.push_back(AllocationMember {
+            member_hash: l.member_hash.clone(),
+            share_bps: l.share_bps,
+        });
+    }
+    s.contract.set_allocation(&allocation);
+
+    let (root, proofs) = build_tree(&s.env, &leaves);
+    s.contract.set_allocation_root(&root);
+
+    s.contract.lock();
+    advance_to_remainder_funded(&s);
+    s.contract
+        .confirm_delivery(&CONTRACTED_QUANTITY, &FULL_PRICE_GRADE);
+    s.contract.settle();
+    (s, leaves, proofs)
+}
+
+#[test]
+fn the_root_is_set_once_in_draft_after_an_allocation() {
+    let s = rung2_world();
+    let root = BytesN::from_array(&s.env, &[9u8; 32]);
+
+    // The root commits to the same members the allocation records, so it
+    // cannot precede one.
+    assert_eq!(
+        s.contract.try_set_allocation_root(&root),
+        Err(Ok(Error::AllocationNotSet))
+    );
+
+    let mut allocation = Vec::new(&s.env);
+    allocation.push_back(AllocationMember {
+        member_hash: member_hash_of(&s.env, 1),
+        share_bps: 4_000,
+    });
+    s.contract.set_allocation(&allocation);
+    s.contract.set_allocation_root(&root);
+
+    let committed = s.contract.get_allocation_root().unwrap();
+    assert_eq!(committed.root, root);
+    assert_eq!(committed.member_count, 1);
+    assert_eq!(committed.total_share_bps, 4_000);
+
+    // Immutable.
+    assert_eq!(
+        s.contract.try_set_allocation_root(&root),
+        Err(Ok(Error::AllocationRootAlreadySet))
+    );
+
+    // Draft-only. A fresh world, because soroban values belong to the
+    // environment that created them.
+    let s2 = rung2_world();
+    let mut allocation2 = Vec::new(&s2.env);
+    allocation2.push_back(AllocationMember {
+        member_hash: member_hash_of(&s2.env, 1),
+        share_bps: 4_000,
+    });
+    s2.contract.set_allocation(&allocation2);
+    // #378: a Rung 2 commitment cannot lock without its root ...
+    assert_eq!(
+        s2.contract.try_lock(),
+        Err(Ok(Error::AllocationRootRequired))
+    );
+    s2.contract
+        .set_allocation_root(&BytesN::from_array(&s2.env, &[8u8; 32]));
+    s2.contract.lock();
+    // ... and after `lock` the status gate refuses any further root.
+    assert_eq!(
+        s2.contract
+            .try_set_allocation_root(&BytesN::from_array(&s2.env, &[9u8; 32])),
+        Err(Ok(Error::InvalidState))
+    );
+
+    // #378: a Rung 1 commitment has no member pool to commit to.
+    let s3 = setup(1_500, 2_000);
+    let mut allocation3 = Vec::new(&s3.env);
+    allocation3.push_back(AllocationMember {
+        member_hash: member_hash_of(&s3.env, 1),
+        share_bps: 4_000,
+    });
+    s3.contract.set_allocation(&allocation3);
+    assert_eq!(
+        s3.contract
+            .try_set_allocation_root(&BytesN::from_array(&s3.env, &[9u8; 32])),
+        Err(Ok(Error::PayoutRungMismatch))
+    );
+}
+
+/// With no root, settlement is exactly what it was: one lump sum, no pool.
+#[test]
+fn a_commitment_without_a_root_settles_as_rung_1() {
+    let s = setup(1_500, 2_000);
+    let coop_before = s.token.balance(&s.cooperative);
+    s.contract.lock();
+    advance_to_remainder_funded(&s);
+    s.contract
+        .confirm_delivery(&CONTRACTED_QUANTITY, &FULL_PRICE_GRADE);
+    s.contract.settle();
+
+    assert_eq!(s.contract.get_member_pool(), None);
+    assert_eq!(
+        s.token.balance(&s.cooperative) - coop_before,
+        s.total_amount,
+        "the cooperative should still receive the whole payout"
+    );
+}
+
+#[test]
+fn settlement_withholds_the_members_share_of_the_payout() {
+    let (s, _leaves, _proofs) = rung2_settled([3_000, 2_000, 1_000]);
+    let pool = s.contract.get_member_pool().unwrap();
+
+    // The pool is the members' part of each payment to the cooperative's
+    // side: each advance as it was claimed (#384), then the settlement
+    // payment. Each part is floored on its own (transparency-ladder.md §7).
+    let settlement = s.total_amount - deposit_amount(s.total_amount, 1_500, 2_000);
+    let advances = s.bps(1_500) * 6_000 / 10_000 + s.bps(2_000) * 6_000 / 10_000;
+    assert_eq!(pool.remaining, advances + settlement * 6_000 / 10_000);
+    assert_eq!(pool.claimed_count, 0);
+    // The contract still holds exactly the members' part.
+    assert_eq!(s.token.balance(&s.contract.address), pool.remaining);
+}
+
+/// The cooperative is paid the settlement minus the members' part — the one
+/// behavioural change Rung 2 makes to `settle`.
+#[test]
+fn the_cooperative_is_paid_the_settlement_minus_the_pool() {
+    let s = rung2_world();
+    let leaf = Leaf {
+        member_hash: member_hash_of(&s.env, 1),
+        share_bps: 6_000,
+        wallet: Address::generate(&s.env),
+    };
+    let mut allocation = Vec::new(&s.env);
+    allocation.push_back(AllocationMember {
+        member_hash: leaf.member_hash.clone(),
+        share_bps: leaf.share_bps,
+    });
+    s.contract.set_allocation(&allocation);
+    let (root, _proofs) = build_tree(&s.env, std::slice::from_ref(&leaf));
+    s.contract.set_allocation_root(&root);
+
+    s.contract.lock();
+    advance_to_remainder_funded(&s);
+    s.contract
+        .confirm_delivery(&CONTRACTED_QUANTITY, &FULL_PRICE_GRADE);
+
+    let coop_before = s.token.balance(&s.cooperative);
+    s.contract.settle();
+    let settlement = s.total_amount - deposit_amount(s.total_amount, 1_500, 2_000);
+    let settlement_part = settlement * 6_000 / 10_000;
+    assert_eq!(
+        s.token.balance(&s.cooperative) - coop_before,
+        settlement - settlement_part,
+        "the cooperative receives the settlement less the members' part"
+    );
+}
+
+#[test]
+fn a_member_claims_their_share_with_a_proof() {
+    let (s, leaves, proofs) = rung2_settled([3_000, 2_000, 1_000]);
+    let pool_before = s.contract.get_member_pool().unwrap().remaining;
+    let member = &leaves[0];
+
+    // The quote a wallet shows before signing matches what is paid.
+    let quoted = s.contract.quote_share(&member.share_bps);
+    let paid = s.contract.claim_share(
+        &member.member_hash,
+        &member.share_bps,
+        &member.wallet,
+        &proofs[0],
+    );
+    assert_eq!(paid, quoted);
+    // 3 000 of 6 000 allocated bps is half the pool.
+    assert_eq!(paid, pool_before / 2);
+    assert_eq!(s.token.balance(&member.wallet), paid);
+
+    let pool = s.contract.get_member_pool().unwrap();
+    assert_eq!(pool.remaining, pool_before - paid);
+    assert_eq!(pool.claimed_count, 1);
+    assert!(s.contract.has_claimed(&member.member_hash));
+}
+
+#[test]
+fn every_member_can_claim_and_the_shares_fit_the_pool() {
+    let (s, leaves, proofs) = rung2_settled([3_000, 2_000, 1_000]);
+    let funded = s.contract.get_member_pool().unwrap().remaining;
+
+    let mut total = 0i128;
+    for (i, member) in leaves.iter().enumerate() {
+        total += s.contract.claim_share(
+            &member.member_hash,
+            &member.share_bps,
+            &member.wallet,
+            &proofs[i],
+        );
+    }
+    assert!(
+        total <= funded,
+        "claims ({total}) must never exceed the funded pool ({funded})"
+    );
+    let pool = s.contract.get_member_pool().unwrap();
+    assert_eq!(pool.claimed_count, 3);
+    assert_eq!(pool.remaining, funded - total, "dust stays in the pool");
+    // Each member was paid in proportion to their share of what was allocated.
+    assert_eq!(s.token.balance(&leaves[0].wallet), funded * 3_000 / 6_000);
+    assert_eq!(s.token.balance(&leaves[1].wallet), funded * 2_000 / 6_000);
+    assert_eq!(s.token.balance(&leaves[2].wallet), funded * 1_000 / 6_000);
+}
+
+#[test]
+fn a_claim_with_the_wrong_proof_or_wrong_share_is_refused() {
+    let (s, leaves, proofs) = rung2_settled([3_000, 2_000, 1_000]);
+    let member = &leaves[0];
+
+    // Another member's path.
+    assert_eq!(
+        s.contract.try_claim_share(
+            &member.member_hash,
+            &member.share_bps,
+            &member.wallet,
+            &proofs[1],
+        ),
+        Err(Ok(Error::InvalidProof))
+    );
+    // A share the root never committed to — the attack this guards against.
+    assert_eq!(
+        s.contract
+            .try_claim_share(&member.member_hash, &9_000, &member.wallet, &proofs[0]),
+        Err(Ok(Error::InvalidProof))
+    );
+    // An empty path for a tree that has one.
+    assert_eq!(
+        s.contract.try_claim_share(
+            &member.member_hash,
+            &member.share_bps,
+            &member.wallet,
+            &Vec::new(&s.env),
+        ),
+        Err(Ok(Error::InvalidProof))
+    );
+    assert_eq!(s.token.balance(&member.wallet), 0);
+    assert!(!s.contract.has_claimed(&member.member_hash));
+}
+
+/// The wallet is part of what the root commits to, so a correct-looking claim
+/// naming a different wallet does not verify.
+#[test]
+fn a_claim_naming_a_different_wallet_is_refused() {
+    let (s, leaves, proofs) = rung2_settled([3_000, 2_000, 1_000]);
+    let attacker = Address::generate(&s.env);
+    assert_eq!(
+        s.contract.try_claim_share(
+            &leaves[0].member_hash,
+            &leaves[0].share_bps,
+            &attacker,
+            &proofs[0],
+        ),
+        Err(Ok(Error::InvalidProof))
+    );
+    assert_eq!(s.token.balance(&attacker), 0);
+}
+
+#[test]
+fn a_member_cannot_claim_twice() {
+    let (s, leaves, proofs) = rung2_settled([3_000, 2_000, 1_000]);
+    let member = &leaves[0];
+    let paid = s.contract.claim_share(
+        &member.member_hash,
+        &member.share_bps,
+        &member.wallet,
+        &proofs[0],
+    );
+    assert_eq!(
+        s.contract.try_claim_share(
+            &member.member_hash,
+            &member.share_bps,
+            &member.wallet,
+            &proofs[0],
+        ),
+        Err(Ok(Error::MemberAlreadyClaimed))
+    );
+    assert_eq!(s.token.balance(&member.wallet), paid);
+}
+
+#[test]
+fn claims_are_refused_before_settlement_and_after_the_window() {
+    let s = rung2_world();
+    let leaf = Leaf {
+        member_hash: member_hash_of(&s.env, 1),
+        share_bps: 6_000,
+        wallet: Address::generate(&s.env),
+    };
+    let mut allocation = Vec::new(&s.env);
+    allocation.push_back(AllocationMember {
+        member_hash: leaf.member_hash.clone(),
+        share_bps: leaf.share_bps,
+    });
+    s.contract.set_allocation(&allocation);
+    let (root, proofs) = build_tree(&s.env, std::slice::from_ref(&leaf));
+    s.contract.set_allocation_root(&root);
+
+    // Nothing to claim from yet.
+    assert_eq!(
+        s.contract
+            .try_claim_share(&leaf.member_hash, &leaf.share_bps, &leaf.wallet, &proofs[0]),
+        Err(Ok(Error::InvalidState))
+    );
+
+    s.contract.lock();
+    advance_to_remainder_funded(&s);
+    s.contract
+        .confirm_delivery(&CONTRACTED_QUANTITY, &FULL_PRICE_GRADE);
+    s.contract.settle();
+
+    let deadline = s.contract.get_member_pool().unwrap().claim_deadline;
+    s.env.ledger().set_timestamp(deadline + 1);
+    assert_eq!(
+        s.contract
+            .try_claim_share(&leaf.member_hash, &leaf.share_bps, &leaf.wallet, &proofs[0]),
+        Err(Ok(Error::ClaimWindowClosed))
+    );
+}
+
+#[test]
+fn the_sweep_waits_for_the_window_then_pays_the_cooperative() {
+    let (s, leaves, proofs) = rung2_settled([3_000, 2_000, 1_000]);
+    // One of three claims; the other two never do.
+    s.contract.claim_share(
+        &leaves[0].member_hash,
+        &leaves[0].share_bps,
+        &leaves[0].wallet,
+        &proofs[0],
+    );
+    let unclaimed = s.contract.get_member_pool().unwrap().remaining;
+    let coop_before = s.token.balance(&s.cooperative);
+
+    assert_eq!(
+        s.contract.try_sweep_member_pool(),
+        Err(Ok(Error::ClaimWindowOpen)),
+        "an open window must not be swept out from under the members"
+    );
+
+    let deadline = s.contract.get_member_pool().unwrap().claim_deadline;
+    s.env.ledger().set_timestamp(deadline + 1);
+    assert_eq!(s.contract.sweep_member_pool(), unclaimed);
+    assert_eq!(s.token.balance(&s.cooperative) - coop_before, unclaimed);
+    // The pool is gone, so a late claim reads as a closed window.
+    assert_eq!(s.contract.get_member_pool(), None);
+    assert_eq!(
+        s.contract.try_claim_share(
+            &leaves[1].member_hash,
+            &leaves[1].share_bps,
+            &leaves[1].wallet,
+            &proofs[1],
+        ),
+        Err(Ok(Error::ClaimWindowClosed))
+    );
+    // Nothing is left behind in the contract.
+    assert_eq!(s.token.balance(&s.contract.address), 0);
+}
+
+/// Dust is bounded and never lost: the three floored shares leave at most two
+/// stroops, and the sweep pays them out.
+#[test]
+fn rounding_dust_is_bounded_and_swept() {
+    let (s, leaves, proofs) = rung2_settled([3_333, 3_333, 3_334]);
+    let funded = s.contract.get_member_pool().unwrap().remaining;
+    let mut total = 0i128;
+    for (i, member) in leaves.iter().enumerate() {
+        total += s.contract.claim_share(
+            &member.member_hash,
+            &member.share_bps,
+            &member.wallet,
+            &proofs[i],
+        );
+    }
+    let dust = funded - total;
+    assert!(
+        (0..=2).contains(&dust),
+        "dust for three members must be at most members-1 stroops, got {dust}"
+    );
+    let deadline = s.contract.get_member_pool().unwrap().claim_deadline;
+    s.env.ledger().set_timestamp(deadline + 1);
+    assert_eq!(s.contract.sweep_member_pool(), dust);
+    assert_eq!(s.token.balance(&s.contract.address), 0);
+}
+
+/// Cross-language vector for the allocation leaf (#388 §5, #389).
+///
+/// `examples/ts/member-claim` builds proofs in TypeScript and this contract
+/// verifies them. If the two disagree about a single byte of the preimage,
+/// every proof fails — and it fails at claim time, against a real member's
+/// money, not here. This test prints the hash for a fixed input so the
+/// TypeScript side can assert the same value; `merkle.test.ts` holds the other
+/// half of the pair.
+#[test]
+fn allocation_leaf_cross_language_vector() {
+    let env = Env::default();
+    let wallet = Address::from_str(
+        &env,
+        "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+    );
+    let member_hash = BytesN::from_array(&env, &[1u8; 32]);
+    let leaf = allocation_leaf(&env, &member_hash, 1_000, &wallet);
+
+    let mut hex = std::string::String::new();
+    for byte in leaf.to_array() {
+        hex.push_str(&std::format!("{byte:02x}"));
+    }
+    std::println!("allocation_leaf vector = {hex}");
+
+    // Pinned so a change to the preimage cannot pass silently; update this and
+    // `merkle.test.ts`'s matching vector together, never one alone.
+    assert_eq!(
+        hex, "ee1c58a76e2b41bb964f9fc7fb0dae5e88982e96a8ae9b4b4820a4f61df2f1c1",
+        "allocation leaf preimage changed — update examples/ts/member-claim/merkle.test.ts too"
+    );
 }

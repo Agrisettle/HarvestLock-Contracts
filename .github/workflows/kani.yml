@@ -1,0 +1,40 @@
+name: kani
+
+# Formal proof of the pure settlement arithmetic (#473). The harnesses live in
+# contracts/escrow/src/arith.rs behind `#[cfg(kani)]`; Kani proves each property
+# for *every* input in its documented range — the all-inputs guarantee that
+# proptest's sampled runs and the fuzzer cannot give. docs/mutation-testing.md
+# counts killed mutants; docs/spike-formal-verification.md §5 lists these
+# harnesses.
+#
+# Scoped to the arithmetic module on purpose: docs/spike-formal-verification.md
+# concluded whole-contract verification on Soroban is not ready (the host
+# environment has no model), so this does not attempt to verify the `Env`-bound
+# state machine — only the plain-Rust helpers it is built on.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  kani:
+    name: Kani proofs (arithmetic helpers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs the Kani verifier and its pinned toolchain, then runs
+      # `cargo kani` in the escrow crate. Only the `#[cfg(kani)]` harnesses in
+      # `arith.rs` are present, so Kani discovers and proves exactly those; the
+      # rest of the crate compiles but is unreachable from any harness.
+      - name: Run Kani proofs
+        uses: model-checking/kani-github-action@v1
+        with:
+          working-directory: contracts/escrow
+          # Surface the per-harness results in the log; the run fails if any
+          # property does not hold for some input Kani can construct.
+          args: --output-format=terse

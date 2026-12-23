@@ -90,9 +90,18 @@ fn scene(
         let oracle_id = env.register(TestOracle, ());
         Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             denominated_amount: FX_DENOMINATED_AMOUNT,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         })
     } else {
         None
@@ -117,6 +126,14 @@ fn scene(
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &oracle_config,

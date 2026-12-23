@@ -38,11 +38,11 @@ cd /tmp/escrow-bindings && npm install && npm run build
 node compare.mjs                             # the script below
 ```
 
-The generated package (checked with CLI 28.1.0, the version
+The generated package (checked with CLI 30.0.1, the version
 [`scripts/gen-bindings.sh`](../scripts/gen-bindings.sh) pins) depends on
-`@stellar/stellar-sdk ^16.0.1`; the bindings embed the contract's own
-spec (29 functions, 38 error cases for the current WASM — a count that
-tracks `lib.rs` exactly, which is itself a useful regeneration check).
+`@stellar/stellar-sdk ^16.0.1`; the bindings embed the contract's own spec,
+including the receipt registry configuration and party-read methods added
+for capacity-booking enforcement.
 
 The comparison script is a standalone ~120-line file (kept out of this
 repo deliberately — it belongs to the app-integration effort, not the

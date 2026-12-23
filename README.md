@@ -83,21 +83,54 @@ tracked in HANDOFF.md's "next steps," matching
 in the main repo (this repo doesn't keep its own separate roadmap —
 one plan, one place, to avoid the two drifting apart).
 
+An optional `contracts/receipt-registry` contract records warehouse lots,
+published depot/season capacity, escrow bookings, and cooperative pledges.
+Opted-in escrows check their booking and pledged quantity before `lock`.
+This enforces conservation only inside this registry; it cannot prevent
+cross-system pledges or prove physical inventory. See
+[`docs/receipts-threat-model.md`](./docs/receipts-threat-model.md).
+
 ## Building and testing
 
 ```bash
-cd contracts/escrow
-cargo test              # runs on host target, no Stellar CLI needed
-stellar contract build  # produces the deployable .wasm (needs stellar-cli)
+cargo test --workspace --locked # includes escrow, receipt registry, and model tests
+stellar contract build --package harvestlock-escrow # needs stellar-cli
 ```
 
-CI (`.github/workflows/test.yml`) runs both on every push and PR: `cargo
-test` on the host target, and a separate `stellar contract build` job
-that also installs `stellar-cli` from source (which needs the system
-`libdbus-1-dev`/`libudev-dev` dev headers — already handled in the
-workflow; see its comments if that job ever breaks again on a fresh
-runner image). A red badge above means something on `main` is actually
-broken.
+CI runs the escrow suite, receipt-registry unit/property and integration
+tests, source/interface guards, and deployable WASM builds on pushes and
+pull requests. The receipt-registry workflow also runs the lifecycle against
+a local Stellar quickstart network; a separate nightly workflow increases
+the randomized state-machine case count.
+
+### NGN testnet E2E
+
+The live happy-path script can issue a test NGN stablecoin, configure a
+1:1 NGN oracle, exercise `resolve_fx_shortfall`, and settle the commitment:
+
+```bash
+scripts/e2e.sh \
+  --scenario happy \
+  --asset-code NGN \
+  --oracle-config '{"oracle_contract":"CCPWH4ILSBPC3623KBP4Z6DNQGYL7OI6X4LT2F4HPYDLA4HG6MU35ZSC","price_asset":"NGN","max_age_secs":3600,"denominated_amount":100000000}' \
+  --wasm-hash e097f1ffe08f878007cd9511d5fc70da0e238ac64491181e158d58f91e4714c5 \
+  --legacy-interface \
+  --output transcripts/e2e-testnet-ngn.json
+```
+
+The test oracle contract publishes `price = 100000000000000` at 14 decimals,
+so `denominated_amount = 100000000` resolves to the same 10 NGN value as the
+settlement token. [`transcripts/e2e-testnet-ngn.json`](./transcripts/e2e-testnet-ngn.json)
+records the real testnet transaction hashes and balances from the run.
+
+### Receipt-registry lifecycle E2E
+
+The receipt-registry scenario runs intake → capacity booking → lot pledge →
+escrow lock → delivery → settlement → terminal cleanup against a local
+standalone network. CI runs it with a Stellar quickstart service and uploads
+the resulting transaction transcript as the `receipt-registry-lifecycle`
+workflow artifact. See [`docs/e2e-transcript.md`](./docs/e2e-transcript.md)
+for the command and transcript shape.
 
 ### Calling the escrow from another contract
 
@@ -172,8 +205,13 @@ the `MAX_*` bounds, and record anything it finds here.
 - **PRD**: [`docs/PRD.md`](https://github.com/Agrisettle/HarvestLock/blob/main/docs/PRD.md) in the `HarvestLock` repo — see §4.8 (contract design), §4.5 (why this can't hold custody keys), §16.3 (oracle staleness and depeg handling the contract must account for)
 - **Authorization model**: [`docs/authorization-matrix.md`](./docs/authorization-matrix.md) — every `require_auth()` site in the contract mapped to the PRD's model, including the two places the code is deliberately stricter than a plain PRD reading
 - **Sequence diagrams**: [`docs/sequences.md`](./docs/sequences.md) — who signs what and which contracts get called for `lock`, the multi-party `cancel`/`reassign_buyer`/`resolve_dispute` (including `require_once_each` dedup), `resolve_fx_shortfall` and `settle`
-- **Dispute scope**: [`docs/dispute-scope.md`](./docs/dispute-scope.md) — what `flag_dispute`/`resolve_dispute` cover (a bounded pause) and deliberately don't (arbitration)
+- **Member claim example**: [`examples/ts/member-claim/`](./examples/ts/member-claim/README.md) — a member claims their Rung 2 share with a Merkle proof from a phone wallet, written for developers new to Stellar, with offline tests and a cross-language hash vector shared with the contract (#389)
+- **Transparency ladder**: [`docs/transparency-ladder.md`](./docs/transparency-ladder.md) — the Rung 1 → 2 → 3 specification: push vs pull, the Merkle allocation commitment, rounding, wallet binding, departed members, events and failure modes, with sequence diagrams for a Rung 2 settlement and a member claim (#388)
+- **Dispute scope**: [`docs/dispute-scope.md`](./docs/dispute-scope.md) — what a dispute does by default (a bounded pause) and what an opted-in arbiter or k-of-n panel may decide
+- **Blend on testnet**: [`docs/blend-testnet-integration.md`](./docs/blend-testnet-integration.md) — the yield strategy run against a real lending pool, and how it differs from the test mock
+- **Drought cover funding**: [`docs/drought-cover-funding.md`](./docs/drought-cover-funding.md) — who funds parametric cover, how it is priced, and the pilot recommendation
 - **Threat model**: [`docs/threat-model.md`](./docs/threat-model.md) — the actor table and the attack register, with a defended/accepted verdict and the test that holds each defended one
+- **Yield-bearing escrow regulatory note**: [`docs/yield-bearing-escrow-regulatory-note.md`](./docs/yield-bearing-escrow-regulatory-note.md) — whether supplying idle escrowed funds to a Blend pool changes HarvestLock's custody posture under PRD §4.5 and open questions 04/10, with questions for counsel and product guardrails (#439)
 - **Terminal outcomes**: [`docs/terminal-outcomes.md`](./docs/terminal-outcomes.md) — what the buyer, cooperative, and operator actually walk away with in `Settled`/`Defaulted`/`Forfeited`/`Cancelled`, cross-referenced against the off-chain reputation consequences
 - **Parametric cover**: [`docs/parametric-cover.md`](./docs/parametric-cover.md) — who `contracts/cover` pays, its limits, and how `lock` activates it
 - **Events**: [`docs/events.md`](./docs/events.md) — every event's topic layout, data fields, emitting calls, the RPC `getEvents` filter for each, and how `contracts/escrow/events.snapshot` pins the serialized shape in CI
@@ -181,6 +219,8 @@ the `MAX_*` bounds, and record anything it finds here.
 - **Race exposure**: [`docs/dispute-frontrunning.md`](./docs/dispute-frontrunning.md) — the deadline races around `flag_dispute`, `confirm_delivery`, the expiry sweeps, and one-shot FX resolution
 - **Griefing by inaction**: [`docs/griefing-and-inaction.md`](./docs/griefing-and-inaction.md) — who can unstick each required action, and the one state where funds are genuinely stranded
 - **Downstream contract example**: [`examples/escrow-reader/`](./examples/escrow-reader/) — a minimal contract that imports the escrow's built WASM with `soroban_sdk::contractimport!` and reads `get_status`/`get_commitment` across the boundary, with a test that registers both; its README explains why the WASM, not the rlib, is the supported integration pattern
+- **Resource-cost trend**: [docs/cost-trend/](./docs/cost-trend/index.html) — per-method CPU, memory and fee estimates appended on every push to `main`; live chart at <https://agrisettle.github.io/HarvestLock-Contracts/cost-trend/>
+- **TypeScript SDK**: [`docs/sdk.md`](./docs/sdk.md) — `@agrisettle/harvestlock-sdk`: typed client, multi-party auth helpers, error glossary mapping and `schema_version` view decoding; see [`bindings/typescript/`](./bindings/typescript/) for the generated bindings
 - **TypeScript bindings**: [`bindings/typescript/`](./bindings/typescript/) — generated by [`scripts/gen-bindings.sh`](./scripts/gen-bindings.sh) from the current WASM (`.wasm-sha256` inside records which build); see [`docs/ts-bindings-comparison.md`](./docs/ts-bindings-comparison.md) for the byte-level comparison against the `HarvestLock` app's hand-built ScVal encoders and the adoption recommendation
 - **Test assets & trustlines**: [`scripts/test-asset.sh`](./scripts/test-asset.sh) issues a test classic asset, deploys its SAC, sets up trustlines, and mints initial tokens; see [`docs/trustline-prerequisites.md`](./docs/trustline-prerequisites.md) for the per-role trustline prerequisites when settling in an issued asset
 - **Contributing**: [`CONTRIBUTING.md`](./CONTRIBUTING.md) here is a pointer, not a separate guide — see [`HarvestLock`](https://github.com/Agrisettle/HarvestLock)'s [`CONTRIBUTING.md`](https://github.com/Agrisettle/HarvestLock/blob/main/CONTRIBUTING.md) for the real one, shared across every repo under this org

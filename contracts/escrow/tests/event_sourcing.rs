@@ -62,6 +62,22 @@ struct IndexerView {
     buyer_reassigned: bool,
     member_count: Option<u32>,
     total_share_bps: Option<u32>,
+    /// #380: every allocation version as `(version, member_count,
+    /// total_share_bps)`, rebuilt from `AllocationRecorded` (version 1) and
+    /// each `AllocationAmended`.
+    allocation_history: std::vec::Vec<(u32, u32, u32)>,
+}
+
+/// A `u32` field of an event's map data.
+fn data_u32(data: &soroban_sdk::xdr::ScVal, key: &str) -> Option<u32> {
+    use soroban_sdk::xdr::ScVal;
+    let ScVal::Map(Some(map)) = data else {
+        return None;
+    };
+    map.iter().find_map(|entry| match (&entry.key, &entry.val) {
+        (ScVal::Symbol(k), ScVal::U32(v)) if AsRef::<[u8]>::as_ref(k) == key.as_bytes() => Some(*v),
+        _ => None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -153,7 +169,23 @@ fn fold_log(log: &EventLog, env: &Env, contract: &Address) -> IndexerView {
             b"buyer_reassigned" => {
                 view.buyer_reassigned = true;
             }
+            b"allocation_amended" => {
+                if let (Some(ScVal::U32(version)), Some(count), Some(total)) = (
+                    body.topics.get(1),
+                    data_u32(&body.data, "member_count"),
+                    data_u32(&body.data, "total_share_bps"),
+                ) {
+                    view.allocation_history.push((*version, count, total));
+                    view.member_count = Some(count);
+                }
+            }
             b"allocation_recorded" => {
+                if let (Some(count), Some(total)) = (
+                    data_u32(&body.data, "member_count"),
+                    data_u32(&body.data, "total_share_bps"),
+                ) {
+                    view.allocation_history.push((1, count, total));
+                }
                 if let ScVal::Map(Some(map)) = &body.data {
                     for entry in map.iter() {
                         if let ScVal::Symbol(k) = &entry.key {
@@ -398,6 +430,51 @@ fn path_allocation_recorded() {
 }
 
 // ---------------------------------------------------------------------------
+// Path 6b: Allocation amended (#380) — the version history from events alone
+// ---------------------------------------------------------------------------
+
+fn members(env: &Env, shares: &[(u8, u32)]) -> soroban_sdk::Vec<AllocationMember> {
+    let mut v = soroban_sdk::Vec::new(env);
+    for (n, share_bps) in shares {
+        v.push_back(AllocationMember {
+            member_hash: BytesN::from_array(env, &[*n; 32]),
+            share_bps: *share_bps,
+        });
+    }
+    v
+}
+
+#[test]
+fn path_allocation_amended_history_rebuilds_from_events() {
+    let w = world(3_000, 2_000);
+    let mut log = EventLog::new();
+    w.contract
+        .set_allocation(&members(&w.env, &[(1, 6_000), (2, 4_000)]));
+    log.collect(&w.env, &w.contract.address);
+    w.contract.lock();
+    log.collect(&w.env, &w.contract.address);
+    // A third member joins, then the first leaves: the total never moves.
+    let second = members(&w.env, &[(1, 5_000), (2, 3_000), (3, 2_000)]);
+    assert_eq!(w.contract.amend_allocation(&second, &None), 2);
+    log.collect(&w.env, &w.contract.address);
+    let third = members(&w.env, &[(2, 6_000), (3, 4_000)]);
+    assert_eq!(w.contract.amend_allocation(&third, &None), 3);
+    log.collect(&w.env, &w.contract.address);
+
+    let view = fold_log(&log, &w.env, &w.contract.address);
+    assert_eq!(
+        view.allocation_history,
+        std::vec![(1, 2, 10_000), (2, 3, 10_000), (3, 2, 10_000)]
+    );
+    // The folded view agrees with the contract's own state.
+    let (version, count, _) = *view.allocation_history.last().unwrap();
+    assert_eq!(version, w.contract.get_allocation_version());
+    assert_eq!(count, w.contract.get_allocation().len());
+    assert_eq!(view.member_count, Some(2));
+    assert_eq!(view.status, Some(Status::Locked));
+}
+
+// ---------------------------------------------------------------------------
 // Path 7: Cancelled — final Cancelled status
 // ---------------------------------------------------------------------------
 
@@ -476,6 +553,7 @@ fn delivery_confirmed_event_exact_match() {
         grade_index: 0,
         delivered_quantity: CONTRACTED_QUANTITY,
         settlement_bps: c.settlement_bps,
+        evidence: None,
     }
     .to_xdr(&w.env, &w.contract.address);
 
@@ -542,3 +620,58 @@ fn allocation_recorded_event_exact_match() {
 //   • fx_adjusted_total         — derivable via FxResolved.fx_adjusted_total
 //   • fx_shortfall_amount       — derivable via FxResolved.shortfall
 //   • pre_dispute_status        — internal bookkeeping, not in events
+// ---------------------------------------------------------------------------
+// Tests
+
+#[test]
+fn projection_equals_get_commitment_on_happy_path() {
+    let scene = world(1500, 1500);
+    let contract = &scene.contract;
+
+    // Lock
+    contract.lock();
+    let mut log = EventLog::new();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Release advance 1
+    contract.release_advance_1();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Claim advance 1
+    contract.claim_advance_1();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Mark checkpoint
+    contract.mark_checkpoint();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Release advance 2
+    contract.release_advance_2();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Claim advance 2
+    contract.claim_advance_2();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Ready for delivery
+    contract.ready_for_delivery();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Fund remainder
+    contract.fund_remainder();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Confirm delivery
+    contract.confirm_delivery(&1, &0);
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Settle
+    contract.settle();
+    log.collect(&scene.env, &scene.contract.address);
+
+    // Verify projection matches get_commitment
+    let indexer_view = fold_log(&log, &scene.env, &scene.contract.address);
+    let commitment = scene.contract.get_commitment();
+
+    assert_eq!(indexer_view.status, Some(commitment.status));
+}

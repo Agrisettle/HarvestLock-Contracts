@@ -195,6 +195,99 @@ removing or renaming one leaves a snapshot entry that has no measurement, which
 fails too. The suite disables Soroban's `test_snapshots/*.json` capture for its
 envs, so this baseline does not add 34 footprint artifacts per run.
 
+### Member payouts: the allocation root against the stored list (#376–#379)
+
+Same harness, every scene at the largest allocation `set_allocation` records
+(200 members of 50 bps). Figures from
+[`budget.snapshot`](../contracts/escrow/budget.snapshot):
+
+| Call | CPU insns | Write entries | Write bytes |
+| --- | ---: | ---: | ---: |
+| `set_allocation` — the stored list (`set_allocation_200`) | 1,535,410 | 2 | 20,172 |
+| `set_allocation_root` — the root, on top of the list | 1,907,624 | 2 | 2,576 |
+| `settle`, Rung 1 (no root) | 700,842 | 3 | 2,552 |
+| `settle`, Rung 2 (`settle_member_pool`) | 1,448,016 | 1 | 2,760 |
+| `settle`, Rung 3 (`settle_direct`) | 1,673,633 | 3 | 3,212 |
+| `claim_share`, one member | 1,604,625 | 5 | 3,420 |
+| `push_shares`, one member | 1,728,688 | 4 | 3,352 |
+| `push_shares`, a full page of 20 (`push_shares_page`) | 12,640,844 | 42 | 10,268 |
+| `sweep_member_pool` | 2,186,434 | 3 | 3,056 |
+| `bind_member_wallet` | 1,116,828 | 3 | 368 |
+
+How to read it:
+
+- **The root does not replace the list.** `transparency-ladder.md` §4 keeps
+  `set_allocation` as the readable record and commits the root alongside it,
+  so a Rung 2/3 commitment pays for both: the list's 20 KB write plus a
+  2.5 KB root entry. `set_allocation_root` also reads the list once, to copy
+  `member_count` and `total_share_bps`. What the root buys is not a cheaper
+  commit but a payout that never loads the list: a claim or a push walks one
+  proof of ⌈log₂ n⌉ hashes (8 at 200 members, 10 at 1,000), and its cost does
+  not grow with the cooperative.
+- **Paying 200 members from the list inside `settle` is not an option.** Each
+  payment is a token transfer and a write; 200 of them in one invocation is
+  past the 200-write-entry limit below before counting anything else, and
+  would make settlement — the one call that must always land — scale with
+  cooperative size (`transparency-ladder.md` §3). Pull, and Rung 3's paged
+  push, spread the same work over calls that each stay small.
+- **A push page spreads the fixed cost of a call over 20 members.** Each
+  entry after the first adds about 0.57M instructions, 3 reads and 2 writes; 20
+  entries use about 3% of the 400M instruction limit and a fifth of the
+  write entries. That is why `MAX_PUSH_SHARES` is 20: comfortably inside the
+  limits even allowing for native metering understating WASM cost.
+- **The sweep reads the list once** to disclose the rounding remainder
+  (`AllocationRemainder`, #377): about 1.1M instructions over
+  `get_member_pool` in the same scene, paid once per commitment.
+- **Scene overhead.** Calls that load the commitment in these 200-member
+  scenes start from about 1M instructions (`get_member_pool` 1,056,115)
+  against 172,193 for `has_claimed`, which loads nothing else; compare rows
+  with each other, not with the two-member scenes above.
+
+### The member lifecycle (#380–#383)
+
+Same 200-member scenes:
+
+| Call | CPU insns | Read entries | Write entries | Write bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `amend_allocation` — a new 200-member list and root | 2,928,939 | 7 | 4 | 22,796 |
+| `mark_member_departed` — after settlement, paid at once | 2,386,559 | 11 | 6 | 3,752 |
+| `settle` with 20 departures under `RedistributeProRata` (`settle_with_departures`) | 2,565,965 | 5 | 1 | 7,052 |
+| `sweep_unclaimed_member_shares` — the transfer plus a page of 20 `MemberShareSwept` | 11,322,208 | 26 | 3 | 7,388 |
+
+- **An amendment rewrites the list**, so it costs what `set_allocation` does
+  plus the root entry; it is a rare, two-signature call.
+- **Departures are bounded at 20** (`MAX_DEPARTED_MEMBERS`) because `settle`
+  resolves all of them, each at most a transfer and an event; at 20 that is
+  well inside the per-transaction limits, and settlement stays the call that
+  always lands.
+- **A sweep page reads 20 claimed markers** and emits 20 events of 168 bytes
+  each (3,360 bytes, a fifth of the 16,384-byte event budget), which is why
+  `MAX_SWEEP_DISCLOSURES` is 20 and a 200-member allocation is disclosed in
+  ten calls.
+- **The two new terms cost every Rung 2/3 call about 1–2% CPU** and 112
+  bytes of instance writes: `PayoutTerms` carries `departed_member_policy`
+  and `member_claim_window_secs`, and the instance entry is loaded and
+  re-rented by every call. A Rung 1 commitment with default terms stores no
+  `PayoutTerms` and pays nothing extra.
+
+Event sizes (`tests/event_cost.rs`, `member_event_costs_are_measured_and_bounded`;
+each bounded at 320 bytes so a future field cannot quietly grow it):
+
+| Event | Bytes |
+| --- | ---: |
+| `ShareClaimed` (the issue's `MemberShareClaimed`) | 248 |
+| `SharePushed` (the issue's `MemberPaid`) | 200 |
+| `ShareToCooperative` | 168 |
+| `MemberShareRedirected` | 256 |
+| `MemberShareSwept` | 168 |
+| `MemberDeparted` | 228 |
+| `AllocationAmended` | 212 |
+
+Proof verification against the root is also checked off chain at 1,000
+members (`tests/member_payouts.rs`, `tests/allocation_merkle_fixtures.rs`).
+On chain the allocation stays capped at `MAX_ALLOCATION_MEMBERS` (200)
+because the root is committed alongside the list.
+
 ---
 
 ## Worst-case inputs vs per-transaction limits — `tests/resource_limits.rs` (#224)
@@ -301,6 +394,73 @@ making the `settle` figure look better than the commitment it claims to model.
 
 ---
 
+## Member payout paths vs per-transaction limits — `tests/member_payout_limits.rs` (#387)
+
+The paths direct member payouts add (#376–#379, #384, #385), each at its
+largest legal input, metered by the host and asserted to stay within **80% of
+every per-transaction limit**. Anything over that fails `cargo test`, and so
+CI. The limits are the ones in the table above, plus the contract events
+limit: `ConfigSettingContractEventsV0.txMaxContractEventsSizeBytes`, 16,384
+bytes, the value `soroban-sdk` 30.0.0 enforces in
+`InvocationResourceLimits::mainnet()` and the one Stellar Lab's network-limits
+page shows.
+
+Measured 2026-12-19, host model (`env.cost_estimate()`), on a deal with 200
+members of 50 bps:
+
+- **Advance into pool:** `claim_advance_1` at Rung 3 with a root, the members'
+  part kept in the contract (#384).
+- **Early claim:** a member's first `claim_share` before settlement, which
+  writes their paid total and sets the early-claims flag.
+- **`settle`, 200 opted in:** Rung 3, all 200 members bound for pushes, both
+  advances already in the pool.
+- **Push page (20):** a full `push_shares` page of `MAX_PUSH_SHARES` after
+  early claims, so every entry also reads the member's paid total, and 20
+  `share_pushed` events.
+- **Claim, 1,000-member proof:** `claim_share` against a root over 1,000
+  members, a 10-sibling proof. The contract never enumerates the tree, so only
+  depth matters; a longer proof costs only the member who sends it.
+- **Sweep, 200:** `sweep_member_pool` reads the 200-member list to disclose the
+  rounding remainder.
+- **Entitlement view, 200:** `get_member_entitlement` (#385) scans the list too.
+  It is run by simulation, but simulation is bounded by the same limits.
+
+| Metric | Advance into pool | Early claim | `settle`, 200 opted in | Push page (20) | Claim, 1,000-member proof | Sweep, 200 | Entitlement view, 200 | Limit | Worst used |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| instructions | 2,233,618 | 2,799,795 | 2,006,565 | 27,357,357 | 1,606,380 | 2,139,646 | 2,048,287 | 400,000,000 | 6.8% |
+| memory bytes | 1,619,370 | 1,868,411 | 1,474,111 | 12,108,295 | 1,159,239 | 1,190,949 | 1,116,434 | 41,943,040 | 28.9% |
+| read entries | 8 | 10 | 6 | 85 | 9 | 6 | 5 | 200 | 42.5% |
+| read bytes (restore floor) | 20,100 | 20,100 | 20,100 | 20,100 | 20,100 | 20,100 | 20,100 | 200,000 | 10.1% |
+| write entries | 4 | 5 | 3 | 42 | 5 | 3 | 0 | 200 | 21.0% |
+| write bytes | 3,180 | 3,376 | 3,148 | 10,204 | 3,308 | 2,944 | 0 | 132,096 | 7.7% |
+| ledger entry bytes | 20,100 | 20,100 | 20,100 | 20,100 | 20,100 | 20,100 | 20,100 | 65,536 | 30.7% |
+| event bytes | 600 | 484 | 760 | 8,720 | 484 | 588 | 0 | 16,384 | **53.2%** |
+| transaction bytes (modelled) | 1,084 | 1,500 | 1,076 | 10,932 | 1,580 | 1,088 | 1,132 | 132,096 | 8.3% |
+| footprint entries | 12 | 15 | 9 | 127 | 14 | 9 | 5 | 400 | 31.8% |
+
+Reading it:
+
+- **The push page is the path to watch.** It carries 53% of the event-size
+  limit and 42.5% of the read entries. Each pushed member costs about 430 event
+  bytes and four entries, so `MAX_PUSH_SHARES` could not double without
+  crossing the event limit. Keep the cap at 20 unless the event shape shrinks.
+- **The 200-member list is the largest entry any of these read** (20,100
+  bytes, 30.7% of the entry limit), and every path that loads it pays for it.
+  The ledger-entry and restore-floor rows are the same entry.
+- **Amendments are not measured** because this contract has no amendment path
+  (`authorization-matrix.md` §3.2). #380 proposes one; when it lands it needs a
+  row here.
+- What these figures are, and are not, is the same as for the table above:
+  native execution under the test host, which understates WASM CPU somewhat;
+  the 80% bound is there to absorb that.
+
+### Reproduce
+
+```bash
+cargo test --locked -p harvestlock-escrow --test member_payout_limits -- --nocapture --test-threads=1
+```
+
+
 ## Oracle group — `oracle_rate`, `resolve_fx_shortfall` against the real Reflector — `tests/reflector_oracle_costs.rs`
 
 Every other oracle measurement in this repo, including the `budget.rs` rows
@@ -366,6 +526,36 @@ an hour of rounds (12) with admin `set_price`. Two shapes:
 - **The full-round worst case adds only ~2–3%.** Reflector's per-asset work
   is small next to its fixed cost.
 
+### A second source (#419) and a TWAP (#420) (measured 2026-12-18)
+
+`fx_cost_of_second_source_and_twap`, same binary, all nine assets per round.
+`resolve_fx_shortfall` is on its dearest path, a live read because no rate was
+recorded at delivery. The oracle holds 24 rounds except in the last row.
+
+| Configuration | `oracle_rate` CPU | `resolve_fx_shortfall` CPU | vs. one source | Mem bytes (resolve) | Read entries (resolve) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 source, last price | 952,747 | 1,689,279 | 1.0× | 709,041 | 7 |
+| 2 sources, last price | 2,537,732 | 2,825,898 | 1.7× | 1,124,354 | 8 |
+| 1 source, N = 5 | 1,493,856 | 2,232,842 | 1.3× | 782,153 | 11 |
+| 1 source, N = 12 | 2,278,267 | 3,020,789 | 1.8× | 907,453 | 18 |
+| 2 sources, N = 5 | 3,620,637 | 3,913,464 | 2.3× | 1,270,658 | 16 |
+| 2 sources, N = 12 | 5,208,417 | 5,508,246 | 3.3× | 1,524,233 | 30 |
+| 2 sources, N = 12, only 12 rounds exist | 21,523,972 | **21,817,450** | 12.9× | 1,726,532 | 28 |
+
+- Two sources cost less than double at resolution, because the normalised rate
+  saves the separate `decimals()` call there. `oracle_rate` pays for it instead.
+- Each extra record costs about 112k instructions and one read entry: Reflector
+  keeps two rounds in its instance cache and loads older ones from temporary
+  storage.
+- **The last row is the one to know about.** `prices` walks back round by round
+  until it has enough records, and this binary collects one more than requested.
+  When the feed has fewer, the walk goes on through empty rounds: the same
+  `prices(N = 12)` call costs 1.97M with 24 rounds published and 10.13M with
+  12. A new or patchy feed is therefore dearer than a full one.
+- The worst row is at **5.5% of the CPU limit**, 4.1% of memory and 15% of read
+  entries, so `MAX_TWAP_RECORDS = 12` leaves ample room. Configurations that use
+  neither option make the same oracle calls as before.
+
 ### Against the per-transaction limits: not close
 
 Measured against the same testnet limits `tests/resource_limits.rs` uses,
@@ -411,6 +601,76 @@ stellar contract build --locked
 ESCROW_WASM=$PWD/target/wasm32v1-none/release/harvestlock_escrow.wasm \
   cargo test -p harvestlock-escrow --test reflector_oracle_costs \
   fx_path_cost_with_escrow_as_wasm -- --nocapture
+```
+
+## Cooperative passkey account — secp256r1/WebAuthn verification (#464)
+
+What it costs the cooperative account (`contracts/coop-account`) to check
+passkey signatures, measured by
+[`contracts/coop-account/tests/passkey_costs.rs`](../contracts/coop-account/tests/passkey_costs.rs)
+with the same harness as the escrow baseline above: host cost model, native
+Rust, meter reset just before the one measured call, a fresh account per row.
+Every signer is a passkey.
+
+Two kinds of call, so the spending policy's part can be read off:
+
+- **A cooperative call on another contract.** `claim_advance_1` is on the
+  account's `lead_functions`, so the lead alone is enough. `bind_member_wallet`
+  is not, so it needs the co-signer. The policy only matches the function
+  name. It reads no spend record.
+- **A token `transfer` out of the account.** With the lead alone, the
+  allowance check reads that asset's rolling 24 h window and records the
+  spend. With the co-signer, the transfer is classified as an outflow and the
+  allowance is skipped. The worst case for the lead alone is a window holding
+  31 earlier spends, one short of `MAX_WINDOW_SPENDS`.
+
+Each kind has a row with the account's auth mocked, so no `__check_auth` runs.
+The difference between that row and the others is what authorizing through
+the account costs.
+
+<!-- coop-account-budget:begin -->
+| Call | Signatures | Spending policy | CPU instructions | % of tx CPU limit | Memory bytes | % of tx memory limit |
+|---|---|---|---:|---:|---:|---:|
+| `claim_advance_1` (on `lead_functions`) | none (auth mocked) | — | 129417 | 0.03% | 80889 | 0.19% |
+| `claim_advance_1` (on `lead_functions`) | 1 (lead) | name match only | 3244779 | 0.81% | 96717 | 0.23% |
+| `bind_member_wallet` (not on the list) | 2 (lead + co-signer) | name match only | 6280764 | 1.57% | 97282 | 0.23% |
+| `bind_member_wallet` (not on the list) | 3 (lead + co-signer + officer) | name match only | 9316525 | 2.33% | 97832 | 0.23% |
+| `transfer` out to an allow-listed payee | none (auth mocked) | — | 314804 | 0.08% | 147166 | 0.35% |
+| `transfer` out to an allow-listed payee | 1 (lead) | allowance check, empty window | 3512865 | 0.88% | 187552 | 0.45% |
+| `transfer` out to an allow-listed payee | 1 (lead) | allowance check, 31 earlier spends in the window | 4048111 | 1.01% | 423518 | 1.01% |
+| `transfer` out to an allow-listed payee | 2 (lead + co-signer) | outflow rule, allowance skipped | 6470319 | 1.62% | 163644 | 0.39% |
+| `transfer` out to an allow-listed payee | 3 (lead + co-signer + officer) | outflow rule, allowance skipped | 9506080 | 2.38% | 164194 | 0.39% |
+| `initiate_recovery` | 2 recovery | — | 6497329 | 1.62% | 150688 | 0.36% |
+| `initiate_recovery` | 3 recovery | — | 9533090 | 2.38% | 151238 | 0.36% |
+<!-- coop-account-budget:end -->
+
+### Reading it
+
+- **Per signature.** Each passkey adds one secp256r1 verification and two
+  SHA-256 hashes over the assertion: about 3 million instructions. That is
+  the figure to use when choosing how many signers a call needs.
+- **The policy check.** The gap between the 1-passkey transfer rows, the
+  empty window and the full window, is what the rolling window costs at its
+  worst. It is small next to one verification.
+- **Headroom.** The `%` columns are against the per-transaction limits the
+  escrow's `resource_limits.rs` suite records (400,000,000 instructions,
+  41,943,040 bytes, testnet, 24 Nov 2026). The suite fails if any row passes
+  half of either limit, so a three-signature authorization always leaves the
+  escrow call it authorizes most of the transaction.
+- **A floor, not a fee.** The host meters its own work: the secp256r1 and
+  SHA-256 host functions, storage, object conversions. The account's own Rust
+  is not metered natively, so the search for the challenge in
+  `clientDataJSON` and the base64url encoding are not in these numbers.
+  Under WASM they add a little per signature.
+
+### Reproduce
+
+```sh
+cargo test -p harvestlock-coop-account --test passkey_costs
+
+# After a change that moves a number: regenerate the table above, then
+# review the diff.
+BLESS_COOP_BUDGET=1 cargo test -p harvestlock-coop-account --test passkey_costs
 ```
 
 ---
