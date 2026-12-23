@@ -1,0 +1,92 @@
+{
+  "events": [
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Draft",
+        "Locked"
+      ]
+    },
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Locked",
+        "Advance1Released"
+      ]
+    },
+    {
+      "data": {
+        "amount": "300000",
+        "to": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+      },
+      "name": "tranche_reclaimed",
+      "topics": [
+        1
+      ]
+    },
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Advance1Released",
+        "CheckpointPassed"
+      ]
+    },
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "CheckpointPassed",
+        "Advance2Released"
+      ]
+    },
+    {
+      "data": {
+        "amount": "200000",
+        "to": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+      },
+      "name": "tranche_reclaimed",
+      "topics": [
+        2
+      ]
+    }
+  ],
+  "expected": {
+    "delivery": {
+      "delivered_quantity": 0,
+      "grade_index": 0,
+      "settlement_bps": 0
+    },
+    "funding": {
+      "remainder_funded": false
+    },
+    "fx": {
+      "adjusted_total": "0",
+      "resolved": false,
+      "shortfall_amount": "0",
+      "shortfall_deadline": "0",
+      "shortfall_funded": false
+    },
+    "parties": {
+      "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+    },
+    "schema_version": 7,
+    "status": "Advance2Released",
+    "tranches": {
+      "advance1": {
+        "claimed": false,
+        "expired": true
+      },
+      "advance2": {
+        "claimed": false,
+        "expired": true
+      }
+    }
+  },
+  "genesis": {
+    "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+  },
+  "name": "both_tranches_expired"
+}

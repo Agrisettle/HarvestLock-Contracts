@@ -73,6 +73,7 @@ calls no `require_auth()` at all.
 | `reclaim_on_nondelivery` | **Buyer** | Seller-non-delivery: returns the current balance to the buyer once the delivery deadline passes unfulfilled. Pays the caller's own reclaim right, so gated on the caller. |
 | `extend_delivery_deadline` | **Buyer + cooperative** | Both parties may agree to move the delivery deadline later while the deal remains pre-delivery and the existing deadline has not passed. Shortening and dispute-state calls are rejected. |
 | `confirm_delivery` | **Warehouse operator** | §4.1/§4.5 — the operator is the independent delivery oracle; "release requires buyer plus warehouse-operator attestation". |
+| `confirm_delivery_with_evidence` | **Warehouse operator** | Same attestation as `confirm_delivery`, with the quality readings and document hash committed alongside it (#411). The evidence is the operator's record, so only the operator signs it. |
 | `settle` | **Permissionless** | §4.1 — conditional release executes pre-agreed math on already-recorded state; nobody (not even the buyer) can withhold it once conditions are met. This is what "no unilateral drain" actually buys. |
 | `resolve_fx_shortfall` | **Permissionless** | §4.2 option (b)/§16.3 — a one-time comparison of escrowed-vs-converted obligation; deterministic on the oracle read. |
 | `refresh_fx_quote_status` | **Permissionless** | #1 — records the answer of the same staleness check (`Commitment::fx_quote_stale`, the "waiting on a fresh quote" signal). Informational only: takes no outcome parameter, moves nothing, and no guard reads the flag back. |
@@ -267,3 +268,17 @@ gap-free `AllocationAmended.version` sequence. See
 - **No privileged role may be added without revisiting §4.5.** There is
   currently no admin surface to extend; the regulatory posture in the
   PRD depends on that staying true.
+
+
+### 1.2 Executable coverage (#481)
+
+`contracts/escrow/tests/auth_matrix.rs` runs every public method that can
+succeed in a state and compares the escrow-contract signers from `env.auths()`
+against this table. It also pins replay scoping: an auth entry for one escrow
+instance cannot authorize another instance's `cancel`, `resolve_dispute`, or
+`assign_receivable`, and the `revoke_receivable` lender consent is scoped to
+the same cooperative + lender pair. The new external calls (`token.transfer`
+inside `lock`/`fund_*`, the lending-pool `supply`/`withdraw`/`balance` calls)
+use Soroban's scoped invocation authorization: the pool is authorized for one
+exact `token.transfer(escrow, pool, amount)` by
+`authorize_as_current_contract`, never an open-ended approval.

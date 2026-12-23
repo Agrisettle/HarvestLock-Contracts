@@ -79,6 +79,8 @@ fn world() -> World {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -247,6 +249,8 @@ fn expire_fx_shortfall_window_sweeps_the_dust_to_the_cooperative() {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {

@@ -226,6 +226,30 @@ fn excess_expiry_handles_window_funding_and_bounty_cases() {
     let before = bounty.token.balance(&keeper);
     bounty.contract.expire_excess_with_bounty(&keeper);
     assert_eq!(bounty.token.balance(&keeper) - before, 2);
+    assert_eq!(bounty.contract.get_commitment().excess_quantity, 0);
+}
+
+#[test]
+fn excess_expiry_is_one_shot_and_cannot_drain_the_escrow() {
+    // Regression: the permissionless bounty path used to leave the excess in
+    // place, so the same keeper could call it again and again.
+    let w = delivered_world(1_200, 100);
+    after_excess_window(&w);
+    let keeper = Address::generate(&w.env);
+    let escrow_before = w.token.balance(&w.contract.address);
+    w.contract.expire_excess_with_bounty(&keeper);
+    for _ in 0..3 {
+        assert_eq!(
+            w.contract.try_expire_excess_with_bounty(&keeper),
+            Err(Ok(Error::InvalidState))
+        );
+        assert_eq!(
+            w.contract.try_expire_excess_window(),
+            Err(Ok(Error::InvalidState))
+        );
+    }
+    assert_eq!(w.token.balance(&keeper), 2);
+    assert_eq!(w.token.balance(&w.contract.address), escrow_before - 2);
 }
 
 #[test]

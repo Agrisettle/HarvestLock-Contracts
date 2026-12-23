@@ -49,6 +49,10 @@ error Error::DeliveryNotAttested = 95
 error Error::DepegAlreadyConfigured = 90
 error Error::DepegDetected = 94
 error Error::DepegNotConfigured = 92
+error Error::DepegTopupAlreadyFunded = 151
+error Error::DepegTopupUnfunded = 149
+error Error::DepegTopupWindowNotPassed = 153
+error Error::DepegTopupWindowPassed = 152
 error Error::DisallowedDisputeOutcome = 71
 error Error::DisputeAlreadyEscalated = 69
 error Error::DisputeCapReached = 42
@@ -110,6 +114,7 @@ error Error::MemberRegistryAlreadySet = 108
 error Error::MemberRegistryNotSet = 109
 error Error::MemberReleaseNotTerminal = 111
 error Error::NegotiationWindowNotPassed = 68
+error Error::NoDepegTopup = 150
 error Error::NoFloorTopup = 76
 error Error::NoFxShortfall = 31
 error Error::NoPendingWithdrawal = 63
@@ -141,6 +146,8 @@ error Error::PayoutRungMismatch = 119
 error Error::PegHoldActive = 93
 error Error::PredecessorNotSettled = 72
 error Error::PushBatchTooLarge = 123
+error Error::ReceiptRegistryAlreadySet = 149
+error Error::ReceiptRegistryBookingRequired = 150
 error Error::ReceivableAlreadyAssigned = 64
 error Error::ReceivableNotAssigned = 65
 error Error::RecipientTokenUnauthorized = 148
@@ -179,6 +186,8 @@ event CoverSet(topics: [cover_set]; cover: Option<Address> @data; data: map)
 event DeliveryConfirmed(topics: [delivery_confirmed]; grade_index: u32 @topic, delivered_quantity: u32 @data, settlement_bps: u32 @data; data: map)
 event DepegBreakerConfigured(topics: [depeg_breaker_configured]; oracle_contract: Address @data, peg_price: i128 @data, depeg_threshold_bps: u32 @data, max_hold_secs: u64 @data, buyer_loss_share_bps: u32 @data; data: map)
 event DepegLossAllocated(topics: [depeg_loss_allocated]; price: i128 @data, unadjusted: i128 @data, adjusted: i128 @data; data: map)
+event DepegTopupFunded(topics: [depeg_topup_funded]; from: Address @data, amount: i128 @data; data: map)
+event DepegTopupRequired(topics: [depeg_topup_required]; amount: i128 @data, deadline: u64 @data; data: map)
 event DisputeEnded(topics: [dispute_ended]; outcome: DisputeOutcome @topic, restored: Status @data; data: map)
 event DisputeEscalated(topics: [dispute_escalated]; arbiter: Address @topic, reason: DisputeReason @topic, escalated_at: u64 @data; data: map)
 event DisputeFlagged(topics: [dispute_flagged]; flagger: Address @topic, pre_status: Status @data, deadline: u64 @data, reason_code: Option<u32> @data; data: map)
@@ -253,6 +262,7 @@ fn consent_multi_commitment(member_hash: BytesN<32>, other: Address) -> Result<(
 fn escalate_dispute() -> Result<(), Error>
 fn expire_delivery_window() -> Result<(), Error>
 fn expire_delivery_with_bounty(caller: Address) -> Result<(), Error>
+fn expire_depeg_topup_window() -> Result<(), Error>
 fn expire_dispute_window() -> Result<(), Error>
 fn expire_draft() -> Result<(), Error>
 fn expire_floor_topup_window(caller: Option<Address>) -> Result<(), Error>
@@ -265,6 +275,7 @@ fn flag_dispute(flagger: Address, reason_code: Option<u32>, evidence_hash: Optio
 fn flag_dispute_with_reason(flagger: Address, reason: DisputeReason) -> Result<(), Error>
 fn forfeit_arbiter_bond() -> Result<(), Error>
 fn fund_arbiter_fee(payer: Address) -> Result<(), Error>
+fn fund_depeg_topup() -> Result<(), Error>
 fn fund_floor_topup() -> Result<(), Error>
 fn fund_fx_shortfall() -> Result<(), Error>
 fn fund_remainder() -> Result<(), Error>
@@ -275,9 +286,11 @@ fn get_arbiter_config() -> Result<Option<ArbiterConfig>, Error>
 fn get_arbitration_state() -> Result<ArbitrationState, Error>
 fn get_commitment() -> Result<Commitment, Error>
 fn get_commitment_view() -> Result<CommitmentView, Error>
+fn get_cooperative() -> Result<Address, Error>
 fn get_cover() -> Option<Address>
 fn get_departed_members() -> Result<Vec<DepartedMember>, Error>
 fn get_depeg_config() -> Result<Option<DepegConfig>, Error>
+fn get_depeg_topup() -> Result<Option<DepegTopUp>, Error>
 fn get_dispute_context() -> Result<Option<DisputeContext>, Error>
 fn get_dispute_evidence() -> Result<Vec<DisputeEvidence>, Error>
 fn get_escalation_config() -> Result<Option<EscalationConfig>, Error>
@@ -294,11 +307,13 @@ fn get_peg_hold() -> Result<Option<PegHold>, Error>
 fn get_previous_escrow() -> Result<Option<Address>, Error>
 fn get_price_index_base() -> Result<Option<i128>, Error>
 fn get_price_index_config() -> Result<Option<PriceIndexConfig>, Error>
+fn get_receipt_registry() -> Result<Option<Address>, Error>
 fn get_receivable() -> Result<Option<ReceivableAssignment>, Error>
 fn get_receivable_view() -> Result<Receivable, Error>
 fn get_status() -> Result<Status, Error>
 fn get_token_authorization() -> Result<TokenAuthorization, Error>
 fn get_unwind_terms() -> Result<Option<UnwindTerms>, Error>
+fn get_warehouse_operator() -> Result<Address, Error>
 fn get_yield_config() -> Result<Option<YieldConfig>, Error>
 fn get_yield_state() -> Result<YieldState, Error>
 fn has_claimed(member_hash: BytesN<32>) -> bool
@@ -336,6 +351,7 @@ fn set_allocation_root(root: BytesN<32>) -> Result<(), Error>
 fn set_buyer_approval(candidate: Address, approved: bool) -> Result<(), Error>
 fn set_cover(cover: Option<Address>) -> Result<(), Error>
 fn set_member_registry(registry: Address) -> Result<(), Error>
+fn set_receipt_registry(registry: Address) -> Result<(), Error>
 fn settle() -> Result<(), Error>
 fn settle_with_options(payout_asset: Option<Address>, max_slippage_bps: Option<u32>) -> Result<(), Error>
 fn sweep_member_pool() -> Result<i128, Error>
@@ -370,6 +386,7 @@ struct Commitment.advance2_bps: u32
 struct Commitment.advance2_claimed: bool
 struct Commitment.advance2_deadline: u64
 struct Commitment.advance2_expired: bool
+struct Commitment.attestation_window_secs: u64
 struct Commitment.buyer: Address
 struct Commitment.caller_bounty_bps: u32
 struct Commitment.claim_window_secs: u64
@@ -378,6 +395,7 @@ struct Commitment.cooperative: Address
 struct Commitment.created_at: u64
 struct Commitment.delivered_quantity: u32
 struct Commitment.delivery_deadline: u64
+struct Commitment.depeg_loss_bearer: DepegLossBearer
 struct Commitment.dispute_count: u32
 struct Commitment.dispute_deadline: u64
 struct Commitment.dispute_pre_status: Status
@@ -434,12 +452,14 @@ struct CommitmentParties.token: Address
 struct CommitmentParties.warehouse_operator: Address
 struct CommitmentTerms.advance1_bps: u32
 struct CommitmentTerms.advance2_bps: u32
+struct CommitmentTerms.attestation_window_secs: u64
 struct CommitmentTerms.caller_bounty_bps: u32
 struct CommitmentTerms.claim_window_secs: u64
 struct CommitmentTerms.contracted_quantity: u32
 struct CommitmentTerms.coop_margin_bps: u32
 struct CommitmentTerms.delivery_window_secs: u64
 struct CommitmentTerms.departed_member_policy: DepartedMemberPolicy
+struct CommitmentTerms.depeg_loss_bearer: DepegLossBearer
 struct CommitmentTerms.draft_expiry_secs: u64
 struct CommitmentTerms.floor_price_per_unit: i128
 struct CommitmentTerms.grade_price_bps: Vec<u32>
@@ -477,6 +497,12 @@ struct DepegConfig.oracle_contract: Address
 struct DepegConfig.peg_price: i128
 struct DepegConfig.price_asset: Option<Symbol>
 struct DepegConfig.stellar_asset: Option<Address>
+struct DepegTopUp.adjusted: i128
+struct DepegTopUp.amount: i128
+struct DepegTopUp.deadline: u64
+struct DepegTopUp.funded: bool
+struct DepegTopUp.price: i128
+struct DepegTopUp.unadjusted: i128
 struct DisputeContext.escalated: bool
 struct DisputeContext.escalation_deadline: u64
 struct DisputeContext.reason: DisputeReason
@@ -601,6 +627,9 @@ union AuthParty::WarehouseOperator
 union DepartedMemberPolicy::RedistributeProRata
 union DepartedMemberPolicy::ToCooperative
 union DepartedMemberPolicy::ToEstate
+union DepegLossBearer::Buyer
+union DepegLossBearer::Cooperative
+union DepegLossBearer::Split(u32)
 union DisputeOutcome::Arbitrated
 union DisputeOutcome::Expired
 union DisputeOutcome::Resolved

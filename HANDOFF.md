@@ -103,9 +103,31 @@ contracts keep their original interface.
 
 ## What's implemented
 
-One contract, `contracts/escrow`, crate name `harvestlock-escrow`. One
-`Commitment` per contract instance, matching PRD §4.8's "one instance per
-commitment."
+Two contracts are implemented: `contracts/escrow` (`harvestlock-escrow`),
+with one `Commitment` per instance as required by PRD §4.8, and the optional
+`contracts/receipt-registry` (`harvestlock-receipt-registry`) for warehouse
+capacity and lot reservations.
+
+### Receipt registry (#412–#415)
+
+The registry stores warehouse-published capacity by depot and season, lot
+quantities with evidence hashes, per-escrow bookings, and cooperative
+pledges. It rejects overbooking and double-pledging within the registry;
+splits can consume only unpledged quantity. When an escrow opts in during
+`Draft`, its `lock` verifies a matching booking and pledged quantity covering
+the contracted terms. Older escrows remain unaffected.
+
+Terminal resources are released explicitly through permissionless
+`release_terminal`, rather than calling back into the registry from escrow
+terminal methods. This avoids re-entry; delayed cleanup leaves capacity
+temporarily unavailable but cannot reopen a live commitment's reservation.
+Cross-system pledges, false operator attestations, and evidence retention are
+not defended; see [`docs/receipts-threat-model.md`](docs/receipts-threat-model.md).
+The property state machine is in
+[`contracts/receipt-registry/tests/state_machine_model.rs`](contracts/receipt-registry/tests/state_machine_model.rs).
+CI runs the receipt lifecycle against a local quickstart network and uploads
+the execution transcript; this checkout has no container runtime, so no
+local-network transcript has been generated here.
 
 The state machine, now with **two-phase funding** and the **buyer-default /
 seller-non-delivery forfeiture paths** — this was the top item in last

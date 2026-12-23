@@ -8,30 +8,6 @@
       "returns": "Result<(), Error>"
     },
     {
-      "name": "accept_excess",
-      "args": [
-        {
-          "name": "excess_quantity",
-          "type": "u32"
-        }
-      ],
-      "returns": "Result<(), Error>"
-    },
-    {
-      "name": "add_delivery_record",
-      "args": [
-        {
-          "name": "delivered_quantity",
-          "type": "u32"
-        },
-        {
-          "name": "grade_index",
-          "type": "u32"
-        }
-      ],
-      "returns": "Result<(), Error>"
-    },
-    {
       "name": "add_evidence",
       "args": [
         {
@@ -334,21 +310,6 @@
       "returns": "Result<(), Error>"
     },
     {
-      "name": "expire_excess_window",
-      "args": [],
-      "returns": "Result<(), Error>"
-    },
-    {
-      "name": "expire_excess_with_bounty",
-      "args": [
-        {
-          "name": "caller",
-          "type": "Address"
-        }
-      ],
-      "returns": "Result<(), Error>"
-    },
-    {
       "name": "expire_floor_topup_window",
       "args": [
         {
@@ -496,6 +457,11 @@
       "returns": "Result<CommitmentView, Error>"
     },
     {
+      "name": "get_cooperative",
+      "args": [],
+      "returns": "Result<Address, Error>"
+    },
+    {
       "name": "get_cover",
       "args": [],
       "returns": "Option<Address>"
@@ -601,6 +567,11 @@
       "returns": "Result<Option<PriceIndexConfig>, Error>"
     },
     {
+      "name": "get_receipt_registry",
+      "args": [],
+      "returns": "Result<Option<Address>, Error>"
+    },
+    {
       "name": "get_receivable",
       "args": [],
       "returns": "Result<Option<ReceivableAssignment>, Error>"
@@ -624,6 +595,11 @@
       "name": "get_unwind_terms",
       "args": [],
       "returns": "Result<Option<UnwindTerms>, Error>"
+    },
+    {
+      "name": "get_warehouse_operator",
+      "args": [],
+      "returns": "Result<Address, Error>"
     },
     {
       "name": "get_yield_config",
@@ -866,20 +842,6 @@
       "returns": "Result<(), Error>"
     },
     {
-      "name": "reassess_grade",
-      "args": [
-        {
-          "name": "new_grade_index",
-          "type": "u32"
-        },
-        {
-          "name": "evidence_hash",
-          "type": "BytesN<32>"
-        }
-      ],
-      "returns": "Result<(), Error>"
-    },
-    {
       "name": "reassign_buyer",
       "args": [
         {
@@ -1066,6 +1028,16 @@
       "returns": "Result<(), Error>"
     },
     {
+      "name": "set_receipt_registry",
+      "args": [
+        {
+          "name": "registry",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
       "name": "settle",
       "args": [],
       "returns": "Result<(), Error>"
@@ -1110,6 +1082,92 @@
         {
           "name": "new_buyer",
           "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "confirm_delivery_with_evidence",
+      "args": [
+        {
+          "name": "delivered_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "grade_index",
+          "type": "u32"
+        },
+        {
+          "name": "evidence",
+          "type": "DeliveryEvidence"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_depeg_topup_window",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "fund_depeg_topup",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "get_depeg_topup",
+      "args": [],
+      "returns": "Result<Option<DepegTopUp>, Error>"
+    },
+    {
+      "name": "accept_excess",
+      "args": [
+        {
+          "name": "excess_quantity",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "add_delivery_record",
+      "args": [
+        {
+          "name": "delivered_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "grade_index",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_excess_window",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_excess_with_bounty",
+      "args": [
+        {
+          "name": "caller",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reassess_grade",
+      "args": [
+        {
+          "name": "new_grade_index",
+          "type": "u32"
+        },
+        {
+          "name": "evidence_hash",
+          "type": "BytesN<32>"
         }
       ],
       "returns": "Result<(), Error>"
@@ -1456,6 +1514,11 @@
         {
           "name": "settlement_bps",
           "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "evidence",
+          "type": "Option<DeliveryEvidence>",
           "location": "data"
         }
       ],
@@ -2598,6 +2661,44 @@
         }
       ],
       "data_format": "map"
+    },
+    {
+      "name": "DepegTopupFunded",
+      "topics": [
+        "depeg_topup_funded"
+      ],
+      "fields": [
+        {
+          "name": "from",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DepegTopupRequired",
+      "topics": [
+        "depeg_topup_required"
+      ],
+      "fields": [
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "deadline",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
     }
   ],
   "errors": [
@@ -3194,28 +3295,64 @@
       "code": 148
     },
     {
-      "name": "GradeIndexOutOfBounds",
+      "name": "ReceiptRegistryAlreadySet",
       "code": 149
     },
     {
-      "name": "ReassessmentWindowNotPassed",
+      "name": "ReceiptRegistryBookingRequired",
       "code": 150
     },
     {
-      "name": "ExcessAlreadyFunded",
+      "name": "InvalidDeliveryEvidence",
       "code": 151
     },
     {
-      "name": "ExcessWindowNotPassed",
+      "name": "InvalidWithholding",
       "code": 152
     },
     {
-      "name": "DeliveryRecordLimitExceeded",
+      "name": "DepegTopupUnfunded",
       "code": 153
     },
     {
-      "name": "ContractedQuantityExceeded",
+      "name": "NoDepegTopup",
       "code": 154
+    },
+    {
+      "name": "DepegTopupAlreadyFunded",
+      "code": 155
+    },
+    {
+      "name": "DepegTopupWindowPassed",
+      "code": 156
+    },
+    {
+      "name": "DepegTopupWindowNotPassed",
+      "code": 157
+    },
+    {
+      "name": "GradeIndexOutOfBounds",
+      "code": 158
+    },
+    {
+      "name": "ReassessmentWindowNotPassed",
+      "code": 159
+    },
+    {
+      "name": "ExcessAlreadyFunded",
+      "code": 160
+    },
+    {
+      "name": "ExcessWindowNotPassed",
+      "code": 161
+    },
+    {
+      "name": "DeliveryRecordLimitExceeded",
+      "code": 162
+    },
+    {
+      "name": "ContractedQuantityExceeded",
+      "code": 163
     }
   ],
   "types": {
@@ -3431,10 +3568,6 @@
       "kind": "struct",
       "fields": [
         {
-          "name": "accumulated_grade_bps",
-          "type": "i128"
-        },
-        {
           "name": "advance1_bps",
           "type": "u32"
         },
@@ -3467,8 +3600,8 @@
           "type": "bool"
         },
         {
-          "name": "bond",
-          "type": "i128"
+          "name": "attestation_window_secs",
+          "type": "u64"
         },
         {
           "name": "buyer",
@@ -3503,8 +3636,8 @@
           "type": "u64"
         },
         {
-          "name": "delivery_record_count",
-          "type": "u32"
+          "name": "depeg_loss_bearer",
+          "type": "DepegLossBearer"
         },
         {
           "name": "dispute_count",
@@ -3521,18 +3654,6 @@
         {
           "name": "draft_deadline",
           "type": "u64"
-        },
-        {
-          "name": "excess_funded",
-          "type": "bool"
-        },
-        {
-          "name": "excess_quantity",
-          "type": "u32"
-        },
-        {
-          "name": "excess_unit_price",
-          "type": "i128"
         },
         {
           "name": "floor_price_per_unit",
@@ -3587,10 +3708,6 @@
           "type": "u32"
         },
         {
-          "name": "grade_loss_bearer",
-          "type": "u32"
-        },
-        {
           "name": "grade_price_bps",
           "type": "Vec<u32>"
         },
@@ -3635,12 +3752,40 @@
           "type": "i128"
         },
         {
-          "name": "total_delivered_quantity",
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "accumulated_grade_bps",
+          "type": "i128"
+        },
+        {
+          "name": "bond",
+          "type": "i128"
+        },
+        {
+          "name": "delivery_record_count",
           "type": "u32"
         },
         {
-          "name": "warehouse_operator",
-          "type": "Address"
+          "name": "excess_funded",
+          "type": "bool"
+        },
+        {
+          "name": "excess_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "excess_unit_price",
+          "type": "i128"
+        },
+        {
+          "name": "grade_loss_bearer",
+          "type": "u32"
+        },
+        {
+          "name": "total_delivered_quantity",
+          "type": "u32"
         }
       ]
     },
@@ -3650,6 +3795,10 @@
         {
           "name": "delivered_quantity",
           "type": "u32"
+        },
+        {
+          "name": "evidence",
+          "type": "EvidenceRecord"
         },
         {
           "name": "grade_index",
@@ -3786,6 +3935,10 @@
           "type": "u32"
         },
         {
+          "name": "attestation_window_secs",
+          "type": "u64"
+        },
+        {
           "name": "caller_bounty_bps",
           "type": "u32"
         },
@@ -3808,6 +3961,10 @@
         {
           "name": "departed_member_policy",
           "type": "DepartedMemberPolicy"
+        },
+        {
+          "name": "depeg_loss_bearer",
+          "type": "DepegLossBearer"
         },
         {
           "name": "draft_expiry_secs",
@@ -4781,6 +4938,86 @@
         },
         {
           "name": "yield_held",
+          "type": "i128"
+        }
+      ]
+    },
+    "DeliveryEvidence": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "aflatoxin_ppb",
+          "type": "u32"
+        },
+        {
+          "name": "evidence_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "moisture_bp",
+          "type": "u32"
+        }
+      ]
+    },
+    "EvidenceRecord": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "NotRecorded",
+          "types": null
+        },
+        {
+          "name": "Recorded",
+          "types": [
+            "DeliveryEvidence"
+          ]
+        }
+      ]
+    },
+    "DepegLossBearer": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Buyer",
+          "types": null
+        },
+        {
+          "name": "Cooperative",
+          "types": null
+        },
+        {
+          "name": "Split",
+          "types": [
+            "u32"
+          ]
+        }
+      ]
+    },
+    "DepegTopUp": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "adjusted",
+          "type": "i128"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "deadline",
+          "type": "u64"
+        },
+        {
+          "name": "funded",
+          "type": "bool"
+        },
+        {
+          "name": "price",
+          "type": "i128"
+        },
+        {
+          "name": "unadjusted",
           "type": "i128"
         }
       ]

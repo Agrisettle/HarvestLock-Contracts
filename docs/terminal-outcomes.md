@@ -91,9 +91,18 @@ Two conventions matter when reading the tables:
 | --- | --- | --- | --- | --- | --- |
 | `Settled` | `Delivered` + both tranches resolved (+ FX resolved and funded if configured) | **Anyone** (`settle` is permissionless) | Split: cooperative gets `min(adjusted_total − claimed, balance)`, buyer gets the rest as a refund | Never clawed back | None |
 | `Defaulted` | `ReadyForDelivery` past `remainder_deadline` unfunded, `Delivered` with an unfunded FX shortfall past `fx_shortfall_deadline`, **or** `Delivered` with an unfunded floor-price top-up past `floor_topup_deadline` | **Anyone** (`expire_remainder_window`, `expire_fx_shortfall_window`, `expire_floor_topup_window`, and their `*_with_bounty` variants) | **100% to the cooperative** (minus optional `caller_bounty_bps` <= 100 bps to the caller when a bounty variant is invoked) | Kept | Buyer: `buyer_default` → **immediate, permanent bar** |
-| `Forfeited` | Any state from `Locked` through `ReadyForDelivery`, past `delivery_deadline`, without `confirm_delivery` | **Buyer** (`reclaim_on_nondelivery`), or **anyone** after the grace period (`expire_delivery_window` / `expire_delivery_with_bounty`) | **100% to the buyer** (minus optional `caller_bounty_bps` <= 100 bps on `expire_delivery_with_bounty`) | Kept | Cooperative: `cooperative_forfeiture` → strike; **bar on the 3rd** |
+| `Forfeited` | Any state from `Locked` through `ReadyForDelivery`, past `delivery_deadline`, without `confirm_delivery` (confirmation is rejected once `delivery_deadline + attestation_window_secs` has passed) | **Buyer** (`reclaim_on_nondelivery`), or **anyone** after the grace period (`expire_delivery_window` / `expire_delivery_with_bounty`) | **100% to the buyer** (minus optional `caller_bounty_bps` <= 100 bps on `expire_delivery_with_bounty`) | Kept | Cooperative: `cooperative_forfeiture` → strike; **bar on the 3rd** |
 | `Cancelled` | Any state from `Draft` through `ReadyForDelivery` (mutual), **or** `Draft` strictly past `draft_deadline` (permissionless) | Buyer **and** cooperative together (`cancel` / `cancel_with_unwind`), or **anyone** (`expire_draft` after `draft_deadline`) | **100% to the buyer** (`0` for `expire_draft`, since no funds were locked) | Kept (or governed by recorded `UnwindTerms` in `cancel_with_unwind`) | **None (no penalty)** |
 | `SettledBySplit` | `Disputed` via agreed split or arbiter ruling (#443, #446) | Buyer **and** cooperative (`resolve_dispute_split`) **or** configured arbiter within `ruling_deadline` (`arbiter_rule_split`) | Remaining escrow split: `coop = floor(escrow × cooperative_bps / 10_000)`, `buyer = escrow − coop` | Never clawed back | Neutral audit log (`dispute_split_settled`); **no automatic bar or strike** |
+
+When `CommitmentTerms::attestation_window_secs > 0` (#416), `confirm_delivery`
+remains legal through `delivery_deadline + attestation_window_secs`. During
+that window both `confirm_delivery` and `reclaim_on_nondelivery` are legal
+(`reclaim_on_nondelivery` still opens strictly after `delivery_deadline`);
+after the window lapses, `confirm_delivery` returns
+`DeliveryDeadlinePassed` and the non-delivery path is the only route left.
+With the default `0`, the two calls are strict complements at
+`delivery_deadline` itself.
 
 `Settled`, `Defaulted`, `Forfeited`, `Cancelled`, and `SettledBySplit` are
 absorbing: no function accepts them as an input status, so nothing moves
@@ -339,7 +348,10 @@ Trigger: `reclaim_on_nondelivery`, called by the buyer, after
 `delivery_deadline`, from any of `Locked`, `Advance1Released`,
 `CheckpointPassed`, `Advance2Released`, or `ReadyForDelivery`. The whole
 contract balance goes to the buyer; claimed advances stay with the
-cooperative.
+cooperative. If the commitment agreed a positive `attestation_window_secs`
+(#416), the cooperative can still reach `Delivered` through
+`confirm_delivery` until `delivery_deadline + attestation_window_secs`;
+after that cutoff `confirm_delivery` returns `DeliveryDeadlinePassed`.
 
 ### 5.1 Full funding, then no delivery
 
@@ -376,21 +388,27 @@ recovers the full 350,000, the cooperative receives 0 — and still records
 a forfeiture strike when the buyer calls the function. **The status is a
 fault record, not a damages award.**
 
-### 5.4 The cooperative can still avoid this status after the deadline
+### 5.4 The cooperative's window to confirm delivery is bounded
 
-`confirm_delivery` has **no `delivery_deadline` guard**. It only checks
-`status == ReadyForDelivery`, `remainder_funded`, and a valid
-`grade_index`. `reclaim_on_nondelivery` checks only that the deadline has
-passed and the status is pre-delivery. After `delivery_deadline`, both
-calls are legal, and whichever lands first decides the outcome:
-`Forfeited` (cooperative keeps only claimed advances, strike) or
-`Delivered` → `Settled` (cooperative gets the remainder per
-`settlement_bps`). This is not a theoretical edge: it is a one-block
-race with the entire remaining escrow as the prize, and
-[`dispute-frontrunning.md`](./dispute-frontrunning.md) treats it as the
-headline finding of issue #117. `flag_dispute` can be used by the
-cooperative to block the buyer's `reclaim_on_nondelivery` for a full
-window while the operator's late attestation is arranged.
+`confirm_delivery` checks `status == ReadyForDelivery`,
+`remainder_funded`, a valid `grade_index`, and `now <=
+delivery_deadline + attestation_window_secs` (#199, #416). Strictly after
+that cutoff it returns `DeliveryDeadlinePassed`. `reclaim_on_nondelivery`
+requires `now > delivery_deadline` and a pre-delivery status.
+
+With the default `attestation_window_secs = 0`, the two calls are strict
+complements: at `now == delivery_deadline` only `confirm_delivery` is legal,
+and one second later only `reclaim_on_nondelivery` is legal. With a positive
+window, both calls are legal during the agreed window
+(`delivery_deadline < now <= delivery_deadline + attestation_window_secs`),
+and whichever lands first decides the outcome: `Forfeited` (cooperative
+keeps only claimed advances, strike) or `Delivered` → `Settled`
+(cooperative gets the remainder per `settlement_bps`). Once the window has
+lapsed, only the non-delivery path remains: an operator attestation is
+rejected and the buyer's forfeiture is exclusive. `flag_dispute` can still
+block `reclaim_on_nondelivery` for a full window while the operator's
+attestation is arranged, but after the attestation deadline that
+attestation will always be rejected.
 
 ## 6. `Cancelled`
 

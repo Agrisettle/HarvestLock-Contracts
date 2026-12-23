@@ -28,9 +28,13 @@ EVM, and are stated conservatively.
   callers choose *when*, never *to whom*, and there is no caller fee.
   The races are zero-sum between the two economic parties.
 - **The headline finding (post-deadline race between `confirm_delivery`
-  and `reclaim_on_nondelivery`) is closed** (#199). `confirm_delivery`
-  now guards on `delivery_deadline` and returns `DeliveryDeadlinePassed`
-  after the deadline, making the two calls strict complements. See §3.1.
+  and `reclaim_on_nondelivery`) is bounded and closed after the attestation
+  window** (#199, #416). `confirm_delivery` guards on
+  `delivery_deadline + attestation_window_secs` and returns
+  `DeliveryDeadlinePassed` strictly after it. With the field unset (`0`),
+  the two calls are strict complements at `delivery_deadline`; with a
+  positive window they overlap only during that agreed window, and after it
+  only the non-delivery path remains. See §3.1.
 - **The second finding is the `expire_remainder_window` sweep eating a
   lapsed, unreclaimed tranche.** The buyer has a vested `reclaim_*`
   right; the sweep transfers it to the cooperative. This is not
@@ -117,20 +121,26 @@ dispute.
 
 State: `ReadyForDelivery`, remainder funded (so the contract holds the
 cooperative's 650,000 and the buyer has already paid `T = 1,000,000`),
-`delivery_deadline` just passed.
+`delivery_deadline` just passed without an attestation.
 
 | Call | Guards | On success |
 | --- | --- | --- |
-| `confirm_delivery(quantity, grade)` — operator | `status == ReadyForDelivery`, `remainder_funded`, valid grade index, **`now <= delivery_deadline`** (guard added #199) | `Delivered` → `settle` pays the cooperative per `settlement_bps` |
+| `confirm_delivery(quantity, grade)` — operator | `status == ReadyForDelivery`, `remainder_funded`, valid grade index, **`now <= delivery_deadline + attestation_window_secs`** (guard added #199, window #416; `0` keeps `delivery_deadline`) | `Delivered` → `settle` pays the cooperative per `settlement_bps` |
 | `reclaim_on_nondelivery` — buyer | status in `Locked`…`ReadyForDelivery`, `now > delivery_deadline` | `Forfeited`, whole balance back to the buyer; cooperative gets +1 strike |
 
-**This race is closed** (#199). `confirm_delivery` now returns
-`Error::DeliveryDeadlinePassed` when `now > delivery_deadline`, so the
-two calls are strict complements at that boundary: exactly one is legal
-in any given ledger second. A cooperative that flags a dispute after the
-deadline no longer gains usable time — the operator's attestation will
-be rejected the moment the dispute expires and status is restored to
-`ReadyForDelivery`, because the deadline will still have passed.
+**This race is closed after the attestation deadline** (#199, #416).
+`confirm_delivery` returns `Error::DeliveryDeadlinePassed` when
+`now > delivery_deadline + attestation_window_secs`. With
+`attestation_window_secs = 0` (the default) that is `delivery_deadline`
+itself, so the two calls are strict complements at the boundary: exactly
+one is legal in any given ledger second. With a positive window, both calls
+are legal during `delivery_deadline < now <=
+delivery_deadline + attestation_window_secs`; once the window lapses, only
+the non-delivery path remains and a late attestation can no longer beat
+forfeiture. A cooperative that flags a dispute after the attestation
+deadline no longer gains usable time — the operator's attestation will be
+rejected the moment the dispute expires and status is restored to
+`ReadyForDelivery`, because the cutoff will still have passed.
 
 ### 3.2 `expire_remainder_window` vs. `reclaim_advance_*` — the lapsed tranche
 
@@ -246,7 +256,7 @@ the sweeps — plus the one-shot oracle read.
 
 | Finding | Value at stake | Who can exploit | Severity |
 | --- | --- | --- | --- |
-| Late `confirm_delivery` beats forfeiture (§3.1) | Entire remaining escrow (650,000 in the example) | Cooperative, with operator attestation | **High** |
+| Late `confirm_delivery` beats forfeiture inside a positive attestation window (§3.1) | Entire remaining escrow (650,000 in the example) | Cooperative, with operator attestation | **Medium** — bounded by the agreed `attestation_window_secs`; closed after it lapses |
 | Sweep eats a lapsed tranche (§3.2) | One advance (15–20% of `T`) | Cooperative / any watcher | **Medium-high** |
 | First-caller FX resolution (§3.3) | The FX shortfall delta | Either economic party | **Medium** |
 | Flag blocks a status-gated call (§3.4) | One window of delay; enables §3.1 | Any of the three parties, repeatable | **Medium** |

@@ -193,6 +193,14 @@ extern crate std;
 
 mod reflector;
 
+/// Pure, `no_std`, dependency-free arithmetic for settlement (#473): the bps,
+/// FX-conversion, settlement/quantity-bps, deadline and member-split helpers,
+/// lifted here so Kani can prove them for all inputs (`#[cfg(kani)]` harnesses)
+/// and `cargo test` can sweep them with `proptest`. The contract's own
+/// `bps_amount`/`checked_fx_conversion` delegate to this module. See
+/// `docs/spike-formal-verification.md`.
+pub mod arith;
+
 /// The shared test harness (#274): one copy of the fixtures, constants and
 /// clock helpers behind every suite — the in-crate unit tests in
 /// `src/test.rs` and the integration suites in `tests/`. Declared here rather
@@ -956,12 +964,34 @@ pub enum Error {
     EscrowTokenUnauthorized = 147,
     /// A payout recipient is not authorised on the settlement token (#494).
     RecipientTokenUnauthorized = 148,
-    GradeIndexOutOfBounds = 149,
-    ReassessmentWindowNotPassed = 150,
-    ExcessAlreadyFunded = 151,
-    ExcessWindowNotPassed = 152,
-    DeliveryRecordLimitExceeded = 153,
-    ContractedQuantityExceeded = 154,
+    /// `set_receipt_registry` was called after a registry was already agreed.
+    ReceiptRegistryAlreadySet = 149,
+    /// `lock` was called without the required capacity booking (#412).
+    ReceiptRegistryBookingRequired = 150,
+    /// `confirm_delivery_with_evidence` received a [`DeliveryEvidence`] out of
+    /// bounds: `moisture_bp` over 10_000, `aflatoxin_ppb` over 1_000_000_000,
+    /// or an all-zero `evidence_hash` (#411).
+    InvalidDeliveryEvidence = 151,
+    /// `set_withholding` was given a rate outside `1..=MAX_WITHHOLDING_BPS`, or
+    /// a recipient that is the escrow contract itself (#490).
+    InvalidWithholding = 152,
+    /// `settle` / `SettleAsAttested` reached a depeg loss allocation whose
+    /// buyer share needs a top-up that is not funded (#418).
+    DepegTopupUnfunded = 153,
+    /// `fund_depeg_topup` called when no depeg top-up is owed (#418).
+    NoDepegTopup = 154,
+    /// `fund_depeg_topup` called after the depeg top-up was already funded (#418).
+    DepegTopupAlreadyFunded = 155,
+    /// `fund_depeg_topup` called after `depeg_topup_deadline` (#418).
+    DepegTopupWindowPassed = 156,
+    /// `expire_depeg_topup_window` called at or before `depeg_topup_deadline` (#418).
+    DepegTopupWindowNotPassed = 157,
+    GradeIndexOutOfBounds = 158,
+    ReassessmentWindowNotPassed = 159,
+    ExcessAlreadyFunded = 160,
+    ExcessWindowNotPassed = 161,
+    DeliveryRecordLimitExceeded = 162,
+    ContractedQuantityExceeded = 163,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -986,6 +1016,8 @@ pub enum DataKey {
     ApprovedBuyer(Address),
     /// Present only while `set_cover` has a parametric cover attached.
     Cover,
+    /// The agreed `Withholding` split on settlement payouts (#490).
+    Withholding,
     /// Present only once `configure_arbiter` has run (#444) — absence means
     /// no arbiter escalation path is configured for this commitment.
     EscalationConfig,
@@ -1054,11 +1086,18 @@ pub enum DataKey {
     /// The commitment's one peg hold (`PegHold`), present once `check_peg`
     /// has seen the settlement token off its peg (#417).
     PegHold,
+    /// Buyer top-up owed after a peg hold expired off-peg and the agreed
+    /// depeg loss bearer puts part of the difference on the buyer (#418).
+    /// Present only while such a top-up is open or funded.
+    DepegTopUp,
     /// Optional member-uniqueness registry (`Address`), agreed once in
     /// `Draft` by buyer + cooperative consent (#391). Absence means this
     /// commitment makes no cross-contract uniqueness check — Rung 1
     /// behaviour, unchanged.
     MemberRegistry,
+    /// Optional receipt/capacity registry (`Address`), agreed once in Draft.
+    /// When present, `lock` requires a capacity booking keyed to this escrow.
+    ReceiptRegistry,
     /// Optional `AllocationCommitment` (Rung 2, #388). Absence means this
     /// commitment settles Rung 1: one lump sum to the cooperative.
     AllocationRoot,
@@ -1115,6 +1154,12 @@ pub enum DataKey {
     /// `u32`: how far `sweep_unclaimed_member_shares` has disclosed the
     /// allocation, as an index into it (#382).
     SweepCursor,
+    /// `DeliveryEvidence` the operator committed with
+    /// `confirm_delivery_with_evidence` (#411). Absent when delivery was
+    /// confirmed without evidence, so a commitment that records none stores
+    /// nothing new. Written once, at the `ReadyForDelivery → Delivered`
+    /// transition, and never rewritten.
+    DeliveryEvidence,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -1655,6 +1700,8 @@ pub enum PayoutParty {
     Cooperative,
     /// The lender on record under `assign_receivable` (#432).
     Lender,
+    /// The withholding recipient agreed with `set_withholding` (#490).
+    Withholding,
 }
 
 /// A payout the escrow owes but could not make because the lending pool
@@ -1951,6 +1998,70 @@ impl OracleConfig {
 /// a delivered deal's money indefinitely.
 pub const MAX_PEG_HOLD_SECS: u64 = 30 * 24 * 60 * 60;
 
+/// Who absorbs the difference between the cooperative's face-value token
+/// payment and its entitlement recomputed in the reference asset when a
+/// depeg peg hold expires still off-peg (#418). Agreed in
+/// [`CommitmentTerms::depeg_loss_bearer`] at `initialize`, before any money
+/// is escrowed.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepegLossBearer {
+    /// The buyer bears all of the difference: the cooperative is made whole
+    /// in the reference asset, and the buyer funds any shortfall beyond the
+    /// escrow balance through the top-up window.
+    Buyer,
+    /// The cooperative bears all of the difference: its token payment stays
+    /// at face value (the default, because the cooperative holds the escrow
+    /// token when settlement happens).
+    Cooperative,
+    /// The buyer bears `bps` (`0..=10_000`) of the difference and the
+    /// cooperative bears the rest.
+    Split(u32),
+}
+
+impl DepegLossBearer {
+    /// The buyer's share of the difference, in basis points.
+    fn buyer_bps(self) -> u32 {
+        match self {
+            DepegLossBearer::Buyer => 10_000,
+            DepegLossBearer::Cooperative => 0,
+            DepegLossBearer::Split(bps) => bps,
+        }
+    }
+
+    fn validate(self) -> Result<(), Error> {
+        if let DepegLossBearer::Split(bps) = self {
+            if bps > 10_000 {
+                return Err(Error::InvalidDepegConfig);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Buyer top-up opened when a peg hold expires off-peg and the agreed
+/// [`DepegLossBearer`] makes the cooperative's reference-asset entitlement
+/// larger than what the escrow balance can pay (#418).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepegTopUp {
+    /// The off-peg price the allocation was computed at.
+    pub price: i128,
+    /// The cooperative's face-value token payment before the rule.
+    pub unadjusted: i128,
+    /// The cooperative's payment after the agreed bearer absorbs its share
+    /// (its reference-asset entitlement when the buyer bears all of it).
+    pub adjusted: i128,
+    /// The buyer top-up needed so escrow can pay `adjusted`.
+    pub amount: i128,
+    /// Inclusive deadline (`opened_at + remainder_window_secs`) for
+    /// `fund_depeg_topup`; after it `expire_depeg_topup_window` may default
+    /// the buyer.
+    pub deadline: u64,
+    /// `true` once `fund_depeg_topup` has transferred `amount` in.
+    pub funded: bool,
+}
+
 /// The optional depeg circuit breaker (#417, PRD §16.3 "Stablecoin depeg or
 /// issuer failure"). Agreed once, in `Draft`, by `configure_depeg_breaker`
 /// with buyer + cooperative consent, so both sides know the threshold, the
@@ -1983,12 +2094,10 @@ pub struct DepegConfig {
     /// How long, in seconds, a peg hold may last before settlement goes
     /// ahead under the loss-allocation rule (`1..=MAX_PEG_HOLD_SECS`).
     pub max_hold_secs: u64,
-    /// The loss-allocation rule, applied only when a hold expires with the
-    /// token still off its peg: the share of the depeg, in basis points,
-    /// the buyer bears (`0..=10_000`). `0` leaves the cooperative's token
-    /// payment unchanged (it bears the depeg); `10_000` grosses the payment
-    /// up to its on-peg value, out of the buyer's refund. Symmetric: a token
-    /// trading above its peg scales the payment down by the same rule.
+    /// Legacy #417 loss-allocation field. Since #418 the rule is agreed at
+    /// `initialize` in [`CommitmentTerms::depeg_loss_bearer`]; this field is
+    /// kept for ABI compatibility and is still range-checked, but settlement
+    /// reads the terms rule instead.
     pub buyer_loss_share_bps: u32,
 }
 
@@ -2228,6 +2337,15 @@ trait MemberRegistry {
     fn register_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>);
     fn release_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>) -> u32;
     fn grant_override(env: Env, commitment: Address, member_hash: BytesN<32>, other: Address);
+}
+
+/// Receipt registry capacity lookup used by `lock` (#412).
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "ReceiptRegistryClient")]
+trait ReceiptRegistry {
+    fn has_capacity_booking(env: Env, escrow: Address, quantity: u64, season: u32) -> bool;
+    fn get_cooperative(env: Env) -> Address;
+    fn get_warehouse_operator(env: Env) -> Address;
 }
 
 /// Largest number of members this contract pushes to the registry in one
@@ -2919,6 +3037,11 @@ pub struct Commitment {
     /// Optional KYB attestation contract checked by `lock` and buyer
     /// reassignment (#491). `None` keeps the legacy open-lock behaviour.
     pub kyb_attestor: Option<Address>,
+    /// Optional bounded attestation window after `delivery_deadline` (#416).
+    /// `0` keeps the historical cutoff at `delivery_deadline`.
+    pub attestation_window_secs: u64,
+    /// Who bears the depeg loss-allocation difference (#418).
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 /// The invariants the state machine is allowed to rely on (#225), every one
@@ -3082,7 +3205,17 @@ impl Commitment {
 /// without them reads as `ToCooperative` and `0` (the member pool closes
 /// with `claim_window_secs`), exactly how a version-4 commitment behaves.
 /// Every existing field keeps its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 5;
+///
+/// **Version 6 (#411)**: adds `evidence: EvidenceRecord` to
+/// `CommitmentDelivery`. It is `NotRecorded` until delivery is confirmed, and
+/// stays `NotRecorded` when the operator confirmed with plain
+/// `confirm_delivery`. Every
+/// existing field keeps its name and meaning.
+///
+/// **Version 7 (#416, #418)**: adds `attestation_window_secs` and
+/// `depeg_loss_bearer` to `CommitmentTerms`. Every existing field keeps its
+/// name and meaning.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 7;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -3170,6 +3303,17 @@ pub struct CommitmentTerms {
     /// Optional KYB attestation contract (#491). When `Some`, `lock` and
     /// reassignment require a non-expired attestation for the buyer.
     pub kyb_attestor: Option<Address>,
+    /// Optional bounded attestation window, in seconds, measured from
+    /// `delivery_deadline` (#416). `0` keeps the pre-existing rule:
+    /// `confirm_delivery` closes at `delivery_deadline` itself. When `> 0`,
+    /// confirmation is still accepted through
+    /// `delivery_deadline + attestation_window_secs`; after that only the
+    /// non-delivery path remains and the buyer's forfeiture is exclusive.
+    pub attestation_window_secs: u64,
+    /// Who absorbs the difference between the cooperative's face-value token
+    /// payment and its reference-asset entitlement when a peg hold expires
+    /// off-peg (#418).
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 /// One advance tranche's claim state. `deadline == 0` means not opened yet.
@@ -3245,6 +3389,76 @@ pub struct CommitmentDelivery {
     pub delivered_quantity: u32,
     pub grade_index: u32,
     pub settlement_bps: u32,
+    /// The quality evidence committed with the attestation (#411);
+    /// `NotRecorded` before delivery and after a plain `confirm_delivery`.
+    pub evidence: EvidenceRecord,
+}
+
+/// Whether quality evidence was committed with the delivery attestation, as
+/// the commitment view reports it (#411).
+///
+/// An enum rather than `Option<DeliveryEvidence>`: the SDK cannot convert an
+/// `Option` of a custom type to XDR when it is a field of a
+/// `#[contracttype]` struct, so the view could not be built in tests or
+/// decoded by tooling that goes through `ScVal`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EvidenceRecord {
+    /// No evidence: delivery not yet confirmed, or confirmed with plain
+    /// `confirm_delivery`.
+    NotRecorded,
+    /// The evidence `confirm_delivery_with_evidence` committed.
+    Recorded(DeliveryEvidence),
+}
+
+impl From<Option<DeliveryEvidence>> for EvidenceRecord {
+    fn from(evidence: Option<DeliveryEvidence>) -> Self {
+        match evidence {
+            Some(e) => EvidenceRecord::Recorded(e),
+            None => EvidenceRecord::NotRecorded,
+        }
+    }
+}
+
+/// Highest moisture reading `DeliveryEvidence` accepts: 10_000 basis points
+/// is 100% of the sample's mass.
+pub const MAX_MOISTURE_BP: u32 = 10_000;
+
+/// Highest aflatoxin reading `DeliveryEvidence` accepts: 1_000_000_000 parts
+/// per billion is the whole sample. Anything above it cannot be a reading.
+pub const MAX_AFLATOXIN_PPB: u32 = 1_000_000_000;
+
+/// Quality readings and a document hash the warehouse operator commits with
+/// the delivery attestation (#411).
+///
+/// Grade disputes are about evidence. Recording the key readings and a hash
+/// of the lab sheet on chain at delivery puts the facts on record before
+/// anyone has a reason to remember them differently. The contract checks
+/// only that each value is physically possible; it does not grade the crop
+/// from them — `grade_index` stays the operator's attestation.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeliveryEvidence {
+    /// Moisture content in basis points of sample mass (`0..=10_000`).
+    pub moisture_bp: u32,
+    /// Aflatoxin test result in parts per billion (`0..=1_000_000_000`).
+    pub aflatoxin_ppb: u32,
+    /// SHA-256 of the lab sheet or other supporting documents, kept off
+    /// chain. Must not be all zeros, which reads as "no document".
+    pub evidence_hash: BytesN<32>,
+}
+
+impl DeliveryEvidence {
+    /// Rejects readings no sample can produce and the all-zero hash.
+    fn validate(&self) -> Result<(), Error> {
+        if self.moisture_bp > MAX_MOISTURE_BP
+            || self.aflatoxin_ppb > MAX_AFLATOXIN_PPB
+            || self.evidence_hash.to_array() == [0u8; 32]
+        {
+            return Err(Error::InvalidDeliveryEvidence);
+        }
+        Ok(())
+    }
 }
 
 /// PRD §4.2 option (b)'s FX-resolution state. All fields are zero/false for a
@@ -3310,8 +3524,9 @@ impl CommitmentView {
     /// Projects the storage struct into the read model: every `Commitment`
     /// field appears exactly once, unchanged. The one extra field,
     /// `fx.configured`, is not storage state of its own — it reports whether
-    /// the `DataKey::OracleConfig` entry exists. The view is a reshaping, not
-    /// a second source of truth. Kept private: the only supported construction
+    /// the `DataKey::OracleConfig` entry exists, and `delivery.evidence`
+    /// comes from the `DataKey::DeliveryEvidence` entry (#411). The view is a
+    /// reshaping, not a second source of truth. Kept private: the only supported construction
     /// path is the contract's own `get_commitment_view`, so no client can
     /// build a view that disagrees with stored state.
     fn from_commitment(
@@ -3320,6 +3535,7 @@ impl CommitmentView {
         oracle_configured: bool,
         extra_tranches: &Vec<ExtraTranche>,
         payout: &PayoutTerms,
+        evidence: Option<DeliveryEvidence>,
     ) -> Self {
         Self {
             schema_version: COMMITMENT_VIEW_SCHEMA_VERSION,
@@ -3359,6 +3575,8 @@ impl CommitmentView {
                 departed_member_policy: payout.departed_member_policy,
                 member_claim_window_secs: payout.member_claim_window_secs,
                 kyb_attestor: c.kyb_attestor.clone(),
+                attestation_window_secs: c.attestation_window_secs,
+                depeg_loss_bearer: c.depeg_loss_bearer,
             },
             tranches: CommitmentTranches {
                 advance1: TrancheView {
@@ -3395,6 +3613,7 @@ impl CommitmentView {
                 delivered_quantity: c.delivered_quantity,
                 grade_index: c.grade_index,
                 settlement_bps: c.settlement_bps,
+                evidence: evidence.into(),
             },
             fx: CommitmentFx {
                 configured: oracle_configured,
@@ -3786,15 +4005,35 @@ pub struct PegHoldRecovered {
 }
 
 /// Emitted by `settle` when it applies the depeg loss-allocation rule after a
-/// peg hold ran out with the token still off its peg (#417). `unadjusted` is
-/// the cooperative's token payment before the rule, `adjusted` after it; the
-/// difference came out of (or went back to) the buyer's refund.
+/// peg hold ran out with the token still off its peg (#417, #418).
+/// `unadjusted` is the cooperative's token payment before the rule, `adjusted`
+/// after it; the difference came out of (or went back to) the buyer's refund,
+/// or was funded through the buyer top-up window.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DepegLossAllocated {
     pub price: i128,
     pub unadjusted: i128,
     pub adjusted: i128,
+}
+
+/// Emitted by `check_peg` / `fund_depeg_topup` when the buyer's share of a
+/// depeg loss allocation exceeds the escrow balance and a top-up window opens
+/// (#418).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegTopupRequired {
+    pub amount: i128,
+    pub deadline: u64,
+}
+
+/// Emitted by `fund_depeg_topup` after the buyer transfers the depeg top-up
+/// into escrow (#418).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegTopupFunded {
+    pub from: Address,
+    pub amount: i128,
 }
 
 /// Emitted by `refresh_fx_quote_status` when `fx_quote_stale` changes (#210).
@@ -3873,7 +4112,9 @@ pub struct SwapFellBackToToken {
 /// The three fields together are the trust anchor for every downstream
 /// calculation: `settlement_bps` is derived from `delivered_quantity` ×
 /// `grade_price_bps[grade_index]` / `contracted_quantity`, computed once and
-/// never re-derived. Per-member hashes stay out of this event — see
+/// never re-derived. `evidence` (#411) carries the quality readings and
+/// document hash when the operator confirmed with
+/// `confirm_delivery_with_evidence`. Per-member hashes stay out of this event — see
 /// `docs/allocation-salt-analysis.md` for why member identity belongs
 /// off-chain.
 #[contractevent]
@@ -3883,6 +4124,9 @@ pub struct DeliveryConfirmed {
     pub grade_index: u32,
     pub delivered_quantity: u32,
     pub settlement_bps: u32,
+    /// The quality evidence committed with the attestation (#411); `None`
+    /// when delivery was confirmed with plain `confirm_delivery`.
+    pub evidence: Option<DeliveryEvidence>,
 }
 
 /// The one call the escrow makes on a parametric cover (`contracts/cover`,
@@ -3891,6 +4135,58 @@ pub struct DeliveryConfirmed {
 #[soroban_sdk::contractclient(name = "CoverClient")]
 trait Cover {
     fn activate(env: Env, buyer: Address);
+}
+
+/// Largest withholding rate `set_withholding` accepts: 100% of the settlement
+/// payment. Real rates are a few percent; the bound only keeps the arithmetic
+/// inside `0..=payment`.
+pub const MAX_WITHHOLDING_BPS: u32 = 10_000;
+
+/// A withholding-tax split on settlement payouts (#490, PRD §16.1): `bps` of
+/// the settlement payment goes to `recipient` before anyone else is paid.
+/// Agreed by the buyer and the cooperative in `Draft` and fixed from `lock`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Withholding {
+    /// Share of the settlement payment withheld, in basis points
+    /// (`1..=MAX_WITHHOLDING_BPS`), rounded down.
+    pub bps: u32,
+    /// Who receives the withheld amount, e.g. the buyer's tax account.
+    pub recipient: Address,
+}
+
+/// Emitted by `set_withholding` when the buyer and the cooperative agree a
+/// withholding split, or clear it (#490).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithholdingSet {
+    /// The agreed split, or `None` when it was cleared.
+    pub withholding: Option<Withholding>,
+}
+
+/// Emitted by `settle` / `settle_with_options` when a withholding split took
+/// part of the settlement payment (#490). `gross` is the payment before the
+/// split, `withheld` goes to `recipient`, and `members_part` and
+/// `cooperative_part` are what the rest of the payment was divided into
+/// (the pool held for members, and the cooperative's own leg, which a
+/// receivable assignment may in turn route to its lender).
+/// `withheld + members_part + cooperative_part == gross`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaxWithheld {
+    /// Who received the withheld amount.
+    #[topic]
+    pub recipient: Address,
+    /// The agreed rate, in basis points.
+    pub bps: u32,
+    /// The settlement payment before the split.
+    pub gross: i128,
+    /// What was paid to `recipient`.
+    pub withheld: i128,
+    /// What the split left for the member pool (Rung 2/3).
+    pub members_part: i128,
+    /// What the split left for the cooperative's own leg.
+    pub cooperative_part: i128,
 }
 
 /// Emitted by `set_cover` when both parties attach a parametric cover or
@@ -4283,6 +4579,9 @@ enum Method {
     /// #391: agree the member-uniqueness registry. `Draft` only, like every
     /// other configuration the two parties settle before funds move.
     SetMemberRegistry,
+    /// #412: agree the capacity registry that binds this escrow to a depot
+    /// booking. Draft only, before any funds are locked.
+    SetReceiptRegistry,
     /// #388: commit to the member wallet list (Rung 2). `Draft` only, for the
     /// same reason `set_allocation` is.
     SetAllocationRoot,
@@ -4353,6 +4652,8 @@ enum Method {
     AgreeFallbackRate,
     ConfigureDepegBreaker,
     CheckPeg,
+    FundDepegTopup,
+    ExpireDepegTopupWindow,
 }
 
 impl Method {
@@ -4373,6 +4674,7 @@ impl Method {
             | Method::ConfigureArbiterPanel
             | Method::ConfigureYield
             | Method::SetMemberRegistry
+            | Method::SetReceiptRegistry
             | Method::SetAllocationRoot
             | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
@@ -4408,7 +4710,9 @@ impl Method {
             | Method::FundFxShortfall
             | Method::ExpireFxShortfallWindow
             | Method::AgreeFallbackRate
-            | Method::CheckPeg => Some(&[Status::Delivered]),
+            | Method::CheckPeg
+            | Method::FundDepegTopup
+            | Method::ExpireDepegTopupWindow => Some(&[Status::Delivered]),
             Method::Cancel
             | Method::CancelWithUnwind
             | Method::ReassignBuyer
@@ -6435,6 +6739,47 @@ impl EscrowContract {
         Ok(env.storage().instance().get(&DataKey::MemberRegistry))
     }
 
+    /// Agree the receipt registry this commitment uses for its depot capacity
+    /// booking (#412). The booking is keyed by this escrow address and must
+    /// exist before `lock` can move funds.
+    ///
+    /// `Draft` only, buyer authorization, and immutable once set. The booking
+    /// itself requires the warehouse operator's independent authorization.
+    pub fn set_receipt_registry(env: Env, registry: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetReceiptRegistry)?;
+        if env.storage().instance().has(&DataKey::ReceiptRegistry) {
+            return Err(Error::ReceiptRegistryAlreadySet);
+        }
+        c.buyer.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::ReceiptRegistry, &registry);
+        Ok(())
+    }
+
+    /// The configured receipt registry, if any (#412).
+    ///
+    /// No auth required — read-only registry configuration.
+    pub fn get_receipt_registry(env: Env) -> Result<Option<Address>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::ReceiptRegistry))
+    }
+
+    /// The cooperative that signed the commitment (#412).
+    ///
+    /// No auth required — read-only party data.
+    pub fn get_cooperative(env: Env) -> Result<Address, Error> {
+        Ok(Self::load(&env)?.cooperative)
+    }
+
+    /// The warehouse operator named by the commitment (#412).
+    ///
+    /// No auth required — read-only party data.
+    pub fn get_warehouse_operator(env: Env) -> Result<Address, Error> {
+        Ok(Self::load(&env)?.warehouse_operator)
+    }
+
     /// Consent, on this commitment's behalf, to one member being counted by
     /// both this commitment and `other` at once (#391).
     ///
@@ -6582,6 +6927,19 @@ impl EscrowContract {
         Self::require_kyb_attestation(&env, &c, &c.buyer)?;
         Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
+        if let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::ReceiptRegistry)
+        {
+            let this = env.current_contract_address();
+            if ReceiptRegistryClient::new(&env, &registry)
+                .try_has_capacity_booking(&this, &c.contracted_quantity.into(), &c.meta.season)
+                .map_or(true, |result| !result.unwrap_or(false))
+            {
+                return Err(Error::ReceiptRegistryBookingRequired);
+            }
+        }
 
         // Snapshot the price-index base at lock time (#455). A stale or
         // missing quote leaves the base unset, so settlement falls back to
@@ -6732,6 +7090,47 @@ impl EscrowContract {
     /// No auth required — read-only view: the attached parametric cover, if any.
     pub fn get_cover(env: Env) -> Option<Address> {
         Self::attached_cover(&env)
+    }
+
+    /// Draft only, **buyer and cooperative auth**: agree a withholding-tax
+    /// split on the settlement payment (#490, PRD §16.1), or clear it with
+    /// `None`. At `settle`, `bps` of the payment the cooperative side would
+    /// receive (before the member pool is split off, so members bear their
+    /// share of it) is paid to `recipient` and the rest follows the usual
+    /// rung and receivable rules. Rounded down; a payment of zero withholds
+    /// nothing. Fixed once the commitment is locked, like the other terms.
+    /// Only `settle` withholds; tranche advances, cancellations and dispute
+    /// outcomes are not settlement payouts.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`], [`Error::InvalidState`] (not `Draft`).
+    /// - [`Error::InvalidWithholding`] — `bps` outside `1..=MAX_WITHHOLDING_BPS`
+    ///   or `recipient` is the escrow contract.
+    pub fn set_withholding(env: Env, withholding: Option<Withholding>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_set_cover(&c)?;
+        if let Some(w) = &withholding {
+            if w.bps == 0
+                || w.bps > MAX_WITHHOLDING_BPS
+                || w.recipient == env.current_contract_address()
+            {
+                return Err(Error::InvalidWithholding);
+            }
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        let storage = env.storage().instance();
+        match &withholding {
+            Some(w) => storage.set(&DataKey::Withholding, w),
+            None => storage.remove(&DataKey::Withholding),
+        }
+        WithholdingSet { withholding }.publish(&env);
+        Ok(())
+    }
+
+    /// No auth required — read-only view: the agreed withholding split, if any.
+    pub fn get_withholding(env: Env) -> Option<Withholding> {
+        env.storage().instance().get(&DataKey::Withholding)
     }
 
     /// Locked -> Advance1Released. Opens tranche 1's claim window — does
@@ -7304,17 +7703,71 @@ impl EscrowContract {
         delivered_quantity: u32,
         grade_index: u32,
     ) -> Result<(), Error> {
+        Self::confirm_delivery_impl(&env, delivered_quantity, grade_index, None)
+    }
+
+    /// Warehouse operator attests delivery and commits quality evidence with
+    /// it (#411).
+    ///
+    /// Identical to [`Self::confirm_delivery`] — same auth, preconditions,
+    /// deadline, settlement math and state changes — plus `evidence`: the
+    /// moisture reading, the aflatoxin result and the hash of the supporting
+    /// documents. The evidence is stored once, returned in
+    /// `get_commitment_view`'s `delivery.evidence`, and carried in the
+    /// `DeliveryConfirmed` event, so a later grade dispute argues over facts
+    /// already on record.
+    ///
+    /// The evidence is checked before `require_auth`, like `grade_index`, so
+    /// an out-of-bounds reading fails without spending the operator's
+    /// signature.
+    ///
+    /// **Auth**: warehouse operator (`warehouse_operator.require_auth()`).
+    /// **Precondition**: commitment must be in `ReadyForDelivery` and remainder already funded.
+    /// **State changes**: transitions to `Delivered`; records `delivered_quantity`, `grade_index`,
+    /// `settlement_bps` and the evidence.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `ReadyForDelivery`.
+    /// - [`Error::RemainderNotFunded`] — buyer has not yet funded the remainder.
+    /// - [`Error::DeliveryDeadlinePassed`] — `delivery_deadline` has strictly passed.
+    /// - [`Error::InvalidGradeIndex`] — `grade_index` is out of bounds for `grade_price_bps`.
+    /// - [`Error::InvalidDeliveryEvidence`] — `moisture_bp` over 10_000,
+    ///   `aflatoxin_ppb` over 1_000_000_000, or an all-zero `evidence_hash`.
+    pub fn confirm_delivery_with_evidence(
+        env: Env,
+        delivered_quantity: u32,
+        grade_index: u32,
+        evidence: DeliveryEvidence,
+    ) -> Result<(), Error> {
+        Self::confirm_delivery_impl(&env, delivered_quantity, grade_index, Some(evidence))
+    }
+
+    /// Shared body of `confirm_delivery` and `confirm_delivery_with_evidence`.
+    fn confirm_delivery_impl(
+        env: &Env,
+        delivered_quantity: u32,
+        grade_index: u32,
+        evidence: Option<DeliveryEvidence>,
+    ) -> Result<(), Error> {
+        let env = env.clone();
         let mut c = Self::load(&env)?;
         Self::can_confirm_delivery(&c)?;
         // Deadline guard: the operator's attestation window ends at
-        // `delivery_deadline`; strictly after it only `reclaim_on_nondelivery`
-        // is legal. The deadline second itself still belongs to the operator.
-        if env.ledger().timestamp() > c.delivery_deadline {
+        // `delivery_deadline + attestation_window_secs` (the deadline itself
+        // when the optional window is unset); strictly after it only
+        // `reclaim_on_nondelivery` is legal. The final second still belongs
+        // to the operator.
+        if env.ledger().timestamp() > Self::attestation_deadline(&c) {
             return Err(Error::DeliveryDeadlinePassed);
         }
         let Some(grade_bps) = c.grade_price_bps.get(grade_index) else {
             return Err(Error::InvalidGradeIndex);
         };
+        if let Some(e) = &evidence {
+            e.validate()?;
+        }
         c.warehouse_operator.require_auth();
 
         let quantity_bps = u32::try_from(
@@ -7369,10 +7822,14 @@ impl EscrowContract {
         };
         Self::set_status(&env, &mut c, Status::Delivered);
         Self::save(&env, &c);
+        if let Some(e) = &evidence {
+            env.storage().instance().set(&DataKey::DeliveryEvidence, e);
+        }
         DeliveryConfirmed {
             grade_index,
             delivered_quantity,
             settlement_bps: c.settlement_bps,
+            evidence,
         }
         .publish(&env);
         if let Some((amount, deadline)) = floor_topup_event {
@@ -7635,14 +8092,27 @@ impl EscrowContract {
         if c.excess_funded {
             return Err(Error::ExcessAlreadyFunded);
         }
-
-        // If a caller bounty is specified and caller is not this contract,
-        // pay the bounty from the contract balance
-        if let Some(caller_addr) = caller {
-            if caller_addr == env.current_contract_address() {
+        // One-shot: once the excess is released there is nothing left to
+        // expire. Without this guard the permissionless bounty path could be
+        // called repeatedly, paying a bounty out of escrow each time.
+        if c.excess_quantity == 0 {
+            return Err(Error::InvalidState);
+        }
+        if let Some(caller_addr) = &caller {
+            if *caller_addr == env.current_contract_address() {
                 return Err(Error::InvalidBountyRecipient);
             }
-            let bounty_amount = i128::from(c.excess_quantity)
+        }
+        let released_quantity = c.excess_quantity;
+
+        // Effects before interaction: record the release first.
+        c.excess_quantity = 0;
+        c.excess_funded = false;
+        Self::save(env, &c);
+
+        // If a caller bounty is specified, pay it once from the contract balance.
+        if let Some(caller_addr) = caller {
+            let bounty_amount = i128::from(released_quantity)
                 .saturating_mul(i128::from(c.caller_bounty_bps))
                 / 10_000;
             if bounty_amount > 0 {
@@ -7653,9 +8123,6 @@ impl EscrowContract {
                 );
             }
         }
-
-        c.excess_funded = false;
-        Self::save(env, &c);
         Ok(())
     }
 
@@ -7861,6 +8328,14 @@ impl EscrowContract {
         }
         Self::require_payout_authorized(&env, &c, &c.cooperative)?;
         Self::require_payout_authorized(&env, &c, &c.buyer)?;
+        // One read serves the authorization check, the split and the event.
+        let withholding = env
+            .storage()
+            .instance()
+            .get::<_, Withholding>(&DataKey::Withholding);
+        if let Some(w) = &withholding {
+            Self::require_payout_authorized(&env, &c, &w.recipient)?;
+        }
         // #417: the depeg circuit breaker, if configured. `Some` only when a
         // peg hold has run out with the token still off its peg.
         let depeg = Self::settlement_depeg(&env)?;
@@ -7872,16 +8347,31 @@ impl EscrowContract {
 
         let remainder_balance = Self::escrow_principal(&env, &c);
         let coop_payment =
-            Self::settlement_payment(&env, depeg, owed_from_remainder, remainder_balance);
+            Self::settlement_payment(&env, &c, depeg, owed_from_remainder, remainder_balance)?;
         let buyer_refund = remainder_balance - coop_payment;
         // #388 Rung 2: with an allocation root committed, the members' part of
         // the cooperative's payment stays in the contract for them to claim.
         // Without one this returns `coop_payment` untouched — Rung 1, which is
         // every commitment that has not opted in.
+        // #490: the agreed withholding comes off the whole payment first, so
+        // members and the cooperative each bear their share of it.
+        let gross_payment = coop_payment;
+        let (coop_payment, withheld) = Self::split_withholding(withholding.as_ref(), coop_payment);
+        let after_withholding = coop_payment;
         let coop_payment = Self::fund_member_pool(&env, &c, coop_payment, None);
+        let members_part = after_withholding - coop_payment;
         // #381: departures recorded before settlement are resolved now that
         // the pool holds everything it ever will.
         let coop_payment = coop_payment + Self::resolve_departures(&env, &c);
+        let withholding_leg = Self::announce_withholding(
+            &env,
+            &c,
+            withholding.as_ref(),
+            gross_payment,
+            withheld,
+            members_part,
+            coop_payment,
+        );
 
         // Attempt the swap payout when requested and the coop is owed
         // something. On slippage breach or router failure, fall back to
@@ -7926,6 +8416,7 @@ impl EscrowContract {
                             &c,
                             soroban_sdk::vec![
                                 &env,
+                                withholding_leg.clone(),
                                 Self::leg(
                                     PayoutParty::Buyer,
                                     &c.buyer,
@@ -7969,6 +8460,7 @@ impl EscrowContract {
             &c,
             soroban_sdk::vec![
                 &env,
+                withholding_leg,
                 Self::leg(
                     PayoutParty::Cooperative,
                     &c.cooperative,
@@ -7984,6 +8476,62 @@ impl EscrowContract {
             ],
         );
         Ok(())
+    }
+
+    /// Splits the agreed withholding (#490) off `payment`: returns what is
+    /// left for the cooperative side and what is withheld. Rounds the
+    /// withheld amount down, so the remainder is never short.
+    fn split_withholding(withholding: Option<&Withholding>, payment: i128) -> (i128, i128) {
+        let Some(w) = withholding else {
+            return (payment, 0);
+        };
+        if payment <= 0 {
+            return (payment, 0);
+        }
+        // `payment` is bounded by `MAX_TOTAL_AMOUNT`, far below `i128::MAX / 10_000`.
+        let withheld = payment
+            .checked_mul(i128::from(w.bps))
+            .map_or(0, |v| v / 10_000);
+        (payment - withheld, withheld)
+    }
+
+    /// Publishes `TaxWithheld` and returns the leg paying the recipient. With
+    /// no withholding on record (or nothing withheld) the leg is for zero and
+    /// `disburse` skips it, so the payout events are exactly what they were.
+    fn announce_withholding(
+        env: &Env,
+        c: &Commitment,
+        withholding: Option<&Withholding>,
+        gross: i128,
+        withheld: i128,
+        members_part: i128,
+        cooperative_part: i128,
+    ) -> PendingWithdrawal {
+        let Some(w) = withholding else {
+            return Self::leg(
+                PayoutParty::Withholding,
+                &c.cooperative,
+                0,
+                symbol_short!("withheld"),
+            );
+        };
+        if withheld > 0 {
+            TaxWithheld {
+                recipient: w.recipient.clone(),
+                bps: w.bps,
+                gross,
+                withheld,
+                members_part,
+                cooperative_part,
+            }
+            .publish(env);
+        }
+        Self::leg(
+            PayoutParty::Withholding,
+            &w.recipient,
+            withheld,
+            symbol_short!("withheld"),
+        )
     }
 
     /// Attempts to pay the cooperative's share through the configured swap
@@ -9784,6 +10332,13 @@ impl EscrowContract {
         Ok(env.storage().instance().get(&DataKey::PegHold))
     }
 
+    /// The buyer's open or funded depeg top-up, if any (#418). No auth
+    /// required — read-only view.
+    pub fn get_depeg_topup(env: Env) -> Result<Option<DepegTopUp>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::DepegTopUp))
+    }
+
     // # Errors
     //
     // - [`Error::NotInitialized`] — `initialize` has not run yet.
@@ -9820,10 +10375,10 @@ impl EscrowContract {
                 .ok()
                 .map(|q| q.price);
         let hold: Option<PegHold> = env.storage().instance().get(&DataKey::PegHold);
+        let now = env.ledger().timestamp();
         match (hold, quote) {
             (None, Some(price)) if cfg.on_peg(price) => {}
             (None, observed) => {
-                let now = env.ledger().timestamp();
                 let hold = PegHold {
                     started_at: now,
                     expires_at: now.saturating_add(cfg.max_hold_secs),
@@ -9843,6 +10398,7 @@ impl EscrowContract {
                     hold.observed_price = 0;
                     env.storage().instance().set(&DataKey::PegHold, &hold);
                     PegHoldRecovered { price }.publish(&env);
+                    env.storage().instance().remove(&DataKey::DepegTopUp);
                 } else if hold.observed_price != price {
                     hold.observed_price = price;
                     env.storage().instance().set(&DataKey::PegHold, &hold);
@@ -9850,6 +10406,139 @@ impl EscrowContract {
             }
             (Some(_), _) => {}
         }
+        // #418: once the one hold has expired with the token still off-peg,
+        // recompute the cooperative's reference-asset entitlement and open a
+        // buyer top-up window if the buyer's agreed share exceeds the escrow
+        // balance. The window never extends the hold; it only records the
+        // amount the buyer must fund before `settle` can pay it.
+        if let Some(hold) = env
+            .storage()
+            .instance()
+            .get::<_, PegHold>(&DataKey::PegHold)
+        {
+            if hold.active && now > hold.expires_at {
+                let price = match quote {
+                    Some(p) if !cfg.on_peg(p) => Some(p),
+                    None if hold.observed_price > 0 => Some(hold.observed_price),
+                    _ => None,
+                };
+                if let Some(price) = price {
+                    let _ = Self::maybe_open_depeg_topup(&env, &c, &cfg, price)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Buyer funds the depeg top-up recorded by `check_peg` (or computes and
+    /// opens one on demand when the post-expiry allocation needs it) (#418).
+    ///
+    /// Requires buyer auth. Deadline-inclusive (`now <= deadline`), matching
+    /// `fund_remainder`, `fund_fx_shortfall` and `fund_floor_topup`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::PegHoldActive`] — the peg hold has not expired yet.
+    /// - [`Error::NoDepegTopup`] — no buyer top-up is owed.
+    /// - [`Error::DepegTopupAlreadyFunded`] — the top-up was already funded.
+    /// - [`Error::DepegTopupWindowPassed`] — `now > deadline`.
+    pub fn fund_depeg_topup(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::FundDepegTopup)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
+        c.buyer.require_auth();
+        let now = env.ledger().timestamp();
+        if let Some(hold) = env
+            .storage()
+            .instance()
+            .get::<_, PegHold>(&DataKey::PegHold)
+        {
+            if hold.active && now <= hold.expires_at {
+                return Err(Error::PegHoldActive);
+            }
+        }
+        let topup = match env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            Some(topup) => topup,
+            None => {
+                let Some((cfg, price)) = Self::settlement_depeg(&env)? else {
+                    return Err(Error::NoDepegTopup);
+                };
+                let Some(topup) = Self::maybe_open_depeg_topup(&env, &c, &cfg, price)? else {
+                    return Err(Error::NoDepegTopup);
+                };
+                topup
+            }
+        };
+        if topup.funded {
+            return Err(Error::DepegTopupAlreadyFunded);
+        }
+        if now > topup.deadline {
+            return Err(Error::DepegTopupWindowPassed);
+        }
+        let mut updated = topup;
+        updated.funded = true;
+        env.storage().instance().set(&DataKey::DepegTopUp, &updated);
+        token::Client::new(&env, &c.token).transfer(
+            &c.buyer,
+            &env.current_contract_address(),
+            &updated.amount,
+        );
+        DepegTopupFunded {
+            from: c.buyer.clone(),
+            amount: updated.amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Permissionless buyer-default path when a depeg top-up window lapses
+    /// unfunded (#418). Strictly deadline-exclusive (`now > deadline`); sweeps
+    /// the escrow balance to the cooperative and sets `Status::Defaulted`,
+    /// matching `expire_fx_shortfall_window` and `expire_floor_topup_window`.
+    ///
+    /// Permissionless — no auth required.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::NoDepegTopup`] — no depeg top-up is open.
+    /// - [`Error::DepegTopupAlreadyFunded`] — the top-up was already funded.
+    /// - [`Error::DepegTopupWindowNotPassed`] — `now <= deadline`.
+    pub fn expire_depeg_topup_window(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::require_status(&c, Method::ExpireDepegTopupWindow)?;
+        let now = env.ledger().timestamp();
+        let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        else {
+            return Err(Error::NoDepegTopup);
+        };
+        if topup.funded {
+            return Err(Error::DepegTopupAlreadyFunded);
+        }
+        if now <= topup.deadline {
+            return Err(Error::DepegTopupWindowNotPassed);
+        }
+        Self::require_payout_authorized(&env, &c, &c.cooperative)?;
+        Self::set_status(&env, &mut c, Status::Defaulted);
+        Self::save(&env, &c);
+        Self::sweep_with_optional_bounty(
+            &env,
+            &c,
+            PayoutParty::Cooperative,
+            &c.cooperative,
+            symbol_short!("exp_dep"),
+            None,
+        );
         Ok(())
     }
 
@@ -10297,6 +10986,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_confirm_delivery(&c),
+            "confirm_delivery_with_evidence",
+            AuthParty::WarehouseOperator,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_fund_floor_topup(&c, now),
             "fund_floor_topup",
             AuthParty::Buyer,
@@ -10643,6 +11340,7 @@ impl EscrowContract {
             oracle_configured,
             &extra,
             &Self::payout_terms(&env),
+            env.storage().instance().get(&DataKey::DeliveryEvidence),
         ))
     }
 
@@ -11494,6 +12192,14 @@ impl EscrowContract {
         Ok(())
     }
 
+    /// The last second `confirm_delivery` is accepted (#416): the optional
+    /// `attestation_window_secs` extends `delivery_deadline`, and `0` keeps
+    /// the historical cutoff at the deadline itself.
+    fn attestation_deadline(c: &Commitment) -> u64 {
+        c.delivery_deadline
+            .saturating_add(c.attestation_window_secs)
+    }
+
     fn tranches_resolved(env: &Env, c: &Commitment) -> Result<(), Error> {
         if !c.advance1_claimed && !c.advance1_expired {
             return Err(Error::TrancheUnresolved);
@@ -11645,51 +12351,143 @@ impl EscrowContract {
         }
     }
 
+    /// Recomputes the cooperative's reference-asset entitlement `whole` from
+    /// its face-value token `payment`, and the part of `whole - payment` that
+    /// the agreed [`DepegLossBearer`] puts on the buyer (#418). At `price`,
+    /// `payment` tokens are worth `payment * price / peg_price` reference
+    /// units, so `payment * peg_price / price` makes the cooperative whole.
+    /// The adjustment is symmetric: a token above its peg produces a
+    /// negative gap and scales the payment down by the same rule.
+    fn depeg_allocation(
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+        payment: i128,
+    ) -> (i128, i128) {
+        let whole = payment
+            .checked_mul(cfg.peg_price)
+            .map_or(i128::MAX, |n| n / price.max(1));
+        let gap = whole.saturating_sub(payment);
+        let buyer_bps = i128::from(c.depeg_loss_bearer.buyer_bps());
+        let adjustment = gap
+            .checked_mul(buyer_bps)
+            .map_or(if gap > 0 { i128::MAX } else { i128::MIN }, |g| g / 10_000);
+        (whole, adjustment)
+    }
+
+    /// The buyer top-up quote for the current off-peg price, or `None` when
+    /// the escrow balance already covers the cooperative's adjusted payment
+    /// (so no external top-up is needed).
+    fn depeg_topup_quote(
+        env: &Env,
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+    ) -> Result<Option<DepegTopUp>, Error> {
+        let principal = Self::escrow_principal(env, c);
+        let owed = Self::settlement_owed(env, c);
+        let unadjusted = owed.min(principal);
+        let (_, adjustment) = Self::depeg_allocation(c, cfg, price, unadjusted);
+        let adjusted = unadjusted.saturating_add(adjustment).max(0);
+        let amount = adjusted.saturating_sub(principal);
+        if amount <= 0 {
+            return Ok(None);
+        }
+        let deadline = env
+            .ledger()
+            .timestamp()
+            .checked_add(c.remainder_window_secs)
+            .ok_or(Error::InvalidWindow)?;
+        Ok(Some(DepegTopUp {
+            price,
+            unadjusted,
+            adjusted,
+            amount,
+            deadline,
+            funded: false,
+        }))
+    }
+
+    /// Records and announces a buyer depeg top-up window if one is needed and
+    /// none is open yet (#418). Returns the open record when there is one.
+    fn maybe_open_depeg_topup(
+        env: &Env,
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+    ) -> Result<Option<DepegTopUp>, Error> {
+        if let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            return Ok(Some(topup));
+        }
+        let Some(topup) = Self::depeg_topup_quote(env, c, cfg, price)? else {
+            return Ok(None);
+        };
+        env.storage().instance().set(&DataKey::DepegTopUp, &topup);
+        DepegTopupRequired {
+            amount: topup.amount,
+            deadline: topup.deadline,
+        }
+        .publish(env);
+        Ok(Some(topup))
+    }
+
     /// The cooperative's leg of a settlement: what it is `owed`, capped at the
-    /// escrowed `principal`, with the depeg loss-allocation rule applied when
-    /// `settlement_depeg` returned one. Shared by `settle` and
-    /// `RulingOutcome::SettleAsAttested` (#417, #441).
+    /// escrowed `principal`, with the agreed depeg loss-allocation rule
+    /// applied when `settlement_depeg` returned one. Shared by `settle` and
+    /// `RulingOutcome::SettleAsAttested` (#417, #418, #441).
+    ///
+    /// When the buyer bears part of a below-peg difference and the escrow
+    /// balance cannot cover the cooperative's adjusted payment, the buyer must
+    /// fund the [`DepegTopUp`] window first; an unfunded obligation returns
+    /// [`Error::DepegTopupUnfunded`] instead of silently moving the loss onto
+    /// the cooperative.
     fn settlement_payment(
         env: &Env,
+        c: &Commitment,
         depeg: Option<(DepegConfig, i128)>,
         owed: i128,
         principal: i128,
-    ) -> i128 {
+    ) -> Result<i128, Error> {
         let unadjusted = owed.min(principal);
         let Some((cfg, price)) = depeg else {
-            return unadjusted;
+            if env.storage().instance().has(&DataKey::DepegTopUp) {
+                env.storage().instance().remove(&DataKey::DepegTopUp);
+            }
+            return Ok(unadjusted);
         };
-        let adjusted = Self::depeg_adjusted_payment(&cfg, price, unadjusted, principal);
+        if let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            if !topup.funded {
+                return Err(Error::DepegTopupUnfunded);
+            }
+            let adjusted = topup.adjusted.clamp(0, principal);
+            DepegLossAllocated {
+                price: topup.price,
+                unadjusted: topup.unadjusted,
+                adjusted,
+            }
+            .publish(env);
+            return Ok(adjusted);
+        }
+        let (_, adjustment) = Self::depeg_allocation(c, &cfg, price, unadjusted);
+        let adjusted = unadjusted.saturating_add(adjustment).max(0);
+        if adjusted > principal {
+            return Err(Error::DepegTopupUnfunded);
+        }
         DepegLossAllocated {
             price,
             unadjusted,
             adjusted,
         }
         .publish(env);
-        adjusted
-    }
-
-    /// The depeg loss-allocation rule (#417). `payment` is what the
-    /// cooperative would receive in tokens; at `price` those tokens are
-    /// worth `payment * price / peg_price` of their on-peg value, so paying
-    /// `payment * peg_price / price` would make the cooperative whole. The
-    /// buyer bears `buyer_loss_share_bps` of that gap, out of its own refund:
-    /// the result is clamped to `0..=balance`, so the rule only moves money
-    /// between the two legs and never asks for more than is escrowed.
-    fn depeg_adjusted_payment(
-        cfg: &DepegConfig,
-        price: i128,
-        payment: i128,
-        balance: i128,
-    ) -> i128 {
-        let whole = payment
-            .checked_mul(cfg.peg_price)
-            .map_or(i128::MAX, |n| n / price.max(1));
-        let gap = whole.saturating_sub(payment);
-        let shifted = gap
-            .checked_mul(i128::from(cfg.buyer_loss_share_bps))
-            .map_or(if gap > 0 { i128::MAX } else { i128::MIN }, |g| g / 10_000);
-        payment.saturating_add(shifted).clamp(0, balance)
+        Ok(adjusted)
     }
 
     fn can_replace_oracle_config(env: &Env, c: &Commitment) -> Result<(), Error> {
@@ -12116,7 +12914,7 @@ impl EscrowContract {
                     let owed = Self::settlement_owed(env, c);
                     (
                         Status::Settled,
-                        Self::settlement_payment(env, depeg, owed, principal),
+                        Self::settlement_payment(env, c, depeg, owed, principal)?,
                     )
                 }
                 RulingOutcome::SplitFunds | RulingOutcome::Resume => {
@@ -12484,6 +13282,17 @@ impl EscrowContract {
         if terms.member_claim_window_secs > MAX_MEMBER_CLAIM_WINDOW_SECS {
             return Err(Error::InvalidMemberClaimWindow);
         }
+        terms.depeg_loss_bearer.validate()?;
+        if terms.attestation_window_secs > 0
+            && env
+                .ledger()
+                .timestamp()
+                .checked_add(terms.delivery_window_secs)
+                .and_then(|d| d.checked_add(terms.attestation_window_secs))
+                .is_none()
+        {
+            return Err(Error::InvalidWindow);
+        }
         Ok(())
     }
 
@@ -12518,6 +13327,8 @@ impl EscrowContract {
             departed_member_policy,
             member_claim_window_secs,
             kyb_attestor,
+            attestation_window_secs,
+            depeg_loss_bearer,
         } = terms;
         // Stored only when they differ from the Rung 1 defaults
         // `payout_terms` falls back to, so a default commitment's storage is
@@ -12598,6 +13409,8 @@ impl EscrowContract {
             accumulated_grade_bps: 0,
             bond: 0, // No bond by default; can be set later if desired
             kyb_attestor,
+            attestation_window_secs,
+            depeg_loss_bearer,
         };
         Self::save(env, &commitment);
         if let Some(oc) = oracle_config {
@@ -12945,16 +13758,18 @@ impl EscrowContract {
                 }
             }
         }
-        let order: [PayoutParty; 3] = match bearer {
+        let order: [PayoutParty; 4] = match bearer {
             LossBearer::Cooperative => [
                 PayoutParty::Cooperative,
                 PayoutParty::Lender,
                 PayoutParty::Buyer,
+                PayoutParty::Withholding,
             ],
             LossBearer::Buyer | LossBearer::ProRata => [
                 PayoutParty::Buyer,
                 PayoutParty::Cooperative,
                 PayoutParty::Lender,
+                PayoutParty::Withholding,
             ],
         };
         for party in order {
@@ -13267,7 +14082,11 @@ impl EscrowContract {
     }
 
     fn bps_amount(total: i128, bps: u32) -> i128 {
-        total * i128::from(bps) / 10_000
+        // Delegates to the pure, Kani-proved `arith` module (#473). Identical
+        // arithmetic (`total * bps / 10_000`); the proofs cover overflow-
+        // freedom below the documented caps, monotonicity and the rounding
+        // bound this call site relies on.
+        crate::arith::bps_amount(total, bps)
     }
 
     /// Applies the optional index-linked adjustment to the settlement total
@@ -13502,13 +14321,10 @@ impl EscrowContract {
     }
 
     fn checked_fx_conversion(ngn_owed: i128, price: i128, decimals: u32) -> Result<i128, Error> {
-        let numerator = ngn_owed
-            .checked_mul(price)
-            .ok_or(Error::OracleConversionOutOfRange)?;
-        let divisor = 10i128
-            .checked_pow(decimals)
-            .ok_or(Error::OracleConversionOutOfRange)?;
-        Ok(numerator / divisor)
+        // Delegates to `arith::fx_convert`, which performs the same checked
+        // multiply and power-of-ten divide; `None` (an out-of-range quote)
+        // maps to the same error this returned before (#473).
+        crate::arith::fx_convert(ngn_owed, price, decimals).ok_or(Error::OracleConversionOutOfRange)
     }
 
     /// Calls `require_auth()` once per distinct address, in first-seen order.

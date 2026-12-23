@@ -1,0 +1,91 @@
+name: receipt-registry-e2e
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  receipt-lifecycle:
+    name: receipt registry lifecycle on standalone network
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # There is no `stellar/quickstart:testnet` tag, and a service container
+      # cannot pass Quickstart the `--local` flag it needs, so the node is
+      # started with `docker run` below. Pinned by digest so an upstream
+      # Quickstart release cannot change the network under this check.
+      QUICKSTART_IMAGE: stellar/quickstart:latest@sha256:f71acf58972277966ca954ae24c8cec4c028b1dd7e0ee2d588d50e099e6ae14c
+      RPC_URL: http://localhost:8000/soroban/rpc
+      NETWORK_PASSPHRASE: "Standalone Network ; February 2017"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Started first so it is synced by the time the CLI is installed.
+      # `--limits unlimited`: Quickstart applies testnet's Soroban limits by
+      # default, and the escrow WASM (~315 KiB optimised) is over testnet's
+      # 128 KiB contract-size limit, so its upload fails with TxSorobanInvalid.
+      # This job checks the lifecycle, not deployability under testnet limits.
+      - name: Start standalone network
+        run: docker run -d --name stellar -p 8000:8000 "$QUICKSTART_IMAGE" --local --limits unlimited
+
+      - name: Install Rust and WASM target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Install Stellar CLI native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config
+
+      # The prebuilt release binary takes seconds; compiling it took most of
+      # the job's 30 minutes. Fall back to building it if the download fails.
+      - name: Install Stellar CLI
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          if curl -sSfL "https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C "$HOME/.local/bin"; then
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          else
+            cargo install --locked stellar-cli --version 30.0.1
+          fi
+
+      - name: Show Stellar CLI version
+        run: stellar --version
+
+      - name: Wait for standalone RPC and friendbot
+        run: |
+          for attempt in $(seq 1 90); do
+            health="$(curl -s -X POST -H 'Content-Type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "$RPC_URL" || true)"
+            # Friendbot answers 400 without an address once it is up, and 502
+            # from the proxy while it is still starting.
+            friendbot="$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/friendbot || true)"
+            if echo "$health" | grep -q '"status":"healthy"' && [[ "$friendbot" =~ ^[234] ]]; then
+              echo "Standalone RPC is healthy and friendbot answers ($friendbot)"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Standalone RPC or friendbot did not become ready"
+          exit 1
+
+      - name: Configure local network
+        run: stellar network add local --rpc-url "$RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE"
+
+      - name: Run intake-to-settlement E2E
+        run: scripts/e2e.sh --network local --native-token --scenario receipt-lifecycle --output "$RUNNER_TEMP/receipt-registry-lifecycle.json"
+
+      - name: Show Quickstart logs on failure
+        if: failure()
+        run: docker logs --tail 300 stellar || true
+
+      - name: Upload execution transcript
+        uses: actions/upload-artifact@v4
+        with:
+          name: receipt-registry-lifecycle
+          path: ${{ runner.temp }}/receipt-registry-lifecycle.json
+          if-no-files-found: error

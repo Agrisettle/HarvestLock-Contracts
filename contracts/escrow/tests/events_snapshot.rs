@@ -32,22 +32,22 @@
 
 use harvestlock_escrow::{
     AllocationAmended, DepartedMemberPolicy, MemberDeparted, MemberShareRedirected,
-    MemberShareSwept,
+    MemberShareSwept, TaxWithheld, Withholding, WithholdingSet,
 };
 use harvestlock_escrow::{
     AllocationRecorded, AllocationRemainder, AllocationRootSet, ArbiterAccepted,
     ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded, BuyerApprovalSet, BuyerReassigned,
     CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta, CoverSet,
-    DeliveryConfirmed, DepegBreakerConfigured, DepegLossAllocated, DisputeEnded, DisputeEscalated,
-    DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired,
-    EscrowContract, EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired,
-    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, MemberPoolFundedEvent,
-    MemberPoolSwept, MemberWalletBound, OracleConfigReplaced, PanelRuled, PanelVoteCommitted,
-    PanelVoteRevealed, Payout, PegHoldEntered, PegHoldRecovered, ReceivableAssigned,
-    ReceivableRevoked, RemainderFunded, RulingOutcome, ShareClaimed, SharePushed,
-    ShareToCooperative, Status, StatusChanged, TrancheAdded, TrancheClaimed, TrancheReclaimed,
-    UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
-    YieldRecipient,
+    DeliveryConfirmed, DeliveryEvidence, DepegBreakerConfigured, DepegLossAllocated, DisputeEnded,
+    DisputeEscalated, DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled,
+    DisputeSplitSettled, DraftExpired, EscrowContract, EscrowRolledOver, EvidenceAdded,
+    FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged, FxResolved, FxShortfallFunded,
+    LossBearer, MemberPoolFundedEvent, MemberPoolSwept, MemberWalletBound, OracleConfigReplaced,
+    PanelRuled, PanelVoteCommitted, PanelVoteRevealed, Payout, PegHoldEntered, PegHoldRecovered,
+    ReceivableAssigned, ReceivableRevoked, RemainderFunded, RulingOutcome, ShareClaimed,
+    SharePushed, ShareToCooperative, Status, StatusChanged, TrancheAdded, TrancheClaimed,
+    TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
+    YieldLossRealized, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -215,6 +215,28 @@ fn every_event_matches_the_committed_snapshot() {
         line(
             &env,
             &contract,
+            WithholdingSet {
+                withholding: Some(Withholding {
+                    bps: 500,
+                    recipient: party.clone(),
+                }),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            TaxWithheld {
+                recipient: party.clone(),
+                bps: 500,
+                gross: 700_003,
+                withheld: 35_000,
+                members_part: 664_936,
+                cooperative_part: 67,
+            },
+        ),
+        line(
+            &env,
+            &contract,
             DisputeFlagged {
                 flagger: party.clone(),
                 pre_status: Status::Locked,
@@ -309,6 +331,21 @@ fn every_event_matches_the_committed_snapshot() {
                 grade_index: 0,
                 delivered_quantity: 500,
                 settlement_bps: 5_000,
+                evidence: None,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DeliveryConfirmed {
+                grade_index: 1,
+                delivered_quantity: 500,
+                settlement_bps: 4_500,
+                evidence: Some(DeliveryEvidence {
+                    moisture_bp: 1_350,
+                    aflatoxin_ppb: 8,
+                    evidence_hash: BytesN::from_array(&env, &[0xCDu8; 32]),
+                }),
             },
         ),
         line(
@@ -726,6 +763,7 @@ fn canonicalizer_distinguishes_keys_order_and_types() {
             grade_index: 0,
             delivered_quantity: 500,
             settlement_bps: 5_000,
+            evidence: None,
         },
     );
     let b = line(
@@ -735,6 +773,7 @@ fn canonicalizer_distinguishes_keys_order_and_types() {
             grade_index: 1,
             delivered_quantity: 500,
             settlement_bps: 5_000,
+            evidence: None,
         },
     );
     assert_ne!(a, b, "different topic values must render differently");
