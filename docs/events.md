@@ -17,6 +17,33 @@ shape is a MINOR **BREAKING** bump**: renaming a field, reordering a `#[topic]`,
 moving a field between topic and data, or changing its type breaks decoders
 silently even though the event still decodes.
 
+## Factory deployment events
+
+The separate `harvestlock-factory` contract publishes one
+`commitment_deployed` event for each successful factory deployment:
+`deploy_and_initialize`, each entry in `deploy_programme`, and `rollover`.
+`rollover_into` links an escrow deployed separately, so it emits the distinct
+`escrow_rolled_over` event instead.
+
+| Topic | Value |
+|---|---|
+| 0 | `commitment_deployed` |
+| 1 | escrow address |
+| 2 | buyer address |
+| 3 | cooperative address |
+
+Its data map contains `warehouse_operator`, `token`, `terms_hash`, and
+`wasm_hash`. `terms_hash` is SHA-256 of the XDR-encoded `CommitmentTerms`
+`ScVal`; [the shared fixture](../contracts/escrow/tests/fixtures/xdr/commitment_terms_hash.txt)
+is verified by both Rust and TypeScript tests. The canonical event shape is
+pinned in [`contracts/factory/events.snapshot`](../contracts/factory/events.snapshot).
+
+Programme calls additionally emit `programme_deployed`, with `programme_id`
+and buyer as topics and the ordered escrow-address list in the data map.
+Capacity updates emit `cooperative_capacity_set` and `buyer_region_cap_set`.
+These are factory events, not escrow events; indexers should subscribe to the
+factory contract to discover deployments made through it.
+
 ## Encoding conventions
 
 Every Soroban contract event has:

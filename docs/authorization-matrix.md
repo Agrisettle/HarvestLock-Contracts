@@ -268,3 +268,17 @@ gap-free `AllocationAmended.version` sequence. See
 - **No privileged role may be added without revisiting §4.5.** There is
   currently no admin surface to extend; the regulatory posture in the
   PRD depends on that staying true.
+
+
+### 1.2 Executable coverage (#481)
+
+`contracts/escrow/tests/auth_matrix.rs` runs every public method that can
+succeed in a state and compares the escrow-contract signers from `env.auths()`
+against this table. It also pins replay scoping: an auth entry for one escrow
+instance cannot authorize another instance's `cancel`, `resolve_dispute`, or
+`assign_receivable`, and the `revoke_receivable` lender consent is scoped to
+the same cooperative + lender pair. The new external calls (`token.transfer`
+inside `lock`/`fund_*`, the lending-pool `supply`/`withdraw`/`balance` calls)
+use Soroban's scoped invocation authorization: the pool is authorized for one
+exact `token.transfer(escrow, pool, amount)` by
+`authorize_as_current_contract`, never an open-ended approval.

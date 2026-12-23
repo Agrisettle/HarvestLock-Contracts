@@ -266,24 +266,6 @@
       "returns": "Result<(), Error>"
     },
     {
-      "name": "confirm_delivery_with_evidence",
-      "args": [
-        {
-          "name": "delivered_quantity",
-          "type": "u32"
-        },
-        {
-          "name": "grade_index",
-          "type": "u32"
-        },
-        {
-          "name": "evidence",
-          "type": "DeliveryEvidence"
-        }
-      ],
-      "returns": "Result<(), Error>"
-    },
-    {
       "name": "consent_multi_commitment",
       "args": [
         {
@@ -475,6 +457,11 @@
       "returns": "Result<CommitmentView, Error>"
     },
     {
+      "name": "get_cooperative",
+      "args": [],
+      "returns": "Result<Address, Error>"
+    },
+    {
       "name": "get_cover",
       "args": [],
       "returns": "Option<Address>"
@@ -580,6 +567,11 @@
       "returns": "Result<Option<PriceIndexConfig>, Error>"
     },
     {
+      "name": "get_receipt_registry",
+      "args": [],
+      "returns": "Result<Option<Address>, Error>"
+    },
+    {
       "name": "get_receivable",
       "args": [],
       "returns": "Result<Option<ReceivableAssignment>, Error>"
@@ -603,6 +595,11 @@
       "name": "get_unwind_terms",
       "args": [],
       "returns": "Result<Option<UnwindTerms>, Error>"
+    },
+    {
+      "name": "get_warehouse_operator",
+      "args": [],
+      "returns": "Result<Address, Error>"
     },
     {
       "name": "get_yield_config",
@@ -663,6 +660,48 @@
       "returns": "Result<(), Error>"
     },
     {
+      "name": "initialize_managed",
+      "args": [
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "meta",
+          "type": "CommitmentMeta"
+        },
+        {
+          "name": "oracle_config",
+          "type": "Option<OracleConfig>"
+        },
+        {
+          "name": "price_index_config",
+          "type": "Option<PriceIndexConfig>"
+        },
+        {
+          "name": "accounting_factory",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
       "name": "initialize_rollover",
       "args": [
         {
@@ -692,6 +731,44 @@
         {
           "name": "oracle_config",
           "type": "Option<OracleConfig>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "initialize_rollover_managed",
+      "args": [
+        {
+          "name": "previous_escrow",
+          "type": "Address"
+        },
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "oracle_config",
+          "type": "Option<OracleConfig>"
+        },
+        {
+          "name": "accounting_factory",
+          "type": "Address"
         }
       ],
       "returns": "Result<(), Error>"
@@ -951,6 +1028,16 @@
       "returns": "Result<(), Error>"
     },
     {
+      "name": "set_receipt_registry",
+      "args": [
+        {
+          "name": "registry",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
       "name": "settle",
       "args": [],
       "returns": "Result<(), Error>"
@@ -995,6 +1082,24 @@
         {
           "name": "new_buyer",
           "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "confirm_delivery_with_evidence",
+      "args": [
+        {
+          "name": "delivered_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "grade_index",
+          "type": "u32"
+        },
+        {
+          "name": "evidence",
+          "type": "DeliveryEvidence"
         }
       ],
       "returns": "Result<(), Error>"
@@ -3084,8 +3189,16 @@
       "code": 148
     },
     {
-      "name": "InvalidDeliveryEvidence",
+      "name": "ReceiptRegistryAlreadySet",
       "code": 149
+    },
+    {
+      "name": "ReceiptRegistryBookingRequired",
+      "code": 150
+    },
+    {
+      "name": "InvalidDeliveryEvidence",
+      "code": 151
     }
   ],
   "types": {
@@ -3755,23 +3868,6 @@
         }
       ]
     },
-    "DeliveryEvidence": {
-      "kind": "struct",
-      "fields": [
-        {
-          "name": "aflatoxin_ppb",
-          "type": "u32"
-        },
-        {
-          "name": "evidence_hash",
-          "type": "BytesN<32>"
-        },
-        {
-          "name": "moisture_bp",
-          "type": "u32"
-        }
-      ]
-    },
     "DepartedMember": {
       "kind": "struct",
       "fields": [
@@ -3949,21 +4045,6 @@
         {
           "name": "negotiation_window_secs",
           "type": "u64"
-        }
-      ]
-    },
-    "EvidenceRecord": {
-      "kind": "union",
-      "cases": [
-        {
-          "name": "NotRecorded",
-          "types": null
-        },
-        {
-          "name": "Recorded",
-          "types": [
-            "DeliveryEvidence"
-          ]
         }
       ]
     },
@@ -4656,6 +4737,38 @@
         {
           "name": "yield_held",
           "type": "i128"
+        }
+      ]
+    },
+    "DeliveryEvidence": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "aflatoxin_ppb",
+          "type": "u32"
+        },
+        {
+          "name": "evidence_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "moisture_bp",
+          "type": "u32"
+        }
+      ]
+    },
+    "EvidenceRecord": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "NotRecorded",
+          "types": null
+        },
+        {
+          "name": "Recorded",
+          "types": [
+            "DeliveryEvidence"
+          ]
         }
       ]
     }

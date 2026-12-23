@@ -1,6 +1,6 @@
 # E2E Testnet Transcript Format & Lifecycle Automation
 
-This document describes the automated end-to-end (E2E) lifecycle verification script (`scripts/e2e.sh`), the deployment helper (`scripts/deploy.sh`), and the JSON transcript schema recording real on-chain transaction hashes.
+This document describes the automated end-to-end (E2E) lifecycle verification script (`scripts/e2e.sh`), the deployment helper (`scripts/deploy.sh`), and the JSON transcript schema recording real transaction hashes.
 
 ## Overview
 
@@ -8,6 +8,11 @@ Issue #286 automates live lifecycle execution across three core commitment paths
 1. **Happy Path (Two-Phase Funding)**: Draft -> Locked -> Advance1Released -> ClaimAdvance1 -> CheckpointPassed -> Advance2Released -> ClaimAdvance2 -> ReadyForDelivery -> FundRemainder -> Delivered -> Settled.
 2. **Buyer Default**: Remainder window passes unfunded -> `expire_remainder_window` sweeps the contract's remaining balance to the cooperative -> Defaulted.
 3. **Seller Non-Delivery**: Cooperative takes no action past the delivery deadline -> buyer's `reclaim_on_nondelivery` refunds the deposit -> Forfeited.
+
+The `receipt-lifecycle` scenario additionally exercises the optional registry:
+warehouse capacity publication, escrow booking, lot issuance and cooperative
+pledge, lock-time inventory enforcement, delivery recording, settlement, and
+permissionless terminal cleanup.
 
 After each state-changing invocation, the runner queries and asserts on-chain status via `get_status` and token balances on the asset contract (SAC), producing a verifiable JSON transcript citing real transaction hashes.
 
@@ -24,7 +29,16 @@ After each state-changing invocation, the runner queries and asserts on-chain st
 ./scripts/e2e.sh --scenario happy
 ./scripts/e2e.sh --scenario default
 ./scripts/e2e.sh --scenario non-delivery
+
+# Receipt-registry lifecycle on a configured local standalone network:
+./scripts/e2e.sh --network local --native-token --scenario receipt-lifecycle \
+  --output transcripts/receipt-registry-lifecycle.json
 ```
+
+The `receipt-registry-e2e` GitHub Actions workflow starts a local quickstart
+network, runs this scenario, and uploads the generated transcript as a
+workflow artifact. Local runs write the JSON transcript to the requested path
+and also update `transcripts/e2e-testnet-latest.json`.
 
 ## JSON Transcript Schema
 
@@ -59,6 +73,11 @@ Each element in `scenarios` contains:
 - `wasm_hash`: Hash of the installed contract WASM.
 - `parameters`: Commitment terms (amounts, basis points, window durations).
 - `steps`: Array of chronological step records.
+
+The receipt-registry scenario instead includes `receipt_registry` and `escrow`
+deployment metadata, lot/evidence identifiers, and an ordered `steps` array.
+Registry steps record the registry contract ID and transaction hash; escrow
+steps also record status and settlement-token balances.
 
 ### Step Record Object
 

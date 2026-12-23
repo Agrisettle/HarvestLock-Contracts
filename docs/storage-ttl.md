@@ -363,3 +363,27 @@ Both live in `contracts/escrow/src/test.rs`; run with `cargo test
 - `docs/minimal-example.md` — the #97 walkthrough, whose step table
   notes storage lifetime as a standing obligation of *any* commitment,
   minimal or not.
+
+## Factory capacity, exposure, and programme entries (#392–395)
+
+The factory adds persistent entries for cooperative capacity and live
+contracted quantity, buyer/region/token caps and exposure, region/token
+exposure, per-escrow capacity reservations, and programme indexes. The
+immutable region-wide ceiling and trusted escrow WASM hash are in the factory
+instance entry.
+
+Every factory persistent-key read that finds a value, write, and reservation
+release extends that entry to `max_ttl` once it is below half the maximum.
+Programme and party index count/position entries use the existing `append`,
+`count`, and `page` TTL helpers. Terminal escrow transitions call `release_capacity` with escrow
+authorization; that callback updates the aggregate quantity and exposure and
+marks the reservation released exactly once. These writes are atomic with the
+terminal transition.
+
+As with the existing indexes, actively used capacity/exposure keys maintain
+their own TTL. An archived key must be restored before it can be used again;
+the application should monitor factory storage as well as escrow instances,
+and must not treat a failed/restoration-required read as zero exposure. A
+buyer-controlled cap is not replaced on chain by an administrator: a buyer
+can set or restore only their own cap, and the factory's immutable regional
+ceiling remains the upper bound.

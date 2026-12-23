@@ -193,6 +193,14 @@ extern crate std;
 
 mod reflector;
 
+/// Pure, `no_std`, dependency-free arithmetic for settlement (#473): the bps,
+/// FX-conversion, settlement/quantity-bps, deadline and member-split helpers,
+/// lifted here so Kani can prove them for all inputs (`#[cfg(kani)]` harnesses)
+/// and `cargo test` can sweep them with `proptest`. The contract's own
+/// `bps_amount`/`checked_fx_conversion` delegate to this module. See
+/// `docs/spike-formal-verification.md`.
+pub mod arith;
+
 /// The shared test harness (#274): one copy of the fixtures, constants and
 /// clock helpers behind every suite — the in-crate unit tests in
 /// `src/test.rs` and the integration suites in `tests/`. Declared here rather
@@ -208,6 +216,12 @@ use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
     symbol_short, token, xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
+
+#[allow(dead_code)]
+#[contractclient(name = "CapacityFactoryClient")]
+trait CapacityFactory {
+    fn release_capacity(env: Env, escrow: Address);
+}
 
 // Build metadata embedded in the WASM's `contractmetav0` custom section (#246),
 // so a deployed contract can say which version and source it came from without
@@ -949,10 +963,14 @@ pub enum Error {
     EscrowTokenUnauthorized = 147,
     /// A payout recipient is not authorised on the settlement token (#494).
     RecipientTokenUnauthorized = 148,
+    /// `set_receipt_registry` was called after a registry was already agreed.
+    ReceiptRegistryAlreadySet = 149,
+    /// `lock` was called without the required capacity booking (#412).
+    ReceiptRegistryBookingRequired = 150,
     /// `confirm_delivery_with_evidence` received a [`DeliveryEvidence`] out of
     /// bounds: `moisture_bp` over 10_000, `aflatoxin_ppb` over 1_000_000_000,
     /// or an all-zero `evidence_hash` (#411).
-    InvalidDeliveryEvidence = 149,
+    InvalidDeliveryEvidence = 151,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -1050,6 +1068,9 @@ pub enum DataKey {
     /// commitment makes no cross-contract uniqueness check — Rung 1
     /// behaviour, unchanged.
     MemberRegistry,
+    /// Optional receipt/capacity registry (`Address`), agreed once in Draft.
+    /// When present, `lock` requires a capacity booking keyed to this escrow.
+    ReceiptRegistry,
     /// Optional `AllocationCommitment` (Rung 2, #388). Absence means this
     /// commitment settles Rung 1: one lump sum to the cooperative.
     AllocationRoot,
@@ -1092,6 +1113,11 @@ pub enum DataKey {
     /// claim or a push skips reading one: a commitment whose members only
     /// claim after `settle` pays exactly what it did before.
     MemberEarlyClaims,
+    /// Factory address for a factory-managed commitment's live exposure
+    /// reservation.
+    CapacityFactory,
+    /// `bool` one-time marker for terminal capacity release.
+    CapacityReleased,
     /// `u32`: the allocation's version (#380). Absent means version 1 — the
     /// list `set_allocation` recorded; each `amend_allocation` adds one.
     AllocationVersion,
@@ -2220,6 +2246,15 @@ trait MemberRegistry {
     fn register_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>);
     fn release_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>) -> u32;
     fn grant_override(env: Env, commitment: Address, member_hash: BytesN<32>, other: Address);
+}
+
+/// Receipt registry capacity lookup used by `lock` (#412).
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "ReceiptRegistryClient")]
+trait ReceiptRegistry {
+    fn has_capacity_booking(env: Env, escrow: Address, quantity: u64, season: u32) -> bool;
+    fn get_cooperative(env: Env) -> Address;
+    fn get_warehouse_operator(env: Env) -> Address;
 }
 
 /// Largest number of members this contract pushes to the registry in one
@@ -4315,6 +4350,9 @@ enum Method {
     /// #391: agree the member-uniqueness registry. `Draft` only, like every
     /// other configuration the two parties settle before funds move.
     SetMemberRegistry,
+    /// #412: agree the capacity registry that binds this escrow to a depot
+    /// booking. Draft only, before any funds are locked.
+    SetReceiptRegistry,
     /// #388: commit to the member wallet list (Rung 2). `Draft` only, for the
     /// same reason `set_allocation` is.
     SetAllocationRoot,
@@ -4405,6 +4443,7 @@ impl Method {
             | Method::ConfigureArbiterPanel
             | Method::ConfigureYield
             | Method::SetMemberRegistry
+            | Method::SetReceiptRegistry
             | Method::SetAllocationRoot
             | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
@@ -4585,6 +4624,33 @@ impl EscrowContract {
         // None for a fixed-price deal.
         price_index_config: Option<PriceIndexConfig>,
     ) -> Result<(), Error> {
+        Self::initialize_inner(
+            env,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            meta,
+            oracle_config,
+            price_index_config,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_inner(
+        env: Env,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        meta: CommitmentMeta,
+        oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
+        accounting_factory: Option<Address>,
+    ) -> Result<(), Error> {
         Self::validate_init_params(&env, &terms, &oracle_config, &price_index_config)?;
         buyer.require_auth();
         Self::save_initial_commitment(
@@ -4599,7 +4665,42 @@ impl EscrowContract {
             price_index_config,
             None,
         );
+        if let Some(factory) = accounting_factory {
+            env.storage()
+                .instance()
+                .set(&DataKey::CapacityFactory, &factory);
+        }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Initializes a commitment deployed by the factory and links terminal
+    /// transitions back to that factory for live-capacity release. Requires
+    /// buyer auth.
+    pub fn initialize_managed(
+        env: Env,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        meta: CommitmentMeta,
+        oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
+        accounting_factory: Address,
+    ) -> Result<(), Error> {
+        Self::initialize_inner(
+            env,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            meta,
+            oracle_config,
+            price_index_config,
+            Some(accounting_factory),
+        )
     }
 
     /// Creates a new season's commitment in `Draft` linked to a settled
@@ -4631,6 +4732,31 @@ impl EscrowContract {
         terms: CommitmentTerms,
         oracle_config: Option<OracleConfig>,
     ) -> Result<(), Error> {
+        Self::initialize_rollover_inner(
+            env,
+            previous_escrow,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            oracle_config,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_rollover_inner(
+        env: Env,
+        previous_escrow: Address,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        oracle_config: Option<OracleConfig>,
+        accounting_factory: Option<Address>,
+    ) -> Result<(), Error> {
         Self::validate_init_params(&env, &terms, &oracle_config, &None)?;
         if previous_escrow == env.current_contract_address() {
             return Err(Error::PredecessorNotSettled);
@@ -4660,6 +4786,11 @@ impl EscrowContract {
             None,
             Some(previous_escrow.clone()),
         );
+        if let Some(factory) = accounting_factory {
+            env.storage()
+                .instance()
+                .set(&DataKey::CapacityFactory, &factory);
+        }
         EscrowRolledOver {
             previous_escrow,
             new_escrow: env.current_contract_address(),
@@ -4668,6 +4799,34 @@ impl EscrowContract {
         }
         .publish(&env);
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Factory-managed rollover variant that releases the new season's live
+    /// capacity reservation when this commitment reaches a terminal status.
+    /// Requires buyer and cooperative auth.
+    pub fn initialize_rollover_managed(
+        env: Env,
+        previous_escrow: Address,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        oracle_config: Option<OracleConfig>,
+        accounting_factory: Address,
+    ) -> Result<(), Error> {
+        Self::initialize_rollover_inner(
+            env,
+            previous_escrow,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            oracle_config,
+            Some(accounting_factory),
+        )
     }
 
     /// Returns the settled predecessor escrow address recorded by
@@ -6347,6 +6506,47 @@ impl EscrowContract {
         Ok(env.storage().instance().get(&DataKey::MemberRegistry))
     }
 
+    /// Agree the receipt registry this commitment uses for its depot capacity
+    /// booking (#412). The booking is keyed by this escrow address and must
+    /// exist before `lock` can move funds.
+    ///
+    /// `Draft` only, buyer authorization, and immutable once set. The booking
+    /// itself requires the warehouse operator's independent authorization.
+    pub fn set_receipt_registry(env: Env, registry: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetReceiptRegistry)?;
+        if env.storage().instance().has(&DataKey::ReceiptRegistry) {
+            return Err(Error::ReceiptRegistryAlreadySet);
+        }
+        c.buyer.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::ReceiptRegistry, &registry);
+        Ok(())
+    }
+
+    /// The configured receipt registry, if any (#412).
+    ///
+    /// No auth required — read-only registry configuration.
+    pub fn get_receipt_registry(env: Env) -> Result<Option<Address>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::ReceiptRegistry))
+    }
+
+    /// The cooperative that signed the commitment (#412).
+    ///
+    /// No auth required — read-only party data.
+    pub fn get_cooperative(env: Env) -> Result<Address, Error> {
+        Ok(Self::load(&env)?.cooperative)
+    }
+
+    /// The warehouse operator named by the commitment (#412).
+    ///
+    /// No auth required — read-only party data.
+    pub fn get_warehouse_operator(env: Env) -> Result<Address, Error> {
+        Ok(Self::load(&env)?.warehouse_operator)
+    }
+
     /// Consent, on this commitment's behalf, to one member being counted by
     /// both this commitment and `other` at once (#391).
     ///
@@ -6494,6 +6694,19 @@ impl EscrowContract {
         Self::require_kyb_attestation(&env, &c, &c.buyer)?;
         Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
+        if let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::ReceiptRegistry)
+        {
+            let this = env.current_contract_address();
+            if ReceiptRegistryClient::new(&env, &registry)
+                .try_has_capacity_booking(&this, &c.contracted_quantity.into(), &c.meta.season)
+                .map_or(true, |result| !result.unwrap_or(false))
+            {
+                return Err(Error::ReceiptRegistryBookingRequired);
+            }
+        }
 
         // Snapshot the price-index base at lock time (#455). A stale or
         // missing quote leaves the base unset, so settlement falls back to
@@ -11004,6 +11217,21 @@ impl EscrowContract {
         #[cfg(any(test, feature = "testutils"))]
         c.check_invariants();
         env.storage().instance().set(&DataKey::Commitment, c);
+        if Self::status_is_terminal(&c.status)
+            && !env.storage().instance().has(&DataKey::CapacityReleased)
+        {
+            if let Some(factory) = env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::CapacityFactory)
+            {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::CapacityReleased, &true);
+                let escrow = env.current_contract_address();
+                CapacityFactoryClient::new(env, &factory).release_capacity(&escrow);
+            }
+        }
     }
 
     // -- shared guard predicates --
@@ -12941,7 +13169,11 @@ impl EscrowContract {
     }
 
     fn bps_amount(total: i128, bps: u32) -> i128 {
-        total * i128::from(bps) / 10_000
+        // Delegates to the pure, Kani-proved `arith` module (#473). Identical
+        // arithmetic (`total * bps / 10_000`); the proofs cover overflow-
+        // freedom below the documented caps, monotonicity and the rounding
+        // bound this call site relies on.
+        crate::arith::bps_amount(total, bps)
     }
 
     /// Applies the optional index-linked adjustment to the settlement total
@@ -13176,13 +13408,10 @@ impl EscrowContract {
     }
 
     fn checked_fx_conversion(ngn_owed: i128, price: i128, decimals: u32) -> Result<i128, Error> {
-        let numerator = ngn_owed
-            .checked_mul(price)
-            .ok_or(Error::OracleConversionOutOfRange)?;
-        let divisor = 10i128
-            .checked_pow(decimals)
-            .ok_or(Error::OracleConversionOutOfRange)?;
-        Ok(numerator / divisor)
+        // Delegates to `arith::fx_convert`, which performs the same checked
+        // multiply and power-of-ten divide; `None` (an out-of-range quote)
+        // maps to the same error this returned before (#473).
+        crate::arith::fx_convert(ngn_owed, price, decimals).ok_or(Error::OracleConversionOutOfRange)
     }
 
     /// Calls `require_auth()` once per distinct address, in first-seen order.

@@ -1,0 +1,70 @@
+name: fuzz
+
+# Nightly fuzzing (#221 entry points, #474 whole lifecycles). libFuzzer needs a
+# nightly toolchain, clang and a sanitizer runtime, so this cannot gate a PR on
+# the stable-only `contracts` workflow; it runs on a schedule for a fixed time
+# budget per target and on demand. The harnesses are *also* smoke-tested on
+# stable by `cargo test --lib` inside fuzz/ (see fuzz/src/lib.rs), so a broken
+# target is caught on every PR by the contracts workflow before it ever reaches
+# here. A crash here is uploaded and should be minimised and committed as a
+# regression seed under fuzz/corpus/<target>/ (docs/fuzzing.md).
+
+on:
+  schedule:
+    # 03:27 UTC nightly, off the hour.
+    - cron: "27 3 * * *"
+  workflow_dispatch:
+    inputs:
+      max_total_time:
+        description: "Seconds to fuzz each target"
+        default: "300"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: "cargo fuzz (${{ matrix.target }})"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [entry_points, lifecycle]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            fuzz/target
+          key: ${{ runner.os }}-fuzz-${{ hashFiles('fuzz/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-fuzz-
+
+      - name: Install cargo-fuzz
+        run: cargo install --locked cargo-fuzz
+
+      # -max_total_time bounds the run; -timeout flags any single input that
+      # hangs. The seed corpus under fuzz/corpus/<target>/ is picked up
+      # automatically and grown in-place for the duration of the job.
+      - name: Fuzz ${{ matrix.target }}
+        run: |
+          cargo fuzz run ${{ matrix.target }} -- \
+            -max_total_time=${{ github.event.inputs.max_total_time || '300' }} \
+            -timeout=30
+
+      # A crash leaves fuzz/artifacts/<target>/crash-*; keep it so the input can
+      # be minimised (`cargo fuzz tmin`) and committed as a regression seed.
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

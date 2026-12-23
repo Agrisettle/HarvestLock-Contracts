@@ -44,3 +44,4 @@ soroban-sdk = { version = "30.0.0", features = ["testutils"] }
 # The same dev-only unification is what makes `soroban-sdk`'s own `testutils`
 # feature available in the library build those suites link against.
 harvestlock-escrow = { path = ".", features = ["testutils"] }
+harvestlock-receipt-registry = { path = "../receipt-registry" }

@@ -61,33 +61,33 @@ Each method entry has the following fields:
 | 23 | `configure_depeg_breaker` | `config: DepegConfig` | `Result<(), Error>` |
 | 24 | `configure_yield` | `config: YieldConfig` | `Result<(), Error>` |
 | 25 | `confirm_delivery` | `delivered_quantity: u32, grade_index: u32` | `Result<(), Error>` |
-| 26 | `confirm_delivery_with_evidence` | `delivered_quantity: u32, grade_index: u32, evidence: DeliveryEvidence` | `Result<(), Error>` |
-| 27 | `consent_multi_commitment` | `member_hash: BytesN<32>, other: Address` | `Result<(), Error>` |
-| 28 | `escalate_dispute` | `none` | `Result<(), Error>` |
-| 29 | `expire_delivery_window` | `none` | `Result<(), Error>` |
-| 30 | `expire_delivery_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 31 | `expire_dispute_window` | `none` | `Result<(), Error>` |
-| 32 | `expire_draft` | `none` | `Result<(), Error>` |
-| 33 | `expire_floor_topup_window` | `caller: Option<Address>` | `Result<(), Error>` |
-| 34 | `expire_fx_shortfall_window` | `none` | `Result<(), Error>` |
-| 35 | `expire_fx_shortfall_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 36 | `expire_remainder_window` | `none` | `Result<(), Error>` |
-| 37 | `expire_remainder_with_bounty` | `caller: Address` | `Result<(), Error>` |
-| 38 | `extend_delivery_deadline` | `new_deadline: u64` | `Result<(), Error>` |
-| 39 | `flag_dispute` | `flagger: Address, reason_code: Option<u32>, evidence_hash: Option<BytesN<32>>` | `Result<(), Error>` |
-| 40 | `flag_dispute_with_reason` | `flagger: Address, reason: DisputeReason` | `Result<(), Error>` |
-| 41 | `forfeit_arbiter_bond` | `none` | `Result<(), Error>` |
-| 42 | `fund_arbiter_fee` | `payer: Address` | `Result<(), Error>` |
-| 43 | `fund_floor_topup` | `none` | `Result<(), Error>` |
-| 44 | `fund_fx_shortfall` | `none` | `Result<(), Error>` |
-| 45 | `fund_remainder` | `none` | `Result<(), Error>` |
-| 46 | `get_allocation` | `none` | `Result<Vec<AllocationMember>, Error>` |
-| 47 | `get_allocation_root` | `none` | `Result<Option<AllocationCommitment>, Error>` |
-| 48 | `get_allocation_version` | `none` | `Result<u32, Error>` |
-| 49 | `get_arbiter_config` | `none` | `Result<Option<ArbiterConfig>, Error>` |
-| 50 | `get_arbitration_state` | `none` | `Result<ArbitrationState, Error>` |
-| 51 | `get_commitment` | `none` | `Result<Commitment, Error>` |
-| 52 | `get_commitment_view` | `none` | `Result<CommitmentView, Error>` |
+| 26 | `consent_multi_commitment` | `member_hash: BytesN<32>, other: Address` | `Result<(), Error>` |
+| 27 | `escalate_dispute` | `none` | `Result<(), Error>` |
+| 28 | `expire_delivery_window` | `none` | `Result<(), Error>` |
+| 29 | `expire_delivery_with_bounty` | `caller: Address` | `Result<(), Error>` |
+| 30 | `expire_dispute_window` | `none` | `Result<(), Error>` |
+| 31 | `expire_draft` | `none` | `Result<(), Error>` |
+| 32 | `expire_floor_topup_window` | `caller: Option<Address>` | `Result<(), Error>` |
+| 33 | `expire_fx_shortfall_window` | `none` | `Result<(), Error>` |
+| 34 | `expire_fx_shortfall_with_bounty` | `caller: Address` | `Result<(), Error>` |
+| 35 | `expire_remainder_window` | `none` | `Result<(), Error>` |
+| 36 | `expire_remainder_with_bounty` | `caller: Address` | `Result<(), Error>` |
+| 37 | `extend_delivery_deadline` | `new_deadline: u64` | `Result<(), Error>` |
+| 38 | `flag_dispute` | `flagger: Address, reason_code: Option<u32>, evidence_hash: Option<BytesN<32>>` | `Result<(), Error>` |
+| 39 | `flag_dispute_with_reason` | `flagger: Address, reason: DisputeReason` | `Result<(), Error>` |
+| 40 | `forfeit_arbiter_bond` | `none` | `Result<(), Error>` |
+| 41 | `fund_arbiter_fee` | `payer: Address` | `Result<(), Error>` |
+| 42 | `fund_floor_topup` | `none` | `Result<(), Error>` |
+| 43 | `fund_fx_shortfall` | `none` | `Result<(), Error>` |
+| 44 | `fund_remainder` | `none` | `Result<(), Error>` |
+| 45 | `get_allocation` | `none` | `Result<Vec<AllocationMember>, Error>` |
+| 46 | `get_allocation_root` | `none` | `Result<Option<AllocationCommitment>, Error>` |
+| 47 | `get_allocation_version` | `none` | `Result<u32, Error>` |
+| 48 | `get_arbiter_config` | `none` | `Result<Option<ArbiterConfig>, Error>` |
+| 49 | `get_arbitration_state` | `none` | `Result<ArbitrationState, Error>` |
+| 50 | `get_commitment` | `none` | `Result<Commitment, Error>` |
+| 51 | `get_commitment_view` | `none` | `Result<CommitmentView, Error>` |
+| 52 | `get_cooperative` | `none` | `Result<Address, Error>` |
 | 53 | `get_cover` | `none` | `Option<Address>` |
 | 54 | `get_departed_members` | `none` | `Result<Vec<DepartedMember>, Error>` |
 | 55 | `get_depeg_config` | `none` | `Result<Option<DepegConfig>, Error>` |
@@ -107,52 +107,57 @@ Each method entry has the following fields:
 | 69 | `get_previous_escrow` | `none` | `Result<Option<Address>, Error>` |
 | 70 | `get_price_index_base` | `none` | `Result<Option<i128>, Error>` |
 | 71 | `get_price_index_config` | `none` | `Result<Option<PriceIndexConfig>, Error>` |
-| 72 | `get_receivable` | `none` | `Result<Option<ReceivableAssignment>, Error>` |
-| 73 | `get_receivable_view` | `none` | `Result<Receivable, Error>` |
-| 74 | `get_status` | `none` | `Result<Status, Error>` |
-| 75 | `get_token_authorization` | `none` | `Result<TokenAuthorization, Error>` |
-| 76 | `get_unwind_terms` | `none` | `Result<Option<UnwindTerms>, Error>` |
-| 77 | `get_yield_config` | `none` | `Result<Option<YieldConfig>, Error>` |
-| 78 | `get_yield_state` | `none` | `Result<YieldState, Error>` |
-| 79 | `has_claimed` | `member_hash: BytesN<32>` | `bool` |
-| 80 | `initialize` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>` | `Result<(), Error>` |
-| 81 | `initialize_rollover` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>` | `Result<(), Error>` |
-| 82 | `is_buyer_approved` | `candidate: Address` | `bool` |
-| 83 | `lock` | `none` | `Result<(), Error>` |
-| 84 | `mark_checkpoint` | `none` | `Result<(), Error>` |
-| 85 | `mark_member_departed` | `member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>` | `Result<(), Error>` |
-| 86 | `oracle_rate` | `none` | `Result<OracleRate, Error>` |
-| 87 | `push_shares` | `entries: Vec<MemberShare>` | `Result<u32, Error>` |
-| 88 | `quote_share` | `share_bps: u32` | `Result<i128, Error>` |
-| 89 | `ready_for_delivery` | `none` | `Result<(), Error>` |
-| 90 | `reassign_buyer` | `new_buyer: Address` | `Result<(), Error>` |
-| 91 | `reassign_operator` | `new_operator: Address` | `Result<(), Error>` |
-| 92 | `reclaim_advance` | `tranche: u32` | `Result<(), Error>` |
-| 93 | `reclaim_advance_1` | `none` | `Result<(), Error>` |
-| 94 | `reclaim_advance_2` | `none` | `Result<(), Error>` |
-| 95 | `reclaim_on_nondelivery` | `none` | `Result<(), Error>` |
-| 96 | `refresh_fx_quote_status` | `none` | `Result<(), Error>` |
-| 97 | `release_advance_1` | `none` | `Result<(), Error>` |
-| 98 | `release_advance_2` | `none` | `Result<(), Error>` |
-| 99 | `release_members` | `offset: u32, limit: u32` | `Result<u32, Error>` |
-| 100 | `replace_oracle_config` | `new_config: OracleConfig` | `Result<(), Error>` |
-| 101 | `resolve_dispute` | `none` | `Result<(), Error>` |
-| 102 | `resolve_dispute_split` | `cooperative_bps: u32` | `Result<(), Error>` |
-| 103 | `resolve_fx_shortfall` | `none` | `Result<(), Error>` |
-| 104 | `retry_withdrawal` | `none` | `Result<(), Error>` |
-| 105 | `reveal_panel_vote` | `arbiter: Address, vote: PanelVote, salt: BytesN<32>` | `Result<(), Error>` |
-| 106 | `revoke_receivable` | `none` | `Result<(), Error>` |
-| 107 | `set_allocation` | `members: Vec<AllocationMember>` | `Result<(), Error>` |
-| 108 | `set_allocation_root` | `root: BytesN<32>` | `Result<(), Error>` |
-| 109 | `set_buyer_approval` | `candidate: Address, approved: bool` | `Result<(), Error>` |
-| 110 | `set_cover` | `cover: Option<Address>` | `Result<(), Error>` |
-| 111 | `set_member_registry` | `registry: Address` | `Result<(), Error>` |
-| 112 | `settle` | `none` | `Result<(), Error>` |
-| 113 | `settle_with_options` | `payout_asset: Option<Address>, max_slippage_bps: Option<u32>` | `Result<(), Error>` |
-| 114 | `sweep_member_pool` | `none` | `Result<i128, Error>` |
-| 115 | `sweep_unclaimed_member_shares` | `limit: u32` | `Result<i128, Error>` |
-| 116 | `tally_panel` | `none` | `Result<(), Error>` |
-| 117 | `transfer_buyer` | `new_buyer: Address` | `Result<(), Error>` |
+| 72 | `get_receipt_registry` | `none` | `Result<Option<Address>, Error>` |
+| 73 | `get_receivable` | `none` | `Result<Option<ReceivableAssignment>, Error>` |
+| 74 | `get_receivable_view` | `none` | `Result<Receivable, Error>` |
+| 75 | `get_status` | `none` | `Result<Status, Error>` |
+| 76 | `get_token_authorization` | `none` | `Result<TokenAuthorization, Error>` |
+| 77 | `get_unwind_terms` | `none` | `Result<Option<UnwindTerms>, Error>` |
+| 78 | `get_warehouse_operator` | `none` | `Result<Address, Error>` |
+| 79 | `get_yield_config` | `none` | `Result<Option<YieldConfig>, Error>` |
+| 80 | `get_yield_state` | `none` | `Result<YieldState, Error>` |
+| 81 | `has_claimed` | `member_hash: BytesN<32>` | `bool` |
+| 82 | `initialize` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>` | `Result<(), Error>` |
+| 83 | `initialize_managed` | `buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>, accounting_factory: Address` | `Result<(), Error>` |
+| 84 | `initialize_rollover` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>` | `Result<(), Error>` |
+| 85 | `initialize_rollover_managed` | `previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>, accounting_factory: Address` | `Result<(), Error>` |
+| 86 | `is_buyer_approved` | `candidate: Address` | `bool` |
+| 87 | `lock` | `none` | `Result<(), Error>` |
+| 88 | `mark_checkpoint` | `none` | `Result<(), Error>` |
+| 89 | `mark_member_departed` | `member_hash: BytesN<32>, estate_wallet: Option<Address>, consent: Option<MemberConsent>` | `Result<(), Error>` |
+| 90 | `oracle_rate` | `none` | `Result<OracleRate, Error>` |
+| 91 | `push_shares` | `entries: Vec<MemberShare>` | `Result<u32, Error>` |
+| 92 | `quote_share` | `share_bps: u32` | `Result<i128, Error>` |
+| 93 | `ready_for_delivery` | `none` | `Result<(), Error>` |
+| 94 | `reassign_buyer` | `new_buyer: Address` | `Result<(), Error>` |
+| 95 | `reassign_operator` | `new_operator: Address` | `Result<(), Error>` |
+| 96 | `reclaim_advance` | `tranche: u32` | `Result<(), Error>` |
+| 97 | `reclaim_advance_1` | `none` | `Result<(), Error>` |
+| 98 | `reclaim_advance_2` | `none` | `Result<(), Error>` |
+| 99 | `reclaim_on_nondelivery` | `none` | `Result<(), Error>` |
+| 100 | `refresh_fx_quote_status` | `none` | `Result<(), Error>` |
+| 101 | `release_advance_1` | `none` | `Result<(), Error>` |
+| 102 | `release_advance_2` | `none` | `Result<(), Error>` |
+| 103 | `release_members` | `offset: u32, limit: u32` | `Result<u32, Error>` |
+| 104 | `replace_oracle_config` | `new_config: OracleConfig` | `Result<(), Error>` |
+| 105 | `resolve_dispute` | `none` | `Result<(), Error>` |
+| 106 | `resolve_dispute_split` | `cooperative_bps: u32` | `Result<(), Error>` |
+| 107 | `resolve_fx_shortfall` | `none` | `Result<(), Error>` |
+| 108 | `retry_withdrawal` | `none` | `Result<(), Error>` |
+| 109 | `reveal_panel_vote` | `arbiter: Address, vote: PanelVote, salt: BytesN<32>` | `Result<(), Error>` |
+| 110 | `revoke_receivable` | `none` | `Result<(), Error>` |
+| 111 | `set_allocation` | `members: Vec<AllocationMember>` | `Result<(), Error>` |
+| 112 | `set_allocation_root` | `root: BytesN<32>` | `Result<(), Error>` |
+| 113 | `set_buyer_approval` | `candidate: Address, approved: bool` | `Result<(), Error>` |
+| 114 | `set_cover` | `cover: Option<Address>` | `Result<(), Error>` |
+| 115 | `set_member_registry` | `registry: Address` | `Result<(), Error>` |
+| 116 | `set_receipt_registry` | `registry: Address` | `Result<(), Error>` |
+| 117 | `settle` | `none` | `Result<(), Error>` |
+| 118 | `settle_with_options` | `payout_asset: Option<Address>, max_slippage_bps: Option<u32>` | `Result<(), Error>` |
+| 119 | `sweep_member_pool` | `none` | `Result<i128, Error>` |
+| 120 | `sweep_unclaimed_member_shares` | `limit: u32` | `Result<i128, Error>` |
+| 121 | `tally_panel` | `none` | `Result<(), Error>` |
+| 122 | `transfer_buyer` | `new_buyer: Address` | `Result<(), Error>` |
 
 ### Events
 
@@ -172,7 +177,7 @@ Each method entry has the following fields:
 | `CancelledWithUnwind` | `cancelled_with_unwind` | `unwind: UnwindTerms (data), claimed_advances: i128 (data), returned_escrow: i128 (data)` | map |
 | `CommitmentCreated` | `commitment_created` | `meta: CommitmentMeta (data)` | map |
 | `CoverSet` | `cover_set` | `cover: Option<Address> (data)` | map |
-| `DeliveryConfirmed` | `delivery_confirmed` | `grade_index: u32 (topic), delivered_quantity: u32 (data), settlement_bps: u32 (data), evidence: Option<DeliveryEvidence> (data)` | map |
+| `DeliveryConfirmed` | `delivery_confirmed` | `grade_index: u32 (topic), delivered_quantity: u32 (data), settlement_bps: u32 (data)` | map |
 | `DepegBreakerConfigured` | `depeg_breaker_configured` | `oracle_contract: Address (data), peg_price: i128 (data), depeg_threshold_bps: u32 (data), max_hold_secs: u64 (data), buyer_loss_share_bps: u32 (data)` | map |
 | `DepegLossAllocated` | `depeg_loss_allocated` | `price: i128 (data), unadjusted: i128 (data), adjusted: i128 (data)` | map |
 | `DisputeEnded` | `dispute_ended` | `outcome: DisputeOutcome (topic), restored: Status (data)` | map |
@@ -373,7 +378,9 @@ Each method entry has the following fields:
 | 146 | `KybAttestationExpired` |
 | 147 | `EscrowTokenUnauthorized` |
 | 148 | `RecipientTokenUnauthorized` |
-| 149 | `InvalidDeliveryEvidence` |
+| 149 | `ReceiptRegistryAlreadySet` |
+| 150 | `ReceiptRegistryBookingRequired` |
+| 151 | `InvalidDeliveryEvidence` |
 
 <!-- END GENERATED: interface tables -->
 
@@ -597,7 +604,7 @@ All six fields may be absent on input, which means single source and last price.
   "name": "lock",
   "args": [],
   "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline", "CoverNotActivated", "AllocationRootRequired", "KybAttestationMissing", "KybAttestationExpired", "EscrowTokenUnauthorized"],
+  "errors": ["InvalidState", "DraftExpired", "LockAfterDeliveryDeadline", "CoverNotActivated", "AllocationRootRequired", "KybAttestationMissing", "KybAttestationExpired", "EscrowTokenUnauthorized", "ReceiptRegistryBookingRequired"],
   "state_transition": { "from": "Draft", "to": "Locked" },
   "auth_requirement": "buyer"
 }
@@ -805,26 +812,7 @@ All six fields may be absent on input, which means single source and last price.
 
 *ReadyForDelivery → Delivered. Warehouse-operator-attested delivery confirmation. Applies the PRD §7 shortfall/grade adjustment schedule.*
 
-### 22. `confirm_delivery_with_evidence`
-
-```json
-{
-  "name": "confirm_delivery_with_evidence",
-  "args": [
-    { "name": "delivered_quantity", "type": "u32" },
-    { "name": "grade_index", "type": "u32" },
-    { "name": "evidence", "type": "DeliveryEvidence" }
-  ],
-  "returns": "Result<(), Error>",
-  "errors": ["InvalidState", "RemainderNotFunded", "DeliveryDeadlinePassed", "InvalidGradeIndex", "InvalidDeliveryEvidence"],
-  "state_transition": { "from": "ReadyForDelivery", "to": "Delivered" },
-  "auth_requirement": "warehouse_operator"
-}
-```
-
-*ReadyForDelivery → Delivered. `confirm_delivery` plus quality evidence (#411): `DeliveryEvidence { moisture_bp, aflatoxin_ppb, evidence_hash }`. `moisture_bp` must be at most 10 000, `aflatoxin_ppb` at most 1 000 000 000, and `evidence_hash` (SHA-256 of the lab sheet or other documents, kept off chain) must not be all zeros, or the call returns `InvalidDeliveryEvidence` before asking for auth. The evidence is stored once, returned as `delivery.evidence` by `get_commitment_view` (schema version 5) and carried in `delivery_confirmed`. The contract checks only that the readings are possible; `grade_index` stays the operator's attestation.*
-
-### 23. `settle`
+### 22. `settle`
 
 ```json
 {
@@ -839,7 +827,7 @@ All six fields may be absent on input, which means single source and last price.
 
 *Delivered → Settled. Splits the contract's remaining token balance between the cooperative and a shortfall refund to the buyer. Requires both advance tranches already resolved (claimed or expired). Oracle-configured commitments additionally require `resolve_fx_shortfall` to have run and any found shortfall to be funded. With a depeg circuit breaker agreed (#417), `settle` also reads the settlement token's price: off-peg with no hold yet returns `DepegDetected` (call `check_peg`), an unreadable feed returns the oracle error, an open hold returns `PegHoldActive`, and once the hold has run out with the token still off-peg the agreed loss-allocation rule moves part of the payout between the two legs (emitting `DepegLossAllocated`).*
 
-### 24. `resolve_fx_shortfall`
+### 23. `resolve_fx_shortfall`
 
 ```json
 {
@@ -857,7 +845,7 @@ All six fields may be absent on input, which means single source and last price.
 The branch-by-branch walkthrough and worked numbers are in
 [`fx.md`](./fx.md).
 
-### 25. `refresh_fx_quote_status`
+### 24. `refresh_fx_quote_status`
 
 ```json
 {
@@ -874,7 +862,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Informational only: no guard reads the flag, and `resolve_fx_shortfall` still checks staleness itself. Only legal in `Delivered` on an oracle-configured commitment whose FX step hasn't been resolved yet. Permissionless: it moves no funds, grants nothing and takes no outcome parameter.*
 
-### 26. `fund_fx_shortfall`
+### 25. `fund_fx_shortfall`
 
 ```json
 {
@@ -889,7 +877,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Buyer pays in the shortfall `resolve_fx_shortfall` computed. Buyer-gated, matching `fund_remainder`'s own reasoning. Deadline-inclusive, exactly like `fund_remainder`.*
 
-### 27. `expire_fx_shortfall_window`
+### 26. `expire_fx_shortfall_window`
 
 ```json
 {
@@ -904,7 +892,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *FX-shortfall buyer-default path: `fx_shortfall_deadline` has strictly passed with the top-up never funded. Sweeps whatever's currently escrowed to the cooperative and sets `Status::Defaulted` — the same status `expire_remainder_window`'s buyer-default already uses, by explicit product decision.*
 
-### 28. `cancel`
+### 27. `cancel`
 
 ```json
 {
@@ -919,7 +907,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Mutual cancellation — PRD §7: "Defined unwind: advance settled per agreed schedule, remaining escrow returned, no penalty, logged." Allowed from any pre-delivery state. Requires both buyer's and cooperative's auth in the same call.*
 
-### 29. `reassign_buyer`
+### 28. `reassign_buyer`
 
 ```json
 {
@@ -936,7 +924,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Buyer-position assignability (PRD §4.8): transfers `buyer` to `new_buyer`. Requires three signatures: current buyer, cooperative, and new buyer.*
 
-### 30. `reassign_operator`
+### 29. `reassign_operator`
 
 ```json
 {
@@ -953,7 +941,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Replaces `warehouse_operator` with `new_operator` before delivery. Requires three signatures: buyer, cooperative, and the new operator.*
 
-### 31. `flag_dispute`
+### 30. `flag_dispute`
 
 ```json
 {
@@ -972,7 +960,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Dispute flagging (PRD's must-have "dispute flagging with defined escalation"). Any one of the three named parties can freeze the commitment by moving it to `Status::Disputed`, optionally recording an application-defined `reason_code` and anchoring an initial 32-byte `evidence_hash` (#445).*
 
-### 32. `add_evidence`
+### 31. `add_evidence`
 
 ```json
 {
@@ -990,7 +978,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Anchors an additional 32-byte dispute evidence digest on chain while `Disputed` (#445). Callable by any named party (`buyer`, `cooperative`, or `warehouse_operator`), capped at `MAX_DISPUTE_EVIDENCE` digests per commitment. Emits `EvidenceAdded`.*
 
-### 33. `get_dispute_evidence`
+### 32. `get_dispute_evidence`
 
 ```json
 {
@@ -1005,7 +993,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view returning all anchored `DisputeEvidence` entries for this commitment (#445).*
 
-### 34. `resolve_dispute`
+### 33. `resolve_dispute`
 
 ```json
 {
@@ -1020,7 +1008,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Resolves a dispute by unanimous consent — all three named parties' auth. Restores `status` to exactly whatever it was the moment `flag_dispute` ran. If arbitration fees or an arbiter bond were escrowed, refunds fees to payers and returns the bond to the arbiter (#446). Deadline-free on purpose.*
 
-### 35. `resolve_dispute_split`
+### 34. `resolve_dispute_split`
 
 ```json
 {
@@ -1037,7 +1025,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Terminates a disputed commitment by dividing the remaining escrow balance by `cooperative_bps` (`floor(escrow * cooperative_bps / 10_000)` to cooperative, remainder to buyer) (#443). If arbitration fees or an arbiter bond were escrowed before early settlement, refunds fees to payers and returns the bond to the arbiter (#446). Requires buyer and cooperative auth.*
 
-### 36. `expire_dispute_window`
+### 35. `expire_dispute_window`
 
 ```json
 {
@@ -1052,7 +1040,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *The dispute-side escape hatch: permissionless, deadline-gated. Refuses with `ArbitrationActive` while an accepted arbiter holds an active bond; refunds any unaccepted arbitration fee funding before restoring the pre-dispute status and incrementing `dispute_count`.*
 
-### 37. `configure_arbitration`
+### 36. `configure_arbitration`
 
 ```json
 {
@@ -1069,7 +1057,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *One-time configuration of optional arbitration parameters (`arbiter`, `fee_amount`, `buyer_fee_bps`, `bond_amount`, `ruling_window_secs`) in `Draft` before `lock` (#446). Requires buyer and cooperative auth. Emits `ArbiterConfigured`.*
 
-### 38. `get_escalation_config`
+### 37. `get_escalation_config`
 
 ```json
 {
@@ -1084,7 +1072,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view returning the configured `ArbiterConfig`, if any (#446).*
 
-### 39. `get_arbitration_state`
+### 38. `get_arbitration_state`
 
 ```json
 {
@@ -1099,7 +1087,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view returning current arbitration phase, paid fee amounts, bond held, and ruling deadline (#446).*
 
-### 40. `fund_arbiter_fee`
+### 39. `fund_arbiter_fee`
 
 ```json
 {
@@ -1116,7 +1104,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Escrows `payer`'s agreed share of `ArbiterConfig::fee_amount` while `Disputed` (#446). Once both buyer and cooperative shares are satisfied, transitions arbitration phase to `FeeFunded`. Emits `ArbiterFeeFunded`.*
 
-### 41. `accept_arbitration`
+### 40. `accept_arbitration`
 
 ```json
 {
@@ -1131,7 +1119,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Configured arbiter accepts a fee-funded dispute, posts `bond_amount`, opens `ruling_deadline = now + ruling_window_secs`, and extends `dispute_deadline` to at least `ruling_deadline` (#446). Emits `ArbiterAccepted`.*
 
-### 42. `arbiter_rule_split`
+### 41. `arbiter_rule_split`
 
 ```json
 {
@@ -1148,7 +1136,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Configured arbiter issues a binding partial-split ruling within `ruling_deadline` (inclusive), receiving the escrowed fee plus their returned bond and splitting the remaining escrow balance by `cooperative_bps` (#443, #446).*
 
-### 43. `forfeit_arbiter_bond`
+### 42. `forfeit_arbiter_bond`
 
 ```json
 {
@@ -1163,7 +1151,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless no-show penalty callable strictly after `ruling_deadline`: refunds paid arbitration fees to buyer and cooperative, splits the forfeited arbiter bond 50/50 between buyer and cooperative (buyer receives the odd stroop), and clears arbitration state while keeping `Status::Disputed` (#446). Emits `ArbiterBondForfeited`.*
 
-### 44. `configure_yield`
+### 43. `configure_yield`
 
 ```json
 {
@@ -1180,7 +1168,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *One-time, `Draft`-only agreement of the optional yield strategy (#429): the lending-pool adapter `pool`, `max_utilisation_bps` (share of the deposit that may be supplied), the yield distribution policy `recipient` (`Buyer` / `Cooperative` / `Split(bps)`, #430) and the insolvency `loss_bearer` (`Buyer` / `Cooperative` / `ProRata`, #431). Requires buyer and cooperative auth. Off by default — without it nothing is ever supplied. Emits `YieldConfigured`. See `docs/yield-and-receivables.md`.*
 
-### 45. `get_yield_config`
+### 44. `get_yield_config`
 
 ```json
 {
@@ -1195,7 +1183,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view returning the agreed `YieldConfig`, if any (#429).*
 
-### 46. `get_yield_state`
+### 45. `get_yield_state`
 
 ```json
 {
@@ -1210,7 +1198,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view of the yield accounting: `principal_supplied`, `yield_held`, the `pending` withdrawal queue, and running `yield_distributed` / `loss_realized` totals (#429, #431).*
 
-### 47. `retry_withdrawal`
+### 46. `retry_withdrawal`
 
 ```json
 {
@@ -1225,7 +1213,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless retry of payouts queued because the pool could not return funds (#431). Not status-gated: works in every status, terminal included. On a terminal commitment it also unwinds what is left in the pool, writes an insolvency loss off the owed legs per the `LossBearer` (`YieldLossRealized`), pays pending entries oldest first (`Payout`), and distributes late yield (`YieldDistributed`).*
 
-### 48. `assign_receivable`
+### 47. `assign_receivable`
 
 ```json
 {
@@ -1243,7 +1231,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Assigns the cooperative's terminal payout to `lender` (#432), legal `Draft`..=`Delivered`. Requires cooperative and lender auth; the buyer is notified by the `ReceivableAssigned` event. Every later terminal payout to the cooperative (`coop_pay`, `spl_coop`, `exp_rem`, `exp_fx`) pays the lender first up to `amount_cap` in total (`ReceivablePaid`), the rest to the cooperative. Advance tranches are never assigned.*
 
-### 49. `revoke_receivable`
+### 48. `revoke_receivable`
 
 ```json
 {
@@ -1258,7 +1246,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Releases the receivable assignment, only with the lender's consent (#432): requires cooperative and lender auth, legal `Draft`..=`Delivered`. Emits `ReceivableRevoked`.*
 
-### 50. `get_receivable`
+### 49. `get_receivable`
 
 ```json
 {
@@ -1273,7 +1261,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view of the receivable assignment on record (`lender`, `amount_cap`, `paid`), if any (#432).*
 
-### 51. `get_status`
+### 50. `get_status`
 
 ```json
 {
@@ -1288,7 +1276,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view, callable by anyone.*
 
-### 52. `get_commitment`
+### 51. `get_commitment`
 
 ```json
 {
@@ -1305,7 +1293,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 53. `get_commitment_view`
+### 52. `get_commitment_view`
 
 ```json
 {
@@ -1322,7 +1310,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 54. `available_actions`
+### 53. `available_actions`
 
 ```json
 {
@@ -1339,7 +1327,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Every entry is produced by the same private guard predicate (`can_lock`, `can_claim_tranche`, `can_settle`, …) the real method calls, so the view cannot drift from the checks that actually authorize the call. `initialize` is deliberately excluded (there is no commitment to derive actions from before it runs — an empty list is returned), and the read-only getters/`oracle_rate` are excluded (they do not change state and are always callable). Oracle-backed actions are advertised purely from local state (a configured oracle and an unresolved FX step); quote freshness is an external read, so an advertised `resolve_fx_shortfall` can still return `Error::OracleStale` until the oracle publishes a fresh quote — the `fx_quote_stale` flag on `get_commitment` is the companion "waiting on a fresh quote" signal.*
 
-### 55. `claim_all_open_tranches`
+### 54. `claim_all_open_tranches`
 
 ```json
 {
@@ -1356,7 +1344,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 56. `get_metadata`
+### 55. `get_metadata`
 
 ```json
 {
@@ -1373,7 +1361,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 57. `get_price_index_config`
+### 56. `get_price_index_config`
 
 ```json
 {
@@ -1390,7 +1378,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 58. `get_price_index_base`
+### 57. `get_price_index_base`
 
 ```json
 {
@@ -1407,7 +1395,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 59. `initialize_rollover`
+### 58. `initialize_rollover`
 
 ```json
 {
@@ -1430,7 +1418,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Creates a new season's commitment in `Draft` linked to a settled predecessor escrow (#450). Verifies `previous_escrow` is in `Status::Settled` with matching `buyer` and `cooperative`, records `Commitment::previous_escrow`, requires both `buyer` and `cooperative` auth, and emits `EscrowRolledOver`.*
 
-### 60. `get_previous_escrow`
+### 59. `get_previous_escrow`
 
 ```json
 {
@@ -1445,7 +1433,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view returning `Commitment::previous_escrow` for walking multi-season rollover history (#450).*
 
-### 61. `configure_arbiter`
+### 60. `configure_arbiter`
 
 ```json
 {
@@ -1462,7 +1450,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Configures an optional arbiter and negotiation window (`negotiation_window_secs > 0`) once by mutual buyer + cooperative consent from any active pre-dispute status (`Draft` through `Delivered`) (#444).*
 
-### 62. `get_arbiter_config`
+### 61. `get_arbiter_config`
 
 ```json
 {
@@ -1477,7 +1465,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view returning the configured `ArbiterConfig`, if any (#444).*
 
-### 63. `flag_dispute_with_reason`
+### 62. `flag_dispute_with_reason`
 
 ```json
 {
@@ -1495,7 +1483,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Flags a dispute with an explicit `DisputeReason` (#449). Rejects `DisputeReason::Grade` with `GradeDisputeUseOperatorAppeals` per `docs/dispute-scope.md`. Records `DisputeContext` including `escalation_deadline` when an arbiter is configured.*
 
-### 64. `get_dispute_context`
+### 63. `get_dispute_context`
 
 ```json
 {
@@ -1510,7 +1498,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view returning the active dispute's `DisputeContext` (`reason`, `escalation_deadline`, `escalated`), or `None` when not disputed (#444, #449).*
 
-### 65. `escalate_dispute`
+### 64. `escalate_dispute`
 
 ```json
 {
@@ -1525,7 +1513,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless — marks an active dispute escalated once `now > escalation_deadline` and emits `DisputeEscalated` (#444). Party resolution via `resolve_dispute` remains allowed afterwards.*
 
-### 66. `arbiter_rule`
+### 65. `arbiter_rule`
 
 ```json
 {
@@ -1545,7 +1533,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 67. `expire_draft`
+### 66. `expire_draft`
 
 ```json
 {
@@ -1562,7 +1550,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 68. `expire_remainder_with_bounty`
+### 67. `expire_remainder_with_bounty`
 
 ```json
 {
@@ -1581,7 +1569,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 69. `expire_delivery_with_bounty`
+### 68. `expire_delivery_with_bounty`
 
 ```json
 {
@@ -1600,7 +1588,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 70. `fund_floor_topup`
+### 69. `fund_floor_topup`
 
 ```json
 {
@@ -1617,7 +1605,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 71. `expire_floor_topup_window`
+### 70. `expire_floor_topup_window`
 
 ```json
 {
@@ -1636,7 +1624,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 72. `expire_fx_shortfall_with_bounty`
+### 71. `expire_fx_shortfall_with_bounty`
 
 ```json
 {
@@ -1655,7 +1643,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 73. `cancel_with_unwind`
+### 72. `cancel_with_unwind`
 
 ```json
 {
@@ -1674,7 +1662,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 74. `get_unwind_terms`
+### 73. `get_unwind_terms`
 
 ```json
 {
@@ -1691,7 +1679,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 75. `get_receivable_view`
+### 74. `get_receivable_view`
 
 ```json
 {
@@ -1718,7 +1706,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 76. `set_buyer_approval`
+### 75. `set_buyer_approval`
 
 ```json
 {
@@ -1738,7 +1726,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 77. `is_buyer_approved`
+### 76. `is_buyer_approved`
 
 ```json
 {
@@ -1757,7 +1745,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 78. `transfer_buyer`
+### 77. `transfer_buyer`
 
 ```json
 {
@@ -1776,7 +1764,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 79. `set_cover`
+### 78. `set_cover`
 
 ```json
 {
@@ -1795,7 +1783,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 80. `get_cover`
+### 79. `get_cover`
 
 ```json
 {
@@ -1812,7 +1800,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ----
 
-### 81. `agree_fallback_rate`
+### 80. `agree_fallback_rate`
 
 ```json
 {
@@ -1832,7 +1820,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 82. `get_fx_health`
+### 81. `get_fx_health`
 
 ```json
 {
@@ -1849,7 +1837,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 83. `settle_with_options`
+### 82. `settle_with_options`
 
 ```json
 {
@@ -1869,7 +1857,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 84. `configure_arbiter_panel`
+### 83. `configure_arbiter_panel`
 
 ```json
 {
@@ -1888,7 +1876,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 85. `get_panel_config`
+### 84. `get_panel_config`
 
 ```json
 {
@@ -1905,7 +1893,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 86. `get_panel_state`
+### 85. `get_panel_state`
 
 ```json
 {
@@ -1922,7 +1910,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 87. `commit_panel_vote`
+### 86. `commit_panel_vote`
 
 ```json
 {
@@ -1942,7 +1930,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 88. `reveal_panel_vote`
+### 87. `reveal_panel_vote`
 
 ```json
 {
@@ -1963,7 +1951,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 89. `tally_panel`
+### 88. `tally_panel`
 
 ```json
 {
@@ -1980,7 +1968,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 90. `add_tranche`
+### 89. `add_tranche`
 
 ```json
 {
@@ -1998,7 +1986,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Adds a consented mid-season advance tranche (#440) while the commitment is active (`Locked` through `ReadyForDelivery`) and under `MAX_TRANCHES`. Requires both buyer and cooperative auth. Transfers `bps * total_amount / 10_000` from the buyer into escrow in the same call, opens the tranche's claim window immediately, and returns its 1-based index (3, 4, ...). Emits `TrancheAdded`.*
 
-### 91. `claim_advance`
+### 90. `claim_advance`
 
 ```json
 {
@@ -2015,7 +2003,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Cooperative claims any advance tranche by its 1-based index (1/2 fixed, 3+ added by `add_tranche`), within the inclusive deadline boundary. Requires cooperative auth.*
 
-### 92. `reclaim_advance`
+### 91. `reclaim_advance`
 
 ```json
 {
@@ -2032,7 +2020,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Buyer reclaims any advance tranche by its 1-based index after its claim window has passed unclaimed (strictly after the deadline). Requires buyer auth.*
 
-### 93. `configure_depeg_breaker`
+### 92. `configure_depeg_breaker`
 
 ```json
 {
@@ -2049,7 +2037,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *One-time, `Draft`-only agreement of the depeg circuit breaker (#417, PRD §16.3): the oracle feed for the settlement token (exactly one of `price_asset` / `stellar_asset`), `peg_price`, `depeg_threshold_bps` (`1..=10_000`), `max_hold_secs` (`1..=MAX_PEG_HOLD_SECS`) and the loss-allocation rule `buyer_loss_share_bps` (`0..=10_000`). Requires buyer and cooperative auth. Emits `DepegBreakerConfigured`. See `docs/fx.md` §"Depeg circuit breaker".*
 
-### 94. `get_depeg_config`
+### 93. `get_depeg_config`
 
 ```json
 {
@@ -2064,7 +2052,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Read-only view of the agreed depeg circuit breaker, if any (#417). No auth required.*
 
-### 95. `get_peg_hold`
+### 94. `get_peg_hold`
 
 ```json
 {
@@ -2079,7 +2067,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Read-only view of the commitment's peg hold, if `check_peg` ever opened one (#417): `started_at`, `expires_at`, the last off-peg `observed_price`, and whether it is still `active`. No auth required.*
 
-### 96. `check_peg`
+### 95. `check_peg`
 
 ```json
 {
@@ -2094,7 +2082,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless peg probe in `Delivered` (#417). With no hold yet, an off-peg — or unreadable — quote opens the commitment's one hold until `now + max_hold_secs` (`PegHoldEntered`); with a hold open, a fresh in-band quote closes it (`PegHoldRecovered`) and an off-peg one refreshes `observed_price`. The expiry never moves and no second hold is opened, so a depeg delays `settle` by at most `max_hold_secs`. Moves no funds.*
 
-### 97. `set_allocation_root`
+### 96. `set_allocation_root`
 
 ```json
 {
@@ -2111,7 +2099,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Commits the Merkle root over the member wallet list (Rung 2/3, #388/#389; leaf encoding in `docs/transparency-ladder.md` §5). Requires `set_allocation` first; `member_count` and `total_share_bps` are copied from the recorded allocation. `Draft` only, once, cooperative auth, and only on a commitment that agreed `MemberClaims` or `DirectByDefault` at `initialize` (#378). Emits `AllocationRootSet`.*
 
-### 98. `get_allocation_root`
+### 97. `get_allocation_root`
 
 ```json
 {
@@ -2126,7 +2114,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view of the committed `AllocationCommitment { root, member_count, total_share_bps }`, if any.*
 
-### 99. `get_member_pool`
+### 98. `get_member_pool`
 
 ```json
 {
@@ -2141,7 +2129,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view of the claimable member pool in Rungs 2/3: `remaining`, `claim_deadline`, `claimed_count`. Each advance claimed (#384) and `settle` pay into it. `None` until the first of those and after the sweep.*
 
-### 100. `has_claimed`
+### 99. `has_claimed`
 
 ```json
 {
@@ -2158,7 +2146,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — whether this member has been paid in full, by a claim made after the commitment ended or by `push_shares`. A claim of advance shares before then (#384) does not set it.*
 
-### 101. `get_member_entitlement`
+### 100. `get_member_entitlement`
 
 ```json
 {
@@ -2175,7 +2163,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — one member's entitlement computed live (#385): `share_bps`, `payout_rung`, `advance_received` (their share of the advances claimed so far), `projected_settlement_min`/`max` (what they are still owed on top: a range bounded by the grade schedule before delivery, exact once delivery is attested and every tranche resolved, `max` `None` while an unresolved FX rate decides it) and `claimed` (what the contract has paid them; 0 at Rung 1, where the cooperative pays off chain). Uses the contract's own payout arithmetic. Answers in every status.*
 
-### 102. `quote_share`
+### 101. `quote_share`
 
 ```json
 {
@@ -2192,7 +2180,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — what a member with `share_bps` is paid from the funded pool: `member_share(funded, share_bps, total_share_bps)`, floored (#377). `0` when no pool is funded.*
 
-### 103. `claim_share`
+### 102. `claim_share`
 
 ```json
 {
@@ -2212,7 +2200,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *A member pulls their share (Rung 2, and underneath Rung 3). Requires `wallet`'s auth — the wallet in the leaf. Rebuilds the leaf and walks the sorted-pair proof to the committed root. Pays the member's floored share of everything funded so far, less what they have already been paid: before the commitment ends that is their share of the advances (#384), refused with `NothingToClaim` when nothing is new; once it has ended, the rest, once, inside the claim window. A departed member is refused (`MemberAlreadyDeparted`, #381); under `RedistributeProRata` the share is divided by the remaining members' total. Emits `ShareClaimed` — the issue's `MemberShareClaimed` (#383).*
 
-### 104. `sweep_member_pool`
+### 103. `sweep_member_pool`
 
 ```json
 {
@@ -2227,7 +2215,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless, once the commitment has ended (settled, or cancelled, defaulted or forfeited after an advance funded the pool, #384) and the claim window has closed: pays everything still in the pool — unclaimed shares plus the rounding remainder — to the cooperative. Emits `AllocationRemainder` (#377) with the remainder part, then `MemberPoolSwept`.*
 
-### 105. `push_shares`
+### 104. `push_shares`
 
 ```json
 {
@@ -2244,7 +2232,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless Rung 3 push crank (#378): pays up to `MAX_PUSH_SHARES` (20) leaves, each given with its proof. A leaf is paid when its proof checks, it is unpaid, and its wallet is either the member's bound wallet (`SharePushed`) or the cooperative's own address — the fallback for a member with no wallet (`ShareToCooperative`). Anything else, including a failed transfer, is skipped and stays claimable. Returns how many were paid.*
 
-### 106. `bind_member_wallet`
+### 105. `bind_member_wallet`
 
 ```json
 {
@@ -2262,7 +2250,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Rung 3 push opt-in (#379). Requires both `wallet`'s and the cooperative's auth. Routes no money: `push_shares` only pays a leaf whose own wallet is the bound one. Re-binding needs both signatures again and `wallet_rebind_cooldown_secs`. Not this contract or the cooperative. `Draft` through `Settled`. Emits `MemberWalletBound`.*
 
-### 107. `get_member_wallet`
+### 106. `get_member_wallet`
 
 ```json
 {
@@ -2279,7 +2267,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — the member's bound `MemberWallet { wallet, bound_at }`, if any (#379).*
 
-### 108. `set_member_registry`
+### 107. `set_member_registry`
 
 ```json
 {
@@ -2296,7 +2284,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Agrees the cross-commitment member-uniqueness registry (#391). Requires buyer and cooperative auth; `Draft` only, once. With one configured, `set_allocation` registers every member and is refused (`MemberAlreadyCommitted`) if another live commitment counts one.*
 
-### 109. `get_member_registry`
+### 108. `get_member_registry`
 
 ```json
 {
@@ -2311,7 +2299,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — the configured member-uniqueness registry, if any (#391).*
 
-### 110. `consent_multi_commitment`
+### 109. `consent_multi_commitment`
 
 ```json
 {
@@ -2329,7 +2317,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Cooperative-gated half of the two-party override that lets one member be counted by this commitment and `other` at once (legitimate multi-crop membership, #391).*
 
-### 111. `release_members`
+### 110. `release_members`
 
 ```json
 {
@@ -2349,7 +2337,56 @@ The branch-by-branch walkthrough and worked numbers are in
 
 ---
 
-### 112. `amend_allocation`
+### 111. `initialize_managed`
+
+```json
+{
+  "name": "initialize_managed",
+  "args": [
+    { "name": "buyer", "type": "Address" },
+    { "name": "cooperative", "type": "Address" },
+    { "name": "warehouse_operator", "type": "Address" },
+    { "name": "token", "type": "Address" },
+    { "name": "terms", "type": "CommitmentTerms" },
+    { "name": "meta", "type": "CommitmentMeta" },
+    { "name": "oracle_config", "type": "Option<OracleConfig>" },
+    { "name": "price_index_config", "type": "Option<PriceIndexConfig>" },
+    { "name": "accounting_factory", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["AlreadyInitialized", "ZeroAmount", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "InvalidPriceIndexConfig", "InvalidCoopMargin"],
+  "state_transition": { "from": "Uninitialized", "to": "Draft" },
+  "auth_requirement": "buyer"
+}
+```
+
+*Factory-managed initialization stores the accounting factory so terminal transitions release live quantity and exposure reservations. Requires buyer auth.*
+
+### 112. `initialize_rollover_managed`
+
+```json
+{
+  "name": "initialize_rollover_managed",
+  "args": [
+    { "name": "previous_escrow", "type": "Address" },
+    { "name": "buyer", "type": "Address" },
+    { "name": "cooperative", "type": "Address" },
+    { "name": "warehouse_operator", "type": "Address" },
+    { "name": "token", "type": "Address" },
+    { "name": "terms", "type": "CommitmentTerms" },
+    { "name": "oracle_config", "type": "Option<OracleConfig>" },
+    { "name": "accounting_factory", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["AlreadyInitialized", "ZeroAmount", "AmountTooLarge", "InvalidBps", "InvalidWindow", "InvalidQuantity", "InvalidGradeSchedule", "GradeScheduleTooLong", "InvalidFloorPrice", "InvalidCallerBounty", "InvalidOracleConfig", "PredecessorNotSettled", "RolloverPartyMismatch"],
+  "state_transition": { "from": "Uninitialized", "to": "Draft" },
+  "auth_requirement": "buyer_and_cooperative"
+}
+```
+
+*Factory-managed rollover: like `initialize_rollover`, and also stores the accounting factory so a terminal transition releases the new season's live capacity reservation. Requires buyer and cooperative auth.*
+
+### 113. `amend_allocation`
 
 ```json
 {
@@ -2367,7 +2404,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Joint amendment of the recorded allocation (#380). Requires both the buyer's and the cooperative's auth. `Draft` through `Delivered` — never after settlement, never while `Disputed`. The total share must not change (`AllocationTotalChanged`); behind an allocation root a new `root` is required, and none may be given without one. With a member registry, dropped members are released and added ones registered. Refused once a member is marked departed, or once any member has claimed an advance share (`AmendmentAfterClaims`, #384). Returns the new version; emits `AllocationAmended`. See `docs/allocation-amendments.md`.*
 
-### 113. `get_allocation_version`
+### 114. `get_allocation_version`
 
 ```json
 {
@@ -2382,7 +2419,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view: `0` before `set_allocation`, `1` for the list it recorded, plus one per `amend_allocation` (#380).*
 
-### 114. `mark_member_departed`
+### 115. `mark_member_departed`
 
 ```json
 {
@@ -2401,7 +2438,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Records a departed or deceased member so their share follows the `departed_member_policy` agreed at `initialize` (#381). Requires the buyer's and the cooperative's auth, and — for a voluntary departure, given as `consent` — the auth of the wallet in the member's leaf, checked against the allocation root. `estate_wallet` is required under `ToEstate` and refused otherwise. Before settlement `settle` resolves the departure; after it, an unclaimed share is paid at once (`RedistributeProRata` is refused). At most `MAX_DEPARTED_MEMBERS` (20). `Draft` through `Settled`, never `Disputed`. Emits `MemberDeparted`, and `MemberShareRedirected` when it pays.*
 
-### 115. `get_departed_members`
+### 116. `get_departed_members`
 
 ```json
 {
@@ -2416,7 +2453,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view of the members marked departed (#381), in order, each with whether settlement has resolved it.*
 
-### 116. `sweep_unclaimed_member_shares`
+### 117. `sweep_unclaimed_member_shares`
 
 ```json
 {
@@ -2433,7 +2470,7 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *Permissionless, after the member claim window (#382): the first call pays the unclaimed pool to the cooperative exactly as `sweep_member_pool` does; every call then emits one `MemberShareSwept` per unclaimed member for the next `limit` members (at most `MAX_SWEEP_DISCLOSURES`, 20; `0` means that many), each member once. Returns the amount this call transferred.*
 
-### 117. `get_token_authorization`
+### 118. `get_token_authorization`
 
 ```json
 {
@@ -2448,14 +2485,95 @@ The branch-by-branch walkthrough and worked numbers are in
 
 *No auth required — read-only view of the escrow address's authorization state on its settlement token (#494): `TokenAuthorization { token, available, escrow_authorized }`. `available` is false for non-SAC tokens without `authorized`, in which case `escrow_authorized` is true by convention.*
 
+### 119. `set_receipt_registry`
+
+```json
+{
+  "name": "set_receipt_registry",
+  "args": [
+    { "name": "registry", "type": "Address" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["NotInitialized", "InvalidState", "ReceiptRegistryAlreadySet"],
+  "state_transition": null,
+  "auth_requirement": "buyer"
+}
+```
+
+*Buyer selects one immutable receipt registry in `Draft` (#412). Its capacity booking must cover the escrow's contracted quantity and season, and its lot pledges must cover that quantity before `lock` can move funds.*
+
+### 120. `get_receipt_registry`
+
+```json
+{
+  "name": "get_receipt_registry",
+  "args": [],
+  "returns": "Result<Option<Address>, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — the configured receipt registry, if any (#412).*
+
+### 121. `get_cooperative`
+
+```json
+{
+  "name": "get_cooperative",
+  "args": [],
+  "returns": "Result<Address, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — the cooperative named by this escrow. The receipt registry uses this to verify pledge authorization (#412).*
+
+### 122. `get_warehouse_operator`
+
+```json
+{
+  "name": "get_warehouse_operator",
+  "args": [],
+  "returns": "Result<Address, Error>",
+  "errors": ["NotInitialized"],
+  "state_transition": null,
+  "auth_requirement": "permissionless"
+}
+```
+
+*No auth required — the warehouse operator named by this escrow. The receipt registry uses this to verify booking and delivery authorization (#412).*
+
+### 123. `confirm_delivery_with_evidence`
+
+```json
+{
+  "name": "confirm_delivery_with_evidence",
+  "args": [
+    { "name": "delivered_quantity", "type": "u32" },
+    { "name": "grade_index", "type": "u32" },
+    { "name": "evidence", "type": "DeliveryEvidence" }
+  ],
+  "returns": "Result<(), Error>",
+  "errors": ["InvalidState", "RemainderNotFunded", "DeliveryDeadlinePassed", "InvalidGradeIndex", "InvalidDeliveryEvidence"],
+  "state_transition": { "from": "ReadyForDelivery", "to": "Delivered" },
+  "auth_requirement": "warehouse_operator"
+}
+```
+
+*ReadyForDelivery → Delivered. `confirm_delivery` plus quality evidence (#411): `DeliveryEvidence { moisture_bp, aflatoxin_ppb, evidence_hash }`. `moisture_bp` must be at most 10 000, `aflatoxin_ppb` at most 1 000 000 000, and `evidence_hash` (SHA-256 of the lab sheet or other documents, kept off chain) must not be all zeros, or the call returns `InvalidDeliveryEvidence` before asking for auth. The evidence is stored once, returned as `delivery.evidence` by `get_commitment_view` (schema version 5) and carried in `delivery_confirmed`. The contract checks only that the readings are possible; `grade_index` stays the operator's attestation.*
+
 ## Summary
 
-| Total Methods | 117 public methods |
+| Total Methods | 122 public methods |
 |---|---|
-| Auth-gated | 55 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
-| Permissionless | 62 methods are permissionless reads or state transitions that don't require auth |
-| State transitions | 32 methods declare a `state_transition`, 34 are read-only views |
-| Error variants | 144 distinct `Error` variants across all methods |
+| Auth-gated | 57 methods require explicit auth (buyer/cooperative/warehouse_operator/new buyer/new operator/flagger/arbiter/lender/member wallet) |
+| Permissionless | 65 methods are permissionless reads or state transitions that don't require auth |
+| State transitions | 33 methods declare a `state_transition`, 34 are read-only views |
+| Error variants | 145 distinct `Error` variants across all methods |
 
 *`.github/scripts/check_interface_spec.sh` (run in CI) fails if a `pub fn` in the `#[contractimpl]` block has no section here, a section names a method that doesn't exist, or the counts above stop matching the JSON blocks.*
 
