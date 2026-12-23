@@ -17,6 +17,33 @@ shape is a MINOR **BREAKING** bump**: renaming a field, reordering a `#[topic]`,
 moving a field between topic and data, or changing its type breaks decoders
 silently even though the event still decodes.
 
+## Factory deployment events
+
+The separate `harvestlock-factory` contract publishes one
+`commitment_deployed` event for each successful factory deployment:
+`deploy_and_initialize`, each entry in `deploy_programme`, and `rollover`.
+`rollover_into` links an escrow deployed separately, so it emits the distinct
+`escrow_rolled_over` event instead.
+
+| Topic | Value |
+|---|---|
+| 0 | `commitment_deployed` |
+| 1 | escrow address |
+| 2 | buyer address |
+| 3 | cooperative address |
+
+Its data map contains `warehouse_operator`, `token`, `terms_hash`, and
+`wasm_hash`. `terms_hash` is SHA-256 of the XDR-encoded `CommitmentTerms`
+`ScVal`; [the shared fixture](../contracts/escrow/tests/fixtures/xdr/commitment_terms_hash.txt)
+is verified by both Rust and TypeScript tests. The canonical event shape is
+pinned in [`contracts/factory/events.snapshot`](../contracts/factory/events.snapshot).
+
+Programme calls additionally emit `programme_deployed`, with `programme_id`
+and buyer as topics and the ordered escrow-address list in the data map.
+Capacity updates emit `cooperative_capacity_set` and `buyer_region_cap_set`.
+These are factory events, not escrow events; indexers should subscribe to the
+factory contract to discover deployments made through it.
+
 ## Encoding conventions
 
 Every Soroban contract event has:
@@ -75,6 +102,8 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `buyer_reassigned` | `AAAADwAAABBidXllcl9yZWFzc2lnbmVk` |
 | `buyer_approval_set` | `AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA==` |
 | `cover_set` | `AAAADwAAAAljb3Zlcl9zZXQAAAA=` |
+| `withholding_set` | `AAAADwAAAA93aXRoaG9sZGluZ19zZXQA` |
+| `tax_withheld` | `AAAADwAAAAx0YXhfd2l0aGhlbGQ=` |
 | `dispute_flagged` | `AAAADwAAAA9kaXNwdXRlX2ZsYWdnZWQA` |
 | `dispute_ended` | `AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA` |
 | `evidence_added` | `AAAADwAAAA5ldmlkZW5jZV9hZGRlZAAA` |
@@ -159,6 +188,8 @@ indexed topic you want to narrow.
 | `buyer_reassigned` | `reassign_buyer`, `transfer_buyer` | after the buyer address changes |
 | `buyer_approval_set` | `set_buyer_approval` | every time the cooperative approves an address or revokes it |
 | `cover_set` | `set_cover` | every time both parties attach or detach a parametric cover |
+| `withholding_set` | `set_withholding` | every time both parties agree or clear a withholding split (#490) |
+| `tax_withheld` | `settle`, `settle_with_options` | when a withholding split took part of the settlement payment (#490) |
 | `dispute_flagged` | `flag_dispute` | after entering `Disputed` |
 | `dispute_ended` | `resolve_dispute`, `expire_dispute_window`, `resolve_dispute_split`, `arbiter_rule_split` | after restoring pre-dispute status or settling into `SettledBySplit` |
 | `evidence_added` | `flag_dispute` (when `evidence_hash` is `Some`), `add_evidence` | after anchoring a 32-byte evidence digest |
@@ -169,7 +200,7 @@ indexed topic you want to narrow.
 | `arbiter_bond_forfeited` | `forfeit_arbiter_bond` | after a no-show arbiter's bond is forfeited and fees are refunded |
 | `fx_resolved` | `resolve_fx_shortfall` | once, after the oracle conversion is recorded |
 | `fx_quote_stale_changed` | `refresh_fx_quote_status` | only when the stale flag actually flips |
-| `delivery_confirmed` | `confirm_delivery` | after the operator's attestation |
+| `delivery_confirmed` | `confirm_delivery`, `confirm_delivery_with_evidence` | after the operator's attestation |
 | `allocation_recorded` | `set_allocation` | after the ledger is stored |
 | `allocation_root_set` | `set_allocation_root` | after the member wallet root is committed (#388) |
 | `member_pool_funded_event` | `settle` (Rungs 2/3) | when the members' part of the payment is held back as a claimable pool (#388, #378) |
@@ -336,6 +367,23 @@ shortfall refund).
   `cover_activated` and `cover_paid`.
 - RPC filter (all): `topics: [["AAAADwAAAAljb3Zlcl9zZXQAAAA="]]`
 
+### `withholding_set`
+
+- Topics: `[symbol("withholding_set")]`
+- Data: `{ withholding: Option<Withholding> }`, where `Withholding` is
+  `{ bps: u32, recipient: Address }` and `None` means cleared
+- Emitted by `set_withholding` in `Draft`. No funds move.
+- RPC filter (all): `topics: [["AAAADwAAAA93aXRoaG9sZGluZ19zZXQA"]]`
+
+### `tax_withheld`
+
+- Topics: `[symbol("tax_withheld"), recipient: Address @topic]`
+- Data: `{ bps: u32, gross: i128, withheld: i128, members_part: i128, cooperative_part: i128 }`
+- Emitted by `settle` and `settle_with_options` only when something was
+  withheld. `withheld + members_part + cooperative_part == gross`; see
+  [withholding.md](./withholding.md).
+- RPC filter (all): `topics: [["AAAADwAAAAx0YXhfd2l0aGhlbGQ="]]`
+
 ### `dispute_flagged`
 
 - Topics: `[symbol("dispute_flagged"), flagger: Address @topic]`
@@ -423,10 +471,19 @@ shortfall refund).
 ### `delivery_confirmed`
 
 - Topics: `[symbol("delivery_confirmed"), grade_index: u32 @topic]`
-- Data: `{ delivered_quantity: u32, settlement_bps: u32 }`
-- Emitted by `confirm_delivery`. These three values are the trust anchor for
-  every downstream payout calculation; per-member allocation hashes stay
-  off-chain (see `docs/allocation-salt-analysis.md`).
+- Data: `{ delivered_quantity: u32, settlement_bps: u32, evidence: Option<DeliveryEvidence> }`
+- Emitted by `confirm_delivery` and `confirm_delivery_with_evidence`. These
+  three values are the trust anchor for every downstream payout calculation;
+  per-member allocation hashes stay off-chain (see
+  `docs/allocation-salt-analysis.md`).
+- `evidence` (#411) is `None` after `confirm_delivery`, and the key is then
+  left out of the data map, as for any `None` field. After
+  `confirm_delivery_with_evidence` it is
+  `{ aflatoxin_ppb: u32, evidence_hash: BytesN<32>, moisture_bp: u32 }`: the
+  aflatoxin result in parts per billion, the SHA-256 of the lab sheet or other
+  documents kept off chain, and the moisture reading in basis points. Indexers
+  written before #411 that read the data map by key keep working; ones that
+  check the map's size must accept the third key.
 - RPC filter (all): `topics: [["AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA=="]]`
 
 ### `allocation_recorded`

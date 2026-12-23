@@ -17,7 +17,7 @@
 #
 # ## Pinned CLI version
 #
-# `stellar-cli 28.1.0` is what `docs/ts-bindings-comparison.md` §1 used to
+# `stellar-cli 30.0.1` is what `docs/ts-bindings-comparison.md` §1 uses to
 # produce the committed bindings, so it is the version this script expects
 # by default. A different CLI version can produce a different (though
 # usually compatible) emission; the point of the drift check is to catch
@@ -25,16 +25,12 @@
 # upgrade is being made, and update the pin in this script, the doc, and
 # the Reference section of the README in the same PR.
 #
-# ## Why this script and not a CI step
+# ## CI and local use
 #
-# `.github/PULL_REQUEST_TEMPLATE.md` says contributors do not change
-# workflows — CI is maintainer-managed, part of the protocol's safety
-# story. So this ships as a script + docs; a maintainer wires the
-# `--check` invocation into `.github/workflows/test.yml` in a separate
-# follow-up PR. The script's two modes are independently usable: a
-# contributor runs it to regenerate after touching a public contract
-# signature; the maintainer's eventual CI job runs `--check` to fail PRs
-# that forgot to.
+# `.github/workflows/test.yml` runs `--check` after building the WASM, so a
+# public signature change cannot merge without regenerated bindings. The
+# generation mode remains available for contributors to refresh the vendored
+# package locally.
 #
 # ## Dependencies
 #
@@ -71,7 +67,7 @@ modified.
 
 Environment:
   STELLAR_CLI_VERSION   Override the pinned stellar-cli version
-                        (default: 28.1.0).
+                        (default: 30.0.1).
 USAGE
 }
 
@@ -89,7 +85,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
-PINNED_CLI_VERSION="${STELLAR_CLI_VERSION:-28.1.0}"
+PINNED_CLI_VERSION="${STELLAR_CLI_VERSION:-30.0.1}"
 WASM_PATH="target/wasm32v1-none/release/harvestlock_escrow.wasm"
 COMMITTED_DIR="bindings/typescript"
 
@@ -140,6 +136,9 @@ stellar contract bindings typescript \
   --output-dir "$TMP_OUT" \
   --overwrite
 
+# Normalize trailing whitespace emitted on blank rustdoc lines by stellar-cli.
+sed -i 's/[[:blank:]]*$//' "$TMP_OUT/src/index.ts"
+
 # Pin the generating WASM's hash alongside the bindings themselves, so a
 # reader can tell at a glance which WASM the emitted spec came from
 # without having to re-run the build. This file is diffed by `--check`
@@ -147,6 +146,52 @@ stellar contract bindings typescript \
 # different WASM is caught by the same mechanism that catches signature
 # drift.
 echo "$WASM_HASH" > "$TMP_OUT/.wasm-sha256"
+
+# #482: the published package is `@agrisettle/harvestlock-sdk`, not the CLI's
+# default directory-named package. Re-apply the SDK metadata after generation
+# so `--check` compares the manifest the repo actually commits.
+python3 - "$TMP_OUT/package.json" <<'PYEOF'
+import json, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as fh:
+    pkg = json.load(fh)
+pkg.update({
+    "name": "@agrisettle/harvestlock-sdk",
+    "version": "0.1.0",
+    "description": "Typed TypeScript SDK and generated bindings for the HarvestLock escrow contract",
+    "license": "Apache-2.0",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Agrisettle/HarvestLock-Contracts.git",
+        "directory": "bindings/typescript",
+    },
+    "publishConfig": {"access": "public", "provenance": True},
+    "type": "module",
+    "main": "./dist/sdk.js",
+    "module": "./dist/sdk.js",
+    "types": "./dist/sdk.d.ts",
+    "exports": {
+        ".": {"types": "./dist/sdk.d.ts", "import": "./dist/sdk.js"},
+        "./bindings": {"types": "./dist/index.d.ts", "import": "./dist/index.js"},
+    },
+    "files": ["dist", "README.md"],
+})
+pkg.setdefault("scripts", {})
+pkg["scripts"]["build"] = "tsc"
+pkg["scripts"]["prepare"] = "npm run build"
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(pkg, fh, indent=2)
+    fh.write("\n")
+PYEOF
+
+# Hand-written SDK modules are preserved across regeneration and included in
+# the drift check's generated side so `--check` compares like with like.
+for f in src/auth.ts src/errors.ts src/view.ts src/sdk.ts; do
+  if [[ -f "$COMMITTED_DIR/$f" ]]; then
+    mkdir -p "$(dirname "$TMP_OUT/$f")"
+    cp "$COMMITTED_DIR/$f" "$TMP_OUT/$f"
+  fi
+done
 
 if [[ $CHECK_MODE -eq 1 ]]; then
   echo "==> drift check: $COMMITTED_DIR vs freshly generated"
@@ -162,6 +207,7 @@ if [[ $CHECK_MODE -eq 1 ]]; then
   if diff -r \
       --exclude=node_modules \
       --exclude=dist \
+      --exclude=receipt-registry \
       --exclude=.gitignore \
       --exclude=README.md \
       --exclude=test \
@@ -176,6 +222,7 @@ if [[ $CHECK_MODE -eq 1 ]]; then
     diff -r \
       --exclude=node_modules \
       --exclude=dist \
+      --exclude=receipt-registry \
       --exclude=.gitignore \
       --exclude=README.md \
       --exclude=test \
@@ -201,11 +248,27 @@ if [[ -f "$COMMITTED_DIR/.gitignore" ]]; then
   cp "$COMMITTED_DIR/.gitignore" "$SAVED_GITIGNORE"
 fi
 
+# Preserve the hand-written SDK modules (#482) too.
+SAVED_SDK=""
+if [[ -d "$COMMITTED_DIR/src" ]]; then
+  SAVED_SDK="$(mktemp -d)"
+  for f in auth.ts errors.ts view.ts sdk.ts; do
+    if [[ -f "$COMMITTED_DIR/src/$f" ]]; then
+      cp "$COMMITTED_DIR/src/$f" "$SAVED_SDK/$f"
+    fi
+  done
+fi
+
 # Preserve the hand-written cross-language XDR test (#268) too.
 SAVED_TEST=""
 if [[ -d "$COMMITTED_DIR/test" ]]; then
   SAVED_TEST="$(mktemp -d)"
   cp -R "$COMMITTED_DIR/test/." "$SAVED_TEST/"
+fi
+SAVED_RECEIPT_REGISTRY=""
+if [[ -d "$COMMITTED_DIR/receipt-registry" ]]; then
+  SAVED_RECEIPT_REGISTRY="$(mktemp -d)"
+  cp -R "$COMMITTED_DIR/receipt-registry/." "$SAVED_RECEIPT_REGISTRY/"
 fi
 rm -rf "$COMMITTED_DIR"
 mkdir -p "$COMMITTED_DIR"
@@ -223,10 +286,20 @@ if [[ -n "$SAVED_GITIGNORE" ]]; then
   rm -f "$SAVED_GITIGNORE"
 fi
 
+if [[ -n "$SAVED_SDK" ]]; then
+  mkdir -p "$COMMITTED_DIR/src"
+  cp -R "$SAVED_SDK/." "$COMMITTED_DIR/src/"
+  rm -rf "$SAVED_SDK"
+fi
 if [[ -n "$SAVED_TEST" ]]; then
   mkdir -p "$COMMITTED_DIR/test"
   cp -R "$SAVED_TEST/." "$COMMITTED_DIR/test/"
   rm -rf "$SAVED_TEST"
+fi
+if [[ -n "$SAVED_RECEIPT_REGISTRY" ]]; then
+  mkdir -p "$COMMITTED_DIR/receipt-registry"
+  cp -R "$SAVED_RECEIPT_REGISTRY/." "$COMMITTED_DIR/receipt-registry/"
+  rm -rf "$SAVED_RECEIPT_REGISTRY"
 fi
 echo "OK: $COMMITTED_DIR regenerated from WASM $WASM_HASH"
 echo "    Review the diff, then commit (the .wasm-sha256 file pins which WASM this came from)."

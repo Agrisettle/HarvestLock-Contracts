@@ -5858,6 +5858,7 @@ fn delivery_confirmed_event(
         grade_index,
         delivered_quantity,
         settlement_bps,
+        evidence: None,
     }
     .to_xdr(&s.env, &s.contract.address)
 }
@@ -7804,7 +7805,7 @@ fn metadata_is_set_at_initialize_exposed_in_view_and_event() {
     assert_eq!(s.contract.get_commitment().meta, expected);
     let view = s.contract.get_commitment_view();
     assert_eq!(view.meta, expected);
-    assert_eq!(view.schema_version, 6);
+    assert_eq!(view.schema_version, 7);
 }
 
 #[test]

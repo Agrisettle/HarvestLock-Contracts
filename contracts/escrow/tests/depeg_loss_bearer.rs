@@ -151,7 +151,10 @@ fn buyer_topup_window_funds_the_reference_asset_difference() {
     p.open_hold_and_expire();
     p.w.contract.check_peg();
 
-    let topup = p.w.contract.get_depeg_topup().expect("top-up window opened");
+    let topup =
+        p.w.contract
+            .get_depeg_topup()
+            .expect("top-up window opened");
     assert_eq!(
         topup,
         DepegTopUp {

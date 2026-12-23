@@ -46,6 +46,35 @@ jobs:
         working-directory: contracts/escrow
         run: cargo test --locked --verbose
 
+  receipt-registry:
+    name: receipt registry and escrow booking tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Test receipt registry and property model
+        run: cargo test --locked -p harvestlock-receipt-registry --verbose
+
+      - name: Test escrow booking enforcement
+        run: cargo test --locked -p harvestlock-escrow --test receipt_registry --verbose
+
   # Coverage gate (#478). Three things on top of the old "just print it" step:
   #   1. an absolute line-coverage floor (COVERAGE_MIN_LINES) that fails the run;
   #   2. a per-function machine-readable report uploaded as an artifact;
@@ -187,6 +216,24 @@ jobs:
         # bare directory makes some Node versions try to import it as a module
         # instead of discovering .ts test files inside it.
         run: node --test "tools/model-ts/test/**/*.ts"
+
+  # Event-sourcing projection (#487). Folds the golden fixtures that
+  # contracts/escrow/tests/projection_fixtures.rs generates from the real
+  # contract and requires the result to equal get_commitment_view(). No
+  # dependencies; Node's built-in TypeScript type-stripping, as above.
+  projection-ts:
+    name: "#487 event projection tests"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.x"
+
+      - name: Run the projection tests against the shared fixtures
+        run: node --test "packages/projection/test/**/*.ts"
 
   # Economic simulation (#477). Pure-stdlib Monte Carlo model of the deal
   # economics and its unit tests; no third-party dependencies.
@@ -446,7 +493,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config
 
       - name: Install Stellar CLI
-        run: cargo install --locked stellar-cli
+        run: cargo install --locked stellar-cli --version 30.0.1
 
       # --locked: same reasoning as the test job above -- the wasm must be
       # built from the same pinned dependency set the rest of CI uses.
@@ -479,6 +526,15 @@ jobs:
             exit 1
           fi
           echo "WASM build is reproducible (hash=$HASH_1)"
+
+      - name: Measure maximum safe factory programme size
+        run: cargo test --locked -p harvestlock-factory --features programme-budget-tests programme_ -- --nocapture
+
+      - name: Check escrow TypeScript bindings
+        run: scripts/gen-bindings.sh --check
+
+      - name: Check receipt registry TypeScript bindings
+        run: scripts/gen-receipt-registry-bindings.sh --check
 
   # Regression safety nets one layer up from `cargo test`: both guard a
   # class of problem no single hand-written test is positioned to catch

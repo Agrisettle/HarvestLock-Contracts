@@ -519,7 +519,6 @@ fn every_instant_around_the_claim_deadline_belongs_to_exactly_one_side() {
     }
 }
 
-
 // ---------- #416: bounded attestation window ----------
 //
 // `attestation_window_secs` is measured from `delivery_deadline`. Unset (0)

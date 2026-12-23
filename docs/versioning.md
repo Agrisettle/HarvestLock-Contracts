@@ -131,9 +131,12 @@ silently an ABI change for every indexer. `get_commitment_view` returns
   [commitment-schema-history.md](./commitment-schema-history.md) §15);
   version-3 fields keep their meanings. Version `5` is #381/#382: adds
   `terms.departed_member_policy` and `terms.member_claim_window_secs`;
-  version-4 fields keep their meanings. Version `6` is #416/#418: adds
-  `terms.attestation_window_secs` and `terms.depeg_loss_bearer`;
-  version-5 fields keep their meanings;
+  version-4 fields keep their meanings. Version `6` is #411: adds
+  `delivery.evidence` (`EvidenceRecord`), `NotRecorded` unless the
+  operator confirmed with `confirm_delivery_with_evidence`; version-5 fields
+  keep their meanings;
+  version `7` is #416/#418: adds `terms.attestation_window_secs` and
+  `terms.depeg_loss_bearer`; version-6 fields keep their meanings;
 - semantic sub-structs — `parties`, `terms`, `tranches`, `funding`,
   `delivery`, `fx`, `dispute` — instead of storage order;
 - a documented stability promise: fields are only added, removed, renamed, or
