@@ -80,6 +80,8 @@ fn escrow(w: &World) -> (Address, EscrowContractClient<'static>) {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &harvestlock_escrow::CommitmentMeta {
             crop: Symbol::new(&w.env, "MAIZE"),

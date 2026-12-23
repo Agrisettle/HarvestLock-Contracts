@@ -5,13 +5,13 @@
   "type": "module",
   "description": "Runnable example: collect multi-party Soroban auth for HarvestLock cancel",
   "scripts": {
-    "build:bindings": "npm --prefix bindings install && npm --prefix bindings run build",
-    "start": "npm run build:bindings && tsx cancel-multiparty.ts",
-    "typecheck": "npm run build:bindings && tsc --noEmit"
+    "start": "tsx cancel-multiparty.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^16.0.1",
-    "buffer": "6.0.3"
+    "buffer": "6.0.3",
+    "@agrisettle/harvestlock-sdk": "file:../../bindings/typescript"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

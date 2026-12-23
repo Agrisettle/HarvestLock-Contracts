@@ -318,6 +318,10 @@ struct Sample {
     write_entries: u64,
     read_bytes: u64,
     write_bytes: u64,
+    /// Estimated total fee in stroops from the SDK's mainnet fee snapshot.
+    /// Not part of `budget.snapshot` (whose six-metric format is fixed); it is
+    /// emitted for the cost-trend page (#480).
+    fee: i64,
 }
 
 impl Sample {
@@ -544,6 +548,8 @@ fn scene_with_policy(
         departed_member_policy,
         member_claim_window_secs: 0,
         kyb_attestor: None,
+        attestation_window_secs: 0,
+        depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
     };
     contract.initialize(
         &buyer,
@@ -601,6 +607,7 @@ impl Recorder {
                 write_entries: u64::from(used.write_entries),
                 read_bytes: u64::from(used.disk_read_bytes),
                 write_bytes: u64::from(used.write_bytes),
+                fee: scene.env.cost_estimate().fee().total,
             },
         ));
         out
@@ -624,6 +631,7 @@ impl Recorder {
                 write_entries: u64::from(used.write_entries),
                 read_bytes: u64::from(used.disk_read_bytes),
                 write_bytes: u64::from(used.write_bytes),
+                fee: scene.env.cost_estimate().fee().total,
             },
         ));
         // Lift the limit again for whatever setup follows in the same scene
@@ -682,6 +690,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -965,6 +975,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -1140,6 +1152,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -1204,6 +1218,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -1454,6 +1470,8 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
             member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(
@@ -1853,6 +1871,7 @@ fn comparison_names_the_method_that_moved_and_by_how_much() {
         write_entries: 1,
         read_bytes: 0,
         write_bytes: 100,
+        fee: 0,
     };
     let regressed = Sample { cpu: 1_100, ..base };
     let mut baseline = BTreeMap::new();
@@ -1931,6 +1950,29 @@ fn budget_baseline_covers_every_public_method() {
             "the baseline must keep its `{required}` coverage (#222)"
         );
     }
+}
+
+/// #480 — when CI sets `COST_TREND_JSON`, emit the measured samples (including
+/// the SDK's fee estimate) as JSON for `.github/scripts/cost_trend.py`. The
+/// normal test run does nothing and keeps the committed baseline check intact.
+#[test]
+fn emit_cost_trend_json_when_requested() {
+    let Ok(path) = std::env::var("COST_TREND_JSON") else {
+        return;
+    };
+    let samples = record_all();
+    let mut out = String::from("[");
+    for (i, (method, s)) in samples.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"method\":\"{method}\",\"cpu\":{},\"mem\":{},\"read_entries\":{},\"write_entries\":{},\"read_bytes\":{},\"write_bytes\":{},\"fee_stroops\":{}}}",
+            s.cpu, s.mem, s.read_entries, s.write_entries, s.read_bytes, s.write_bytes, s.fee
+        ));
+    }
+    out.push(']');
+    fs::write(&path, out).unwrap_or_else(|e| panic!("write {path}: {e}"));
 }
 
 /// The largest allocation `set_allocation` records: 200 members of 50 bps
