@@ -6,11 +6,15 @@ run on testnet. `contracts/escrow/tests/snapshot_replay.rs` parses the whole
 directory and replays each transcript against the current build.
 
 **Provenance rule, and the limit of it.** No transaction envelope XDR, auth
-entry XDR, or ledger export was ever captured for any of the ten deployments,
+entry XDR, or ledger export was captured for the early deployments (Deployments 1-10),
 and `HANDOFF.md` calls the instances "validation artifacts, not
-infrastructure". So these fixtures replay *recorded chain outcomes* — the
+infrastructure". So those fixtures replay *recorded chain outcomes* — the
 amounts and rejections HANDOFF.md states were read back off the ledger — not
-chain bytes. Each fixture must say which deployment it came from and how
+chain bytes. Starting with Deployment 13 (Issue #286), scripted end-to-end runs
+(`scripts/e2e.sh`) record full transaction hashes and return values into JSON transcripts
+(`transcripts/e2e-testnet-latest.json`), and the corresponding fixtures
+(`deployment-13-real-hashes-*.snap`) cite these verified real hashes in their
+provenance. Each fixture must say which deployment it came from and how
 faithful it is in its `provenance =` line; the loader rejects a fixture with no
 provenance, and `replay_all_recorded_snapshots` requires the string `HANDOFF.md`
 to appear in it. If real XDRs are ever captured, `Step`/`Snapshot` in
@@ -122,3 +126,24 @@ gate (error #12 `TrancheUnresolved`) instead of the status gate
    latter, annotate it with `known_divergence`, list it in
    `the_recorded_divergences_are_still_divergences`, and say what you found in
    the PR.
+
+## `allocation-merkle/` — allocation-tree golden fixtures (#376)
+
+Not deployment transcripts: these are written by the TypeScript member-claim
+example ([`examples/ts/member-claim/fixtures.ts`](../../../../examples/ts/member-claim/fixtures.ts),
+`node fixtures.ts`) and pin the allocation leaf and tree encoding
+([`transparency-ladder.md` §5](../../../../docs/transparency-ladder.md)) across
+languages. Each `members-N.json` (N = 1, 2, 3, 7, 200, 1000) holds a
+deterministic member list — every fourth wallet a contract (`C...`) — with each
+member's leaf, the root, and sorted-pair proofs for every member of the small
+trees and a spread of members of the large ones. Hashes are lowercase hex.
+
+- `examples/ts/member-claim/merkle.test.ts` fails if the TypeScript code no
+  longer reproduces them.
+- `contracts/escrow/tests/allocation_merkle_fixtures.rs` fails if the
+  contract's `allocation_leaf` / `allocation_node` /
+  `allocation_root_from_proof` reach a different leaf, root or proof, and pays
+  claims made with the TypeScript proofs against the 200-member root.
+
+`snapshot_replay.rs` reads only `*.snap` files, so this directory does not
+affect it.

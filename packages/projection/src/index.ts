@@ -1,142 +1,181 @@
 /**
- * packages/projection — reusable TypeScript library
+ * Rebuilds a HarvestLock commitment's event-derivable state from its event
+ * stream alone, with no chain reads (#487).
  *
- * Reduces contract events into CommitmentView-shaped state, versioned by
- * contract schema. Lets the API replace chain-read caches with projections
- * and lets any client verify state independently.
+ * The result has the shape of the matching part of the contract's
+ * `get_commitment_view()`, so an API can replace chain-read caches with a
+ * projection, and any client can check state independently. It is validated
+ * against shared golden fixtures that the Rust test
+ * `contracts/escrow/tests/projection_fixtures.rs` generates from the real
+ * contract: for every lifecycle fixture the projection equals the view.
  *
- * The reducer mirrors the Rust `event_sourcing.rs` test logic: it folds
- * accumulated contract events into an `IndexerView` and asserts that
- * event-derivable fields match `get_commitment()`.
+ * What events cannot carry is not guessed. Terms, deadlines and the other
+ * parties are set at `initialize` and never emitted (see the catalogue at the
+ * bottom of `tests/event_sourcing.rs`), so they are absent here; the buyer's
+ * initial address is the one value a caller supplies (`genesis`), because
+ * `buyer_reassigned` only reports changes.
+ *
+ * Versioned by contract schema: `CONTRACT_SCHEMA_VERSION` is the
+ * `COMMITMENT_VIEW_SCHEMA_VERSION` this reducer was written against. Pass the
+ * schema version of the deployment being read as `options.schemaVersion` and a
+ * mismatch throws instead of silently mis-folding a changed event shape.
  */
 
-export interface ProjectionState {
-  schemaVersion: number;
-  status: string | null;
-  advance1Claimed: boolean;
-  advance1Expired: boolean;
-  advance2Claimed: boolean;
-  advance2Expired: boolean;
-  remainderFunded: boolean;
-  deliveredQuantity: number | null;
-  gradeIndex: number | null;
-  settlementBps: number | null;
-  fxResolved: boolean;
-  fxShortfallFunded: boolean;
-  buyerReassigned: boolean;
-  memberCount: number | null;
-  totalShareBps: number | null;
-  allocationHistory: Array<[number, number, number]>;
-}
+/** `COMMITMENT_VIEW_SCHEMA_VERSION` in `contracts/escrow/src/lib.rs`. */
+export const CONTRACT_SCHEMA_VERSION = 7;
 
-export const SCHEMA_VERSION = 1;
+export type Status =
+  | "Draft"
+  | "Locked"
+  | "Advance1Released"
+  | "CheckpointPassed"
+  | "Advance2Released"
+  | "ReadyForDelivery"
+  | "Delivered"
+  | "Settled"
+  | "Cancelled"
+  | "Defaulted"
+  | "Forfeited"
+  | "Disputed"
+  | "SettledBySplit";
 
 /**
- * Minimal event shape as emitted by the contract.
+ * One contract event, decoded: `name` is the first topic, `topics` the rest,
+ * `data` the event's data map. Enum values are their variant name, `u64` and
+ * `i128` are decimal strings, `u32` is a number, addresses are strkeys. This
+ * is what `tools/event-timeline --json` and the fixtures produce.
  */
-export interface ContractEvent {
-  topics: string[];
-  data?: Record<string, unknown>;
+export interface DecodedEvent {
+  name: string;
+  topics: unknown[];
+  data: Record<string, unknown> | null;
 }
 
-/**
- * Reducer: fold a list of contract events into a ProjectionState.
- */
-export function reduceEvents(events: ContractEvent[]): ProjectionState {
-  const view: ProjectionState = {
-    schemaVersion: SCHEMA_VERSION,
-    status: null,
-    advance1Claimed: false,
-    advance1Expired: false,
-    advance2Claimed: false,
-    advance2Expired: false,
-    remainderFunded: false,
-    deliveredQuantity: null,
-    gradeIndex: null,
-    settlementBps: null,
-    fxResolved: false,
-    fxShortfallFunded: false,
-    buyerReassigned: false,
-    memberCount: null,
-    totalShareBps: null,
-    allocationHistory: [],
+export interface Genesis {
+  /** The buyer passed to `initialize`. */
+  buyer: string;
+}
+
+export interface Projection {
+  schema_version: number;
+  status: Status;
+  parties: { buyer: string };
+  tranches: {
+    advance1: { claimed: boolean; expired: boolean };
+    advance2: { claimed: boolean; expired: boolean };
   };
-
-  for (const ev of events) {
-    const topic = ev.topics[0];
-    switch (topic) {
-      case "status_changed":
-        if (ev.topics.length >= 3) {
-          view.status = ev.topics[2];
-        }
-        break;
-      case "tranche_claimed": {
-        const tranche = ev.topics[1];
-        if (tranche === "1") view.advance1Claimed = true;
-        else view.advance2Claimed = true;
-        break;
-      }
-      case "tranche_reclaimed": {
-        const tranche = ev.topics[1];
-        if (tranche === "1") view.advance1Expired = true;
-        else view.advance2Expired = true;
-        break;
-      }
-      case "remainder_funded":
-        view.remainderFunded = true;
-        break;
-      case "delivery_confirmed":
-        if (ev.topics.length >= 2) {
-          view.gradeIndex = Number(ev.topics[1]);
-        }
-        if (ev.data) {
-          if (ev.data.delivered_quantity !== undefined) {
-            view.deliveredQuantity = Number(ev.data.delivered_quantity);
-          }
-          if (ev.data.settlement_bps !== undefined) {
-            view.settlementBps = Number(ev.data.settlement_bps);
-          }
-        }
-        break;
-      case "fx_resolved":
-        view.fxResolved = true;
-        if (ev.data && ev.data.funded === true) {
-          view.fxShortfallFunded = true;
-        }
-        break;
-      case "allocation_recorded":
-        if (ev.data) {
-          const count = Number(ev.data.member_count ?? 0);
-          const share = Number(ev.data.total_share_bps ?? 0);
-          view.memberCount = count;
-          view.totalShareBps = share;
-          const version = Number(ev.data.version ?? 1);
-          view.allocationHistory.push([version, count, share]);
-        }
-        break;
-      case "buyer_reassigned":
-        view.buyerReassigned = true;
-        break;
-      default:
-        break;
-    }
-  }
-
-  return view;
+  funding: { remainder_funded: boolean };
+  delivery: { delivered_quantity: number; grade_index: number; settlement_bps: number };
+  fx: {
+    resolved: boolean;
+    adjusted_total: string;
+    shortfall_amount: string;
+    shortfall_funded: boolean;
+    shortfall_deadline: string;
+  };
 }
 
-/**
- * Verify that a projection matches a given on-chain view.
- * Returns true if all event-derivable fields match.
- */
-export function verifyProjection(
-  projected: ProjectionState,
-  onChain: Partial<ProjectionState>
-): boolean {
-  for (const key of Object.keys(onChain) as Array<keyof ProjectionState>) {
-    if (onChain[key] !== undefined && projected[key] !== onChain[key]) {
-      return false;
-    }
+export interface Options {
+  /** The deployment's `get_commitment_view().schema_version`, if known. */
+  schemaVersion?: number;
+}
+
+export function initial(genesis: Genesis): Projection {
+  return {
+    schema_version: CONTRACT_SCHEMA_VERSION,
+    status: "Draft",
+    parties: { buyer: genesis.buyer },
+    tranches: {
+      advance1: { claimed: false, expired: false },
+      advance2: { claimed: false, expired: false },
+    },
+    funding: { remainder_funded: false },
+    delivery: { delivered_quantity: 0, grade_index: 0, settlement_bps: 0 },
+    fx: {
+      resolved: false,
+      adjusted_total: "0",
+      shortfall_amount: "0",
+      shortfall_funded: false,
+      shortfall_deadline: "0",
+    },
+  };
+}
+
+function str(v: unknown, what: string): string {
+  if (typeof v !== "string") throw new TypeError(`${what}: expected a string, got ${typeof v}`);
+  return v;
+}
+
+function num(v: unknown, what: string): number {
+  if (typeof v !== "number") throw new TypeError(`${what}: expected a number, got ${typeof v}`);
+  return v;
+}
+
+function field(e: DecodedEvent, key: string): unknown {
+  if (e.data === null || !(key in e.data)) {
+    throw new TypeError(`${e.name}: missing data field ${key}`);
   }
-  return true;
+  return e.data[key];
+}
+
+/** Fold one event into the projection. Unknown events are ignored. */
+export function apply(state: Projection, e: DecodedEvent): Projection {
+  const next: Projection = structuredClone(state);
+  switch (e.name) {
+    case "status_changed":
+      next.status = str(e.topics[1], "status_changed.to") as Status;
+      break;
+    case "tranche_claimed":
+    case "tranche_reclaimed": {
+      const tranche = num(e.topics[0], `${e.name}.tranche`);
+      const key = e.name === "tranche_claimed" ? "claimed" : "expired";
+      if (tranche === 1) next.tranches.advance1[key] = true;
+      else if (tranche === 2) next.tranches.advance2[key] = true;
+      // Extra tranches (#440) are not part of the projected fields.
+      break;
+    }
+    case "remainder_funded":
+      next.funding.remainder_funded = true;
+      break;
+    case "delivery_confirmed":
+      next.delivery = {
+        grade_index: num(e.topics[0], "delivery_confirmed.grade_index"),
+        delivered_quantity: num(field(e, "delivered_quantity"), "delivered_quantity"),
+        settlement_bps: num(field(e, "settlement_bps"), "settlement_bps"),
+      };
+      break;
+    case "buyer_reassigned":
+      next.parties.buyer = str(e.topics[1], "buyer_reassigned.new_buyer");
+      break;
+    case "fx_resolved": {
+      const shortfall = str(field(e, "shortfall"), "fx_resolved.shortfall");
+      next.fx.resolved = true;
+      next.fx.adjusted_total = str(field(e, "fx_adjusted_total"), "fx_adjusted_total");
+      next.fx.shortfall_amount = shortfall;
+      next.fx.shortfall_deadline = str(field(e, "deadline"), "fx_resolved.deadline");
+      // The contract treats "nothing owed" as trivially funded (`resolve_fx_shortfall`).
+      next.fx.shortfall_funded = BigInt(shortfall) === 0n;
+      break;
+    }
+    case "fx_shortfall_funded":
+      next.fx.shortfall_funded = true;
+      break;
+    default:
+      break;
+  }
+  return next;
+}
+
+/** Rebuild a commitment's projected state from its events, oldest first. */
+export function project(
+  events: readonly DecodedEvent[],
+  genesis: Genesis,
+  options: Options = {},
+): Projection {
+  if (options.schemaVersion !== undefined && options.schemaVersion !== CONTRACT_SCHEMA_VERSION) {
+    throw new RangeError(
+      `projection is written for contract schema ${CONTRACT_SCHEMA_VERSION}, deployment reports ${options.schemaVersion}`,
+    );
+  }
+  return events.reduce(apply, initial(genesis));
 }

@@ -21,6 +21,200 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Quality evidence on delivery (#411)** — `confirm_delivery_with_evidence`
+does what `confirm_delivery` does and also commits a `DeliveryEvidence
+{ moisture_bp, aflatoxin_ppb, evidence_hash }`: the moisture reading in basis
+points (at most 10 000), the aflatoxin result in parts per billion (at most
+1 000 000 000) and the SHA-256 of the lab sheet (not all zeros). Out-of-bounds
+evidence returns the new `InvalidDeliveryEvidence` (151) before the operator's
+signature is asked for. The evidence is stored once, shown as
+`delivery.evidence` by `get_commitment_view` (schema 5 → 6), and carried in
+`delivery_confirmed`, whose data map gains `evidence` (left out of the map
+after a plain `confirm_delivery`). Settlement is unchanged.
+
+**Event-sourcing projection library (#487)** — `packages/projection` (`@harvestlock/projection`, zero dependencies) folds a commitment's decoded events into the event-derivable part of `get_commitment_view()` (status, buyer, tranche flags, remainder, delivery, FX), versioned by `COMMITMENT_VIEW_SCHEMA_VERSION`. Its golden fixtures are generated from the real contract by `contracts/escrow/tests/projection_fixtures.rs`, which fails if they drift, and the TypeScript tests require the projection to equal the view on every one. New CI job `projection-ts`. Tests and tooling only; no contract change.
+
+**Withholding-tax split on settlement payouts (#490, PRD §16.1)** — `set_withholding(Option<Withholding { bps, recipient }>)` (Draft only, buyer and cooperative auth) and `get_withholding`. At `settle`, `floor(payment × bps / 10_000)` is paid to the recipient before the member pool, the Rung 3 margin and any receivable lender are served from the rest, and `TaxWithheld` is published. Works with Rung 1–3 and receivable assignment; nothing changes for a commitment that never sets it. Adds `Error::InvalidWithholding = 152`, `PayoutParty::Withholding` and the events `withholding_set` and `tax_withheld` (an additive MINOR interface change). The rate is stored apart from `CommitmentTerms` so `initialize` keeps its shape. See [`docs/withholding.md`](./docs/withholding.md).
+
+**Bounded operator attestation window (#416)** — `CommitmentTerms` gains `attestation_window_secs` (`u64`, default `0`). `confirm_delivery` is accepted through `delivery_deadline + attestation_window_secs`; strictly after that cutoff it returns `DeliveryDeadlinePassed`, so only the non-delivery path (`reclaim_on_nondelivery` / `expire_delivery_window`) remains. `0` keeps the pre-#416 boundary at `delivery_deadline` itself. `extend_delivery_deadline` moves the cutoff with the deadline. Boundary tests at the exact window edge live in `contracts/escrow/tests/deadline_boundary.rs`; the griefing analysis, terminal-outcomes matrix and front-running write-up are updated. Interface change: new terms field.
+
+**Depeg loss bearer and buyer top-up window (#418)** — `CommitmentTerms` gains `depeg_loss_bearer: DepegLossBearer` (`Cooperative` — the default and #417 behaviour — `Buyer`, or `Split(bps)` where `bps` is the buyer's share, `0..=10_000`). When a peg hold expires off-peg, `settle` recomputes the cooperative's reference-asset entitlement and settles with the agreed bearer absorbing the difference; conservation of the remainder still holds. When the buyer's share exceeds the escrow balance, a buyer top-up window opens (`DepegTopUp` record, `get_depeg_topup`, buyer-auth `fund_depeg_topup` with inclusive `deadline = opened_at + remainder_window_secs`, and permissionless `expire_depeg_topup_window` after the deadline, which defaults the buyer). `settle` returns `DepegTopupUnfunded` until the top-up is funded; a fresh in-band quote clears it. `DepegConfig::buyer_loss_share_bps` is retained for ABI compatibility and ignored at settlement. New errors 149–153; new events `depeg_topup_required`, `depeg_topup_funded`; view schema 6 → 7. Worked examples in `docs/fx.md` are reproduced by `contracts/escrow/tests/depeg_loss_bearer.rs`. Interface change: new terms field, methods, events and additive errors.
+
+**KYB attestation at lock, issuer-freeze detection and registry TTL/cost tests (#491, #492, #493, #494)** — `CommitmentTerms` gains `kyb_attestor: Option<Address>`; when set, `lock`, `reassign_buyer` and `transfer_buyer` require a non-expired attestation for the incoming buyer (`KybAttestationMissing` = 145, `KybAttestationExpired` = 146), and `None` keeps the open lock. Value-moving paths check the escrow's and the payout recipient's authorization on a Stellar Asset Contract before paying, failing with `EscrowTokenUnauthorized` (147) or `RecipientTokenUnauthorized` (148) instead of a generic host error; `get_token_authorization` exposes the escrow's state. The factory's deployment index gets archival/restore and read-cost tests and its page cap is documented. Interface change: new field and view, additive errors.
+
+**Generated interface spec with a CI drift check (#488)** — `docs/interface-spec.json` (methods, argument and return types, events, errors, types) is now generated from the built WASM's contract spec by `.github/scripts/interface_spec.py`, which also rewrites the method index, event and error tables and each method block's `args`/`returns` in `docs/0002-interface-spec.md`. The `build-wasm` job fails on drift. First run corrected two hand-written entries that had drifted: `configure_arbiter`'s argument type and `get_escalation_config`'s return type (`EscalationConfig`, not `ArbiterConfig`). Documentation and CI only; no contract change.
+
+**The member lifecycle: joint amendments, departed members, the unclaimed
+share sweep and member-level events (#380–#383)** — builds on the member pool
+and per-member advances below; see [`docs/allocation-amendments.md`](./docs/allocation-amendments.md).
+`amend_allocation(members, root)` (#380) re-divides the allocation by buyer
+**and** cooperative consent, never changing the total share
+(`AllocationTotalChanged`), from `Draft` through `Delivered` but never while
+`Disputed`, after settlement, or once a member has claimed an advance share; behind a root it needs the new root, and with
+a registry it releases dropped members and registers new ones. Each amendment
+bumps `get_allocation_version` and emits `AllocationAmended`, so the history
+rebuilds from events alone. `CommitmentTerms` gains `departed_member_policy`
+(`ToCooperative` | `ToEstate` | `RedistributeProRata`) and
+`member_claim_window_secs` (`0` keeps `claim_window_secs`, at most 90 days),
+fixed at `initialize` (view schema 4 → 5). `mark_member_departed` (#381)
+needs buyer + cooperative auth, plus the member's own wallet when voluntary;
+`settle` resolves every departure deterministically under the policy, and a
+departure after settlement pays an unclaimed share at once
+(`RedistributeProRata` refused). `sweep_unclaimed_member_shares` (#382)
+sweeps the unclaimed pool to the cooperative after the member window and
+emits one `MemberShareSwept` per unclaimed member, paged behind a cursor.
+New events `AllocationAmended`, `MemberDeparted`, `MemberShareRedirected`,
+`MemberShareSwept` (#383) are pinned in `events.snapshot` and costed in
+`tests/event_cost.rs`. Errors `134`–`144` appended; budget baseline re-blessed
+(+1–2% CPU and +112 instance bytes on Rung 2/3 calls, from the two new
+`PayoutTerms` fields).
+
+**Advances paid per member, a live entitlement view, and payout property and
+limit tests (#384–#387)** — builds on Rungs 2 and 3 below. With an allocation
+root, claiming an advance tranche (`claim_advance_1`/`_2`, `claim_advance`,
+`claim_all_open_tranches`) now splits it like the settlement: the cooperative
+is paid its part and the members' part stays in the contract, announced by the
+new `member_advance_funded` event ahead of the unchanged `tranche_claimed`.
+The member pool is one running total, so a member's entitlement is their
+floored share of everything funded. `claim_share` works from the first advance
+on, paying what is new each time (`NothingToClaim` when nothing is), and the
+first claim after the commitment ends is final; `push_shares` pays only the
+rest. Tokens held for members are excluded from every principal formula, and a
+commitment that ends unsettled after an advance gives its members a full claim
+window from the end; `sweep_member_pool` works in any ended status. New view
+`get_member_entitlement(member_hash)` returns a member's share, advance
+received, projected range and what they have been paid, from the contract's
+own arithmetic, in every status (`MemberNotInAllocation` for an unknown
+member). `member_share` no longer overflows near `MAX_TOTAL_AMOUNT`. New
+errors 132–133. **Behaviour change at Rungs 2/3:** the cooperative's advance
+receipts shrink to its part, and every member's total grows by their share of
+the advances. Rung 1 is unchanged. New tests: `member_advances`,
+`member_entitlement`, the `member_payout_conservation` property test (fixed
+seed in CI, a nightly high-iteration run in `member-payouts-nightly.yml`) and
+`member_payout_limits`, which fails above 80% of any per-transaction limit.
+Details: [`docs/transparency-ladder.md`](./docs/transparency-ladder.md) §7a,
+[`docs/gas-costs.md`](./docs/gas-costs.md).
+
+**Transparency Ladder Rung 3, the rung as a term, and the rounding disclosure
+(#376–#379)** — builds on the Rung 2 pool below. `CommitmentTerms` gains
+`payout_rung` (`Transparent` | `MemberClaims` | `DirectByDefault`),
+`coop_margin_bps` (Rung 3 only, `0..=10_000`) and
+`wallet_rebind_cooldown_secs`, fixed at `initialize` and shown in
+`get_commitment_view` (schema 3 → 4). `set_allocation_root` now needs Rung 2
+or 3, and those rungs cannot `lock` without a root. In Rung 3 the cooperative
+keeps only its margin and the members split the rest by share; the new
+permissionless `push_shares` pays up to 20 leaves a call to members' bound
+wallets — or to the cooperative, with `share_to_cooperative`, for a member
+whose leaf names it — and skips anything else, which stays claimable.
+`bind_member_wallet` (wallet + cooperative signatures, re-binding cooldown)
+is the push opt-in and routes no money. `sweep_member_pool` now discloses the
+rounding remainder with `allocation_remainder`. New pure helpers
+`member_share` and `allocation_remainder`; new errors 118–123; golden
+fixtures shared by the TypeScript example and the Rust tests. Typed clients
+and Rust struct literals must add the three terms fields. Details:
+[`docs/transparency-ladder.md`](./docs/transparency-ladder.md) §14.
+
+**Transparency Ladder Rung 2: members claim their own shares (#388, #389)** —
+`set_allocation_root` lets the cooperative commit, in `Draft`, to a Merkle root
+over its member wallet list. With a root set, `settle` keeps the members' part
+of the cooperative's payment in the contract and each member pulls their share
+with `claim_share(member_hash, share_bps, wallet, proof)`, authorized by the
+wallet committed in the leaf. `sweep_member_pool` pays whatever nobody claimed
+to the cooperative once the claim window closes. New views
+`get_allocation_root`, `get_member_pool`, `has_claimed` and `quote_share`, new
+events `AllocationRootSet` / `MemberPoolFundedEvent` / `ShareClaimed` /
+`MemberPoolSwept`, and errors 112–117. **Off by default**: a commitment with no
+root settles exactly as before, which is Rung 1 and every commitment already on
+the network. Specified in
+[`docs/transparency-ladder.md`](./docs/transparency-ladder.md) and exercised
+from a wallet by [`examples/ts/member-claim`](./examples/ts/member-claim/README.md).
+Regenerate bindings.
+
+**Cross-contract member uniqueness (#391)** — a new
+`contracts/member-registry` contract maps a member's hashed reference to the
+one live commitment counting them, the check PRD §16.3 asks for. An escrow
+opts in with `set_member_registry` (`Draft`, buyer + cooperative consent); with
+one configured, `set_allocation` claims every member against it and returns
+`MemberAlreadyCommitted` (110) if another live commitment already counts one.
+`consent_multi_commitment` is half of a two-party override for legitimate
+multi-crop membership. The registry treats a slot held by a terminal commitment
+as free, so a missed release can never strand a member;
+`release_members(offset, limit)` reclaims the entries. Errors 108–111. Off by
+default. See
+[`allocation-salt-analysis.md`](./docs/allocation-salt-analysis.md#cross-commitment-stability--reviewed-for-the-uniqueness-registry-391)
+for why the salt must stay stable across commitments.
+
+**Factory deployment index (#390)** — `deploy_and_initialize`, `rollover` and
+`rollover_into` now index each commitment by buyer, cooperative and warehouse
+operator, readable with `commitments_by_buyer` / `_cooperative` / `_operator`
+(paged, capped at `MAX_INDEX_PAGE`) and `*_commitment_count`. The API is no
+longer the only index of what a party has committed to. Measured cost of the
+index is 224,434 CPU instructions and six ledger writes per deployment, recorded
+in [`docs/storage-ttl.md`](./docs/storage-ttl.md#factory-deployment-index-390)
+with its TTL strategy.
+
+
+**Second oracle source and time-weighted FX rate (#419, #420)** —
+`OracleConfig` gains six optional fields. `secondary_oracle` (with
+`max_divergence_bps` and an optional asset override) adds another SEP-40 source: the rate is the median of both, `OraclePricesDiverged` (106) while they
+differ by more than `max_divergence_bps`, and the surviving source's rate when
+one is stale or down. `twap_records` (up to 12) and `twap_window_secs` average recent prices, weighted by how long each held, with `OracleHistoryTooThin` (107)
+when too little of the window is covered. Both default to off, and configs
+encoded without the new keys still decode. Rust struct literals and typed
+clients must add the fields. Details:
+[`docs/0002-interface-spec.md`](./docs/0002-interface-spec.md#2-get_oracle_config).
+
+**Depeg circuit breaker and FX collar (#417, #421)** — new opt-in entry point
+`configure_depeg_breaker` (buyer + cooperative, `Draft` only), permissionless
+`check_peg`, and views `get_depeg_config`, `get_peg_hold`; `settle` now waits
+in a bounded peg hold while the settlement token is off its peg and applies
+the agreed loss-allocation rule if the hold runs out. `OracleConfig` gains
+`fx_floor` / `fx_cap`, and `resolve_fx_shortfall` converts at the collared
+rate. New error variants 90–94; new events `depeg_breaker_configured`,
+`peg_hold_entered`, `peg_hold_recovered`, `depeg_loss_allocated`;
+`fx_resolved` gains `raw_rate` (**BREAKING** event shape and `OracleConfig`
+shape, per docs/versioning.md §2). See `docs/fx.md`.
+
+**Yield property test (#437)**: `retry_withdrawal` on a terminal commitment
+now also runs when nothing is queued but the pool still holds yield that
+accrued after the supply. Before, a pool that paid back only the principal at
+the unwind left that yield stranded, and the call refused with
+`NoPendingWithdrawal`. Found by the new property test
+`tests/yield_principal_model.rs`. PATCH per docs/versioning.md §2.
+
+**Arbiter panel, `SettleAsAttested`, Blend adapter, drought-cover funding
+(#436, #438, #441, #442)** — new opt-in entry points `configure_arbiter_panel`,
+`commit_panel_vote`, `reveal_panel_vote`, `tally_panel` and views
+`get_panel_config`, `get_panel_state`; new events `panel_vote_committed`,
+`panel_vote_revealed`, `panel_ruled`; new `RulingOutcome::SettleAsAttested`,
+`AuthParty::PanelArbiter` and error variants 95–105. New crate
+`contracts/blend-adapter`. Behaviour changes to existing calls:
+
+- `arbiter_rule` now pays from the deal principal. Before, it paid out the raw
+  token balance: arbitration fees and bond held at the time went to the winner,
+  and principal supplied to a yield pool was stranded.
+- `configure_arbiter` refuses the buyer or cooperative as the arbiter;
+  `reassign_buyer`, `transfer_buyer` and `reassign_operator` refuse to make an
+  arbiter a party.
+- `get_receivable_view` reports the split a `SplitFunds` ruling paid, not the
+  attested amount.
+
+MINOR per docs/versioning.md §2. Design: `docs/dispute-scope.md` §5,
+`docs/blend-testnet-integration.md`, `docs/drought-cover-funding.md`.
+
+**Yield-bearing escrow and receivable financing (#429, #430, #431, #432)** —
+new opt-in entry points `configure_yield`, `retry_withdrawal`,
+`assign_receivable`, `revoke_receivable` and views `get_yield_config`,
+`get_yield_state`, `get_receivable`; new error variants 60–66; new events
+`yield_configured`, `yield_distributed`, `withdrawal_pending`,
+`yield_loss_realized`, `receivable_assigned`, `receivable_revoked`; new
+`AuthParty::CooperativeAndLender`. `claim_advance_*` / `reclaim_advance_*` now
+refuse `SettledBySplit` with `InvalidState` (before, they trapped at the token
+layer). Nothing changes for a commitment that uses neither feature. MINOR per
+docs/versioning.md §2 (additive). Design: `docs/yield-and-receivables.md`.
+**The release WASM (149,302 bytes) exceeds the 131,072-byte network
+contract-size cap**; see that doc's §8 before any deployment.
+
 Changes since Deployment 10, none of which uploaded a new WASM: auth-model
 scrutiny of the staged multi-party flow (#138–#141, which surfaced and fixed a
 real overlapping-role bug in `cancel`/`reassign_buyer`/`resolve_dispute`),
@@ -40,6 +234,32 @@ contract instance (and code) entry from `load`/`initialize` when its
 lifetime has decayed below half the network max, closing the gap where
 a dormant `Locked` escrow's own state could be archived while still
 needed (`docs/storage-ttl.md`; #98).
+
+`initialize` now bounds `total_amount` at `MAX_TOTAL_AMOUNT`
+(`i128::MAX / 10_000`) and rejects anything above it with the new
+`Error::AmountTooLarge` (#249). Previously it only rejected non-positive
+amounts, so it would accept a commitment whose `bps_amount` multiply
+(`total * bps`) overflows — with `overflow-checks = true` in the release
+profile that is a trap in `lock`, `claim_*`, `deposit_amount` or `settle`,
+three calls after the value was supplied. Every `bps_amount` call site is
+safe by construction once the bound holds; tests cover the bound itself,
+one stroop over it, and the multiply at the bound. An absurd total that
+could never have been locked is now refused at the call that took it.
+
+Two reference docs for operating across the ten live WASM builds:
+`docs/commitment-schema-history.md` (#248) records, per deployment, the
+`Commitment`/`OracleConfig`/`AllocationMember`/`Status`/`Error` shape,
+its ScMap key order and the functions that build added, cross-checked
+against `git log -p contracts/escrow/src/lib.rs`, and states which
+differences break a decoder built against the latest bindings;
+`docs/migration-runbook.md` (#250) covers what a new hash means for deals
+that are already open, the per-status cost of unwinding one with `cancel`,
+and the exact signing sequence for replacing it. Both are linked from
+`docs/versioning.md`. What a buyer's signature covers at the token-transfer
+level is now pinned too — `lock`, `fund_remainder` and `fund_fx_shortfall`
+assert their exact nested `transfer` amount and reject a `mock_auths` entry
+scoped to a different one (#253), with the amounts documented in
+`docs/authorization-matrix.md` §1.1.
 
 Security review of the permissionless tranche-opening calls, on the
 record (#2): `docs/permissionless-release-review.md` answers the open
@@ -72,6 +292,157 @@ against the RustSec advisory database on every push/PR (#58), and
 list in `deny.toml` (#59), whose first run surfaced and triaged
 `wasmparser`'s `Apache-2.0 WITH LLVM-exception`. Docs-only otherwise — no
 contract code changed.
+
+Oracle hardening, build metadata, and an interface guard (#244–#247). Not
+uploaded yet. Under docs/versioning.md §2 the next build is a **MINOR**:
+there is a new error code, and `initialize` now refuses inputs it used to
+accept.
+
+- **`initialize` validates `OracleConfig::denominated_amount` (#247).** A
+  value `<= 0` or `> MAX_DENOMINATED_AMOUNT` (`i128::MAX / 10_000`, the
+  largest value for which `bps_amount(_, 10_000)` can't overflow) is now
+  refused with the existing `InvalidOracleConfig`. Before this, a zero or
+  negative value was accepted, and after a full delivery `settle` would pay
+  the cooperative nothing and refund the buyer in full. An oversized value
+  would have trapped at settlement.
+- **New `Error::OracleUnavailable` (= 46, appended) (#245).**
+  `read_oracle_rate` and `resolve_fx_shortfall` now use the generated
+  `try_lastprice` / `try_decimals`. An oracle address with no contract
+  behind it, a callee that panics, or a reply that doesn't decode now
+  returns a contract error from `oracle_rate`, `resolve_fx_shortfall` and
+  `refresh_fx_quote_status` instead of aborting the invocation. This fixes
+  fault-injection finding F1. Budget exhaustion inside the oracle still
+  aborts, because the host gives the caller nothing to recover with; the
+  harness header in `tests/oracle_fault_injection.rs` documents this.
+- **Contract metadata embedded in the WASM (#246).** `contractmeta!` writes
+  `version` (`escrow-v` + the Cargo package version) and `repository` (the
+  workspace repository URL) into the `contractmetav0` section. Read them
+  with `stellar contract info meta --wasm …`. Neither value depends on the
+  build environment, so two clean builds still give the same hash.
+- **Exported-interface snapshot (#244).** New committed
+  `contracts/escrow/interface.snapshot`, plus
+  `.github/scripts/check_interface_snapshot.sh`. The script fails on any
+  change to the exported functions, events or types and prints a PATCH /
+  MINOR / MINOR **BREAKING** hint. Not yet wired into CI; that is a
+  maintainer step per the PR template.
+
+Four small Wave backlog items landed together — one test suite, two
+property/edge tests, and one script-and-vendor-tree chore. The
+non-standard SEP-41 token suite (#264,
+`contracts/escrow/tests/nonstandard_token.rs`) runs `lock`/`settle`/`cancel`
+against a fee-on-transfer token and a token that lies upward about its
+balance, pinning what the escrow actually does and extending threat-model
+entry 30 with the written-down "use a SAC" requirement. A new oracle-path
+test (#265) mirrors the existing non-oracle
+`severe_shortfall_does_not_claw_back_advances_already_claimed` on the
+`resolve_fx_shortfall` + `settle` path, where `fx_adjusted_total`
+collapses below the already-claimed advances. A property test (#267)
+proves that a dispute round-trip — `flag_dispute` followed by either
+`resolve_dispute` or `expire_dispute_window` — changes `Commitment` in
+exactly three fields (`status` restored, `dispute_pre_status` back to
+`Draft`, `dispute_deadline` back to 0) and moves no tokens, across every
+allowed pre-status, flagger and exit path (the `Commitment` struct gains
+a test-only `PartialEq`/`Eq`/`Debug` derive behind `cfg(test)` so the
+WASM pays nothing for it). The TypeScript bindings now live in-tree at
+[`bindings/typescript/`](./bindings/typescript/), produced from the
+WASM by [`scripts/gen-bindings.sh`](./scripts/gen-bindings.sh), with a
+`--check` drift mode a maintainer wires into CI separately per the PR
+template's "CI is maintainer-managed" note (#266). No contract code
+changed; no deployment entry until the next build goes to testnet.
+
+`initialize` now takes its eight agreed terms as one named
+`CommitmentTerms` struct (#270) — a **MINOR `**BREAKING**`** change per
+docs/versioning.md §2, because a caller written against the positional form
+must reshape one call. The parties and the optional `oracle_config` stay
+standalone arguments: an `Address` cannot be confused by position the way
+the numeric terms could. Eight positional parameters had become a real
+hazard — `advance1_bps`/`advance2_bps` are adjacent `u32`s and
+`claim_window_secs`/`remainder_window_secs`/`delivery_window_secs` are
+adjacent `u64`s, so a swap type-checked and silently produced a different
+deal. No validation, stored field or state transition changed: every
+existing rejection test still returns the same `Error` for the same input,
+only its call shape moved. `get_commitment_view`'s `terms` is now the same
+type, with `delivery_deadline` replaced by the agreed
+`delivery_window_secs`, so the view's `schema_version` moves to `2`
+(docs/versioning.md §2.1). Migration: reshape the call site, and where a
+view consumer read `terms.delivery_deadline`, compute
+`created_at + terms.delivery_window_secs`. Generated TypeScript bindings
+must be refreshed with `scripts/gen-bindings.sh`; the committed
+`examples/ts` snapshot predates the change and is not checked by CI.
+
+Three coverage issues landed with it. A differential proptest (#269) runs
+the same plan — random bps splits, claim windows, open times and attempt
+times — against tranche 1 (from `Locked`) and tranche 2 (from
+`CheckpointPassed`) and asserts identical rule-level observations: the
+deadline the open wrote, whether the attempt was accepted or which exact
+`Error` refused it, the claimed/expired flags, and that each transfer
+matches that tranche's own bps amount and pays the party the action names.
+`tests/window_overflow.rs` gains `resolve_fx_shortfall`'s
+`fx_shortfall_deadline = now + remainder_window_secs` as its fifth
+property, plus pinned `u64::MAX` boundary cases (#271), using the shared
+minimal mock Reflector now in `tests/common/mod.rs`; the paragraph that
+left that site out as out of scope is gone. And a `Draft`-stage
+reassignment test (#273) proves that swapping the buyer before `lock`
+charges the **new** buyer's wallet, leaves the outgoing buyer's balance
+untouched, refuses the outgoing buyer's signature for `lock`, and pays
+both refund paths (`cancel`, `reclaim_on_nondelivery`) to the new buyer.
+
+`get_receivable_view` (#433, additive) reports what the cooperative has already
+been paid and the least and most it can still receive, with the reasons the
+payment is uncertain, so a lender can price it. The bounds are the extremes
+over every terminal status still reachable: `min` is always zero before
+delivery is attested, and `max` is `None` while an unresolved FX rate decides
+the amount. While a dispute is open the range also covers every split
+`resolve_dispute_split` or the arbiter could make of the escrow. `assigned_to`
+is always `None` until #432 adds assignment.
+`tests/receivable.rs` drives each lifecycle stage to its worst and best real
+outcome and compares the balances with the bounds.
+
+The buyer position can be held and moved as a token (#434, additive). The
+cooperative approves addresses ahead of time with `set_buyer_approval`
+(event `buyer_approval_set`, view `is_buyer_approved`), and `transfer_buyer`
+moves the position to an approved one with the outgoing and incoming buyers'
+signatures only; anyone else is refused with `BuyerNotApproved`. The new
+`contracts/position` crate is a one-token contract per escrow whose owner is
+read from the escrow's `buyer`, so the two cannot disagree. `reassign_buyer`
+is unchanged.
+
+A commitment can carry parametric drought cover (#435, additive). The new
+`contracts/cover` crate is a pre-funded pool per escrow that pays the buyer
+and the cooperative, in an agreed split, when an index oracle reports a final
+season value at or below a threshold; `claim_cover` is permissionless. The
+escrow gains `set_cover` (both parties, `Draft` only, event `cover_set`) and
+`get_cover`. With a cover attached, `lock` also pays its premium from the
+buyer and fails with `CoverNotActivated` if it cannot come into force. Without
+one, nothing changes. Payouts and limits: `docs/parametric-cover.md`.
+
+### Added — commitment metadata, index-linked band, batch claims, sponsored claims (#455–#458)
+
+- **#456 — commitment metadata:** `initialize` takes a `CommitmentMeta`
+  (`crop`, `region`, `season`, `agreement_hash`) stored on `Commitment` and
+  exposed as top-level `meta` in `CommitmentView` (schema version `2` → `3`),
+  through the new `get_metadata` view, and in the new `commitment_created`
+  event. `initialize` now emits that event instead of emitting no event.
+- **#455 — index-linked settlement band:** `initialize` accepts an optional
+  `PriceIndexConfig` (`oracle_contract`, `price_asset`, `max_age_secs`,
+  `participation_bps`, `band_bps`), validated at creation and rejected with the
+  new `Error::InvalidPriceIndexConfig=49`. `lock` snapshots the index base
+  (`get_price_index_base` / `get_price_index_config` views); `settle` applies a
+  checked, band-clamped adjustment and falls back to the fixed price when the
+  index quote is stale or missing.
+- **#457 — `claim_all_open_tranches`:** cooperative-gated batch claim for every
+  open, unclaimed tranche, reusing the individual claim guards. Atomic: a bad
+  tranche reverts the batch.
+- **#458 — sponsored member claims:** `scripts/fee-bump-submit.mjs` allows
+  `claim_advance_2` and `claim_all_open_tranches`; `docs/trustline-prerequisites.md`
+  documents sponsored reserves, relayer fee-bumping, per-member abuse limits,
+  and the zero-XLM testnet transcript procedure. The claim methods require only
+  the cooperative's auth, never a sponsor's.
+
+The public interface grows from 36 to 40 methods. The `interface.snapshot`,
+TypeScript bindings and XDR fixtures still need regeneration with a fresh
+`stellar contract build` / `stellar contract bindings`; no live testnet
+transcript for #458 was captured in this environment.
 
 ## [Deployment 11] — 2026-10-20
 

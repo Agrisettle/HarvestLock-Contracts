@@ -43,11 +43,12 @@ late-delivery exception in §5.4).
   buyer**, and never claws back an advance the cooperative already
   claimed. The cooperative's forfeiture cost is therefore capped at
   "unpaid remainder plus the strike", not "everything".
-- **`Cancelled` and `Settled` carry no reputation consequence at all.**
-  Only a fresh transition into `Defaulted` (buyer) or `Forfeited`
-  (cooperative) is recorded. A party that stalls forever in a
-  non-terminal status has no reputation record, because there is no
-  transition to observe.
+- **`Cancelled`, `Settled`, and `SettledBySplit` carry no automatic
+  reputation penalty.** Only a fresh transition into `Defaulted` (buyer) or
+  `Forfeited` (cooperative) triggers a bar or strike. `SettledBySplit` is
+  logged as a neutral dispute-resolution audit event (see §6.4 and §7). A
+  party that stalls forever in a non-terminal status has no reputation record,
+  because there is no transition to observe.
 - **The off-chain consequences are wildly asymmetric**: first buyer
   default is an immediate permanent bar; a cooperative forfeiture is one
   of three strikes before a bar. Neither is enforced against the
@@ -84,19 +85,30 @@ Two conventions matter when reading the tables:
   paid advances. The contract's downside protection for the buyer is the
   *unpaid* remainder, never the paid advances.
 
-## 2. The four terminal statuses at a glance
+## 2. The five terminal statuses at a glance
 
 | Status | Reached by | Who can trigger it | Contract balance goes to | Already-claimed advances | Off-chain record |
 | --- | --- | --- | --- | --- | --- |
 | `Settled` | `Delivered` + both tranches resolved (+ FX resolved and funded if configured) | **Anyone** (`settle` is permissionless) | Split: cooperative gets `min(adjusted_total − claimed, balance)`, buyer gets the rest as a refund | Never clawed back | None |
-| `Defaulted` | `ReadyForDelivery` past `remainder_deadline` unfunded, **or** `Delivered` with an unfunded FX shortfall past `fx_shortfall_deadline` | **Anyone** (both `expire_*` are permissionless) | **100% to the cooperative** | Kept | Buyer: `buyer_default` → **immediate, permanent bar** |
-| `Forfeited` | Any state from `Locked` through `ReadyForDelivery`, past `delivery_deadline`, without `confirm_delivery` | **Buyer only** (`reclaim_on_nondelivery`) | **100% to the buyer** | Kept | Cooperative: `cooperative_forfeiture` → strike; **bar on the 3rd** |
-| `Cancelled` | Any state from `Draft` through `ReadyForDelivery` | Buyer **and** cooperative together | **100% to the buyer** | Kept | None |
+| `Defaulted` | `ReadyForDelivery` past `remainder_deadline` unfunded, `Delivered` with an unfunded FX shortfall past `fx_shortfall_deadline`, **or** `Delivered` with an unfunded floor-price top-up past `floor_topup_deadline` | **Anyone** (`expire_remainder_window`, `expire_fx_shortfall_window`, `expire_floor_topup_window`, and their `*_with_bounty` variants) | **100% to the cooperative** (minus optional `caller_bounty_bps` <= 100 bps to the caller when a bounty variant is invoked) | Kept | Buyer: `buyer_default` → **immediate, permanent bar** |
+| `Forfeited` | Any state from `Locked` through `ReadyForDelivery`, past `delivery_deadline`, without `confirm_delivery` (confirmation is rejected once `delivery_deadline + attestation_window_secs` has passed) | **Buyer** (`reclaim_on_nondelivery`), or **anyone** after the grace period (`expire_delivery_window` / `expire_delivery_with_bounty`) | **100% to the buyer** (minus optional `caller_bounty_bps` <= 100 bps on `expire_delivery_with_bounty`) | Kept | Cooperative: `cooperative_forfeiture` → strike; **bar on the 3rd** |
+| `Cancelled` | Any state from `Draft` through `ReadyForDelivery` (mutual), **or** `Draft` strictly past `draft_deadline` (permissionless) | Buyer **and** cooperative together (`cancel` / `cancel_with_unwind`), or **anyone** (`expire_draft` after `draft_deadline`) | **100% to the buyer** (`0` for `expire_draft`, since no funds were locked) | Kept (or governed by recorded `UnwindTerms` in `cancel_with_unwind`) | **None (no penalty)** |
+| `SettledBySplit` | `Disputed` via agreed split or arbiter ruling (#443, #446) | Buyer **and** cooperative (`resolve_dispute_split`) **or** configured arbiter within `ruling_deadline` (`arbiter_rule_split`) | Remaining escrow split: `coop = floor(escrow × cooperative_bps / 10_000)`, `buyer = escrow − coop` | Never clawed back | Neutral audit log (`dispute_split_settled`); **no automatic bar or strike** |
 
-`Settled`, `Defaulted`, `Forfeited`, and `Cancelled` are absorbing: no
-function accepts them as an input status, so nothing moves after one
-lands. `Disputed` is not terminal — it is a bounded pause, covered in
-[`dispute-scope.md`](./dispute-scope.md).
+When `CommitmentTerms::attestation_window_secs > 0` (#416), `confirm_delivery`
+remains legal through `delivery_deadline + attestation_window_secs`. During
+that window both `confirm_delivery` and `reclaim_on_nondelivery` are legal
+(`reclaim_on_nondelivery` still opens strictly after `delivery_deadline`);
+after the window lapses, `confirm_delivery` returns
+`DeliveryDeadlinePassed` and the non-delivery path is the only route left.
+With the default `0`, the two calls are strict complements at
+`delivery_deadline` itself.
+
+`Settled`, `Defaulted`, `Forfeited`, `Cancelled`, and `SettledBySplit` are
+absorbing: no function accepts them as an input status, so nothing moves
+after one lands. `Disputed` is not terminal — it is a bounded pause, covered
+in [`dispute-scope.md`](./dispute-scope.md) and
+[`arbitration-design.md`](./arbitration-design.md).
 
 ## 3. `Settled`
 
@@ -201,6 +213,67 @@ fund a 17 USDC shortfall before `settle` runs. If the buyer funds it, the
 cooperative receives the full fresh-rate value and the buyer's FX risk is
 realized as a cash cost. If the buyer does not, see §4.2.
 
+### 3.6 The member pool after `Settled`: departed members and unclaimed shares (#381, #382)
+
+In Rungs 2 and 3 (`MemberClaims`, `DirectByDefault`;
+[transparency-ladder.md](./transparency-ladder.md)) `settle` holds the
+members' part of the cooperative's payment as a claimable pool. Two terms
+fixed at `initialize` decide the branches that follow, so nobody can pick an
+outcome after learning who left or who never claimed
+([allocation-amendments.md](./allocation-amendments.md)).
+
+**A departed or deceased member** (`mark_member_departed`: buyer and
+cooperative auth, plus the member's own wallet when they leave voluntarily)
+is resolved under `departed_member_policy`:
+
+| Policy | The departed member's share goes to | The other members receive | Event |
+| --- | --- | --- | --- |
+| `ToCooperative` (default) | the cooperative, on top of its settlement payment | their own share | `member_share_redirected { recipient: cooperative }` |
+| `ToEstate` | the estate wallet named at marking | their own share | `member_share_redirected { recipient: estate }` |
+| `RedistributeProRata` | the remaining members | `floor(pool × share / remaining_bps)` | `member_share_redirected { recipient: this contract }` |
+
+Worked numbers (`tests/member_lifecycle.rs`), Rung 2: a deal of 1,000,003
+with two 15% advances and three members of 3,333 bps. Since #384 the
+advances fund the pool too: floor(150,000 × 9,999 / 10,000) = 149,985 from
+each advance plus floor(700,003 × 9,999 / 10,000) = 699,932 from `settle`,
+so the pool holds 999,902, and the cooperative keeps the unallocated 71 of
+the settlement. Each own share is floor(999,902 × 3,333 / 9,999) = 333,300.
+
+- `ToCooperative`, member 2 departed: the cooperative is paid 71 + 333,300
+  at settlement, members 1 and 3 claim 333,300 each, and the sweep pays the
+  cooperative the 2-unit rounding remainder. Had member 2 claimed their
+  49,995 share of the first advance before leaving, the cooperative would be
+  paid 333,300 − 49,995 instead.
+- `ToEstate`: the estate is paid 333,300 at settlement instead. An estate
+  that cannot receive does not block `settle`; its share stays in the pool
+  and is swept to the cooperative.
+- `RedistributeProRata`, members of 2,000 / 3,333 / 4,666 bps, the second
+  departed: the others receive floor(999,902 × 2,000 / 6,666) = 300,000 and
+  floor(999,902 × 4,666 / 6,666) = 699,901; the 1-unit remainder is swept to
+  the cooperative and disclosed by `allocation_remainder`. If every member
+  departed there is nobody to redistribute to: `settle` pays the cooperative
+  the whole settlement plus the 299,970 the advances put in the pool.
+
+A departure can be marked from `Draft` until the member claims, never while
+`Disputed`. Before `settle` it is resolved by `settle`; after it, an
+unclaimed share is paid at once under `ToCooperative`/`ToEstate`, while
+`RedistributeProRata` is refused (`RedistributionFixed`) because the others'
+shares are already fixed. A commitment that ends without settling leaves
+departures unresolved; their shares are swept to the cooperative. A bound Rung 3 wallet does not override the policy.
+
+**A member who never claims.** Claims are accepted while `now <=
+claim_deadline` (`settle` time plus `member_claim_window_secs`, or
+`claim_window_secs` when that is `0`). Strictly after it anyone may call
+`sweep_unclaimed_member_shares`, which pays every unclaimed share and the
+rounding remainder to the cooperative (the Rung 1 fallback) and emits
+`member_share_swept` once per unclaimed member, paged 20 at a time. A claim
+after the deadline, or after the sweep, fails with `ClaimWindowClosed`.
+
+**Conservation.** Whatever subset departs and claims, under every policy,
+member wallets, estates and the cooperative together receive exactly the
+whole deal — advances and settlement — and the escrow ends at zero (the `conservation` property
+test in `tests/member_lifecycle.rs`).
+
 ## 4. `Defaulted`
 
 `Defaulted` has two triggers, both deadline-based and both permissionless
@@ -275,7 +348,10 @@ Trigger: `reclaim_on_nondelivery`, called by the buyer, after
 `delivery_deadline`, from any of `Locked`, `Advance1Released`,
 `CheckpointPassed`, `Advance2Released`, or `ReadyForDelivery`. The whole
 contract balance goes to the buyer; claimed advances stay with the
-cooperative.
+cooperative. If the commitment agreed a positive `attestation_window_secs`
+(#416), the cooperative can still reach `Delivered` through
+`confirm_delivery` until `delivery_deadline + attestation_window_secs`;
+after that cutoff `confirm_delivery` returns `DeliveryDeadlinePassed`.
 
 ### 5.1 Full funding, then no delivery
 
@@ -312,28 +388,39 @@ recovers the full 350,000, the cooperative receives 0 — and still records
 a forfeiture strike when the buyer calls the function. **The status is a
 fault record, not a damages award.**
 
-### 5.4 The cooperative can still avoid this status after the deadline
+### 5.4 The cooperative's window to confirm delivery is bounded
 
-`confirm_delivery` has **no `delivery_deadline` guard**. It only checks
-`status == ReadyForDelivery`, `remainder_funded`, and a valid
-`grade_index`. `reclaim_on_nondelivery` checks only that the deadline has
-passed and the status is pre-delivery. After `delivery_deadline`, both
-calls are legal, and whichever lands first decides the outcome:
-`Forfeited` (cooperative keeps only claimed advances, strike) or
-`Delivered` → `Settled` (cooperative gets the remainder per
-`settlement_bps`). This is not a theoretical edge: it is a one-block
-race with the entire remaining escrow as the prize, and
-[`dispute-frontrunning.md`](./dispute-frontrunning.md) treats it as the
-headline finding of issue #117. `flag_dispute` can be used by the
-cooperative to block the buyer's `reclaim_on_nondelivery` for a full
-window while the operator's late attestation is arranged.
+`confirm_delivery` checks `status == ReadyForDelivery`,
+`remainder_funded`, a valid `grade_index`, and `now <=
+delivery_deadline + attestation_window_secs` (#199, #416). Strictly after
+that cutoff it returns `DeliveryDeadlinePassed`. `reclaim_on_nondelivery`
+requires `now > delivery_deadline` and a pre-delivery status.
+
+With the default `attestation_window_secs = 0`, the two calls are strict
+complements: at `now == delivery_deadline` only `confirm_delivery` is legal,
+and one second later only `reclaim_on_nondelivery` is legal. With a positive
+window, both calls are legal during the agreed window
+(`delivery_deadline < now <= delivery_deadline + attestation_window_secs`),
+and whichever lands first decides the outcome: `Forfeited` (cooperative
+keeps only claimed advances, strike) or `Delivered` → `Settled`
+(cooperative gets the remainder per `settlement_bps`). Once the window has
+lapsed, only the non-delivery path remains: an operator attestation is
+rejected and the buyer's forfeiture is exclusive. `flag_dispute` can still
+block `reclaim_on_nondelivery` for a full window while the operator's
+attestation is arranged, but after the attestation deadline that
+attestation will always be rejected.
 
 ## 6. `Cancelled`
 
-Trigger: `cancel`, requiring both the buyer and the cooperative in the
-same call, from `Draft` through `ReadyForDelivery`. The entire balance
-goes back to the buyer; claimed advances stay with the cooperative; no
-reputation event exists for this status.
+Triggers:
+
+- `cancel`, requiring both the buyer and the cooperative in the same call, from `Draft` through `ReadyForDelivery`. The entire balance goes back to the buyer; claimed advances stay with the cooperative; **no reputation penalty** exists for this status.
+- `cancel_with_unwind(unwind: UnwindTerms)` (#452), requiring both the buyer and the cooperative in the same call, from `Draft` through `ReadyForDelivery`. Same balance return and `Cancelled` terminal status as `cancel`, while recording on-chain (and emitting in `CancelledWithUnwind`) the PRD §7 unwind schedule for already-claimed advances:
+  - `UnwindTerms::Forgiven` — cooperative keeps claimed advances with no further obligation.
+  - `UnwindTerms::OffsetAgainstSuccessor(Address)` — claimed advances are credited against a named successor commitment contract.
+  - `UnwindTerms::RepaidByDate(u64)` — claimed advances are scheduled for off-chain repayment by a future Unix timestamp (`date > now`).
+  - **Reputation consequence: no penalty** to either the buyer or the cooperative (identical to `cancel`; `Cancelled` is excluded from `TERMINAL_STATUSES_WITH_CONSEQUENCES`).
+- `expire_draft()` (#454), permissionless, from `Draft` strictly after `draft_deadline` when `draft_expiry_secs > 0`. No funds were ever escrowed; any pre-lock allocation entry is removed from persistent storage; transitions `Draft -> Cancelled` with **no reputation penalty**.
 
 ### 6.1 At `ReadyForDelivery`, both advances claimed, remainder funded
 
@@ -362,6 +449,57 @@ available only while both parties still agree.
 Nothing was ever escrowed. The status changes, no tokens move, no
 reputation record. The only cost is gas.
 
+### 6.4 `SettledBySplit` — agreed or arbitrated partial split (#443)
+
+Triggers (both require `Status::Disputed` and `cooperative_bps <= 10_000`):
+
+- **`resolve_dispute_split(cooperative_bps)`** — buyer and cooperative
+  co-sign (`require_once_each`). If arbitration fees or an arbiter no-show
+  bond were escrowed before this early agreement, fees are refunded to the
+  payers and the bond is returned in full to the arbiter.
+- **`arbiter_rule_split(cooperative_bps)`** — configured arbiter signs while
+  `ArbitrationPhase::Accepted` and `now <= ruling_deadline`. The arbiter
+  receives `fee_amount + bond_held`, and the remaining escrow balance is
+  divided by `cooperative_bps`.
+
+Exact payout and rounding formula (on remaining **escrow balance** `E`,
+strictly excluding segregated arbitration fees and bonds):
+
+```
+escrow_balance     = max(contract_token_balance - arbitration_held, 0)
+cooperative_amount = floor(escrow_balance * cooperative_bps / 10_000)
+buyer_amount       = escrow_balance - cooperative_amount
+```
+
+- **Exact conservation:** `cooperative_amount + buyer_amount == escrow_balance`
+  for every balance and every `cooperative_bps ∈ [0, 10_000]`.
+- **Rounding dust:** any 1-stroop floor remainder goes deterministically to
+  the **buyer**, matching `settle` (e.g. `100,003` stroops at `3,333` bps pays
+  `33,330` to the cooperative and `66,673` to the buyer).
+- **Extremes:** `0` bps sends 100% of `escrow_balance` to the buyer; `10,000`
+  bps sends 100% to the cooperative. Already-claimed advances are never clawed
+  back.
+
+Example (baseline deal at `Delivered`, both advances claimed = `350,000`,
+remainder escrowed = `650,000`, agreed split `cooperative_bps = 4,000`):
+
+| Party | Receives | Net cash position |
+| --- | --- | --- |
+| Buyer | 390,000 split refund | paid 1,000,000, recovered 390,000 (net −610,000) |
+| Cooperative | 260,000 now + 350,000 already claimed | **610,000 total** |
+| Operator | 0 | unchanged |
+
+**Registry and reputation reporting:** `SettledBySplit` is intentionally
+**excluded** from `TERMINAL_STATUSES_WITH_CONSEQUENCES` (`Defaulted` /
+`Forfeited`) and triggers **no automatic bar or strike**. Penalizing partial
+splits would deter parties from reaching good-faith compromises after force
+majeure or partial quality issues. Instead, off-chain registries/indexers
+record `DisputeSplitSettled` (`outcome = Split | Arbitrated`,
+`cooperative_bps`, `cooperative_amount`, `buyer_amount`) as a neutral audit
+record for dispute-rate monitoring. Separately, if an arbiter fails to rule
+and `ArbiterBondForfeited` fires, the off-chain arbiter registry records a
+no-show incident against the arbiter's address.
+
 ## 7. Cross-reference: on-chain outcome vs. off-chain reputation
 
 `api/src/reputation.ts` applies consequences from exactly two statuses:
@@ -381,6 +519,7 @@ if (commitment.status === "Forfeited") await recordCooperativeForfeiture(commitm
 | `Defaulted` | `buyer_default` | `barred = TRUE`, `barred_reason = 'buyer_default'` | **First occurrence** |
 | `Forfeited` | `cooperative_forfeiture` | `strike_count += 1` | **3rd occurrence** (`cooperative_forfeiture_3x`) |
 | `Settled` | none | — | — |
+| `SettledBySplit` | neutral audit log (`dispute_split_settled`) | none (no automatic bar or strike) | — |
 | `Cancelled` | none | — | — |
 | `Disputed` | none | — | — |
 
@@ -389,6 +528,7 @@ The resulting matrix, per party:
 | Status | Buyer | Cooperative | Warehouse operator |
 | --- | --- | --- | --- |
 | `Settled` | Refund of unowed escrow; holds the crop; no standing change | Balance of the earned amount + kept advances; no standing change | Nothing on-chain, nothing off-chain |
+| `SettledBySplit` | Receives `escrow − floor(escrow × bps / 10_000)` (+ fee refund if early settlement); neutral audit log, no standing penalty | Receives `floor(escrow × bps / 10_000)` + kept advances (+ fee refund if early settlement); neutral audit log, no standing penalty | Nothing on-chain, nothing off-chain |
 | `Defaulted` | Loses all escrow still in the contract; **permanently barred on first observation** | Receives all escrow still in the contract; no standing change | Nothing; not even an event type exists |
 | `Forfeited` | Recovers all escrow still in the contract; no standing change | Keeps claimed advances; **+1 strike, barred at 3** | Nothing; not even an event type exists |
 | `Cancelled` | Recovers all escrow still in the contract; no standing change | Keeps claimed advances; no standing change | Nothing |
@@ -434,10 +574,15 @@ For every terminal status, ignoring gas and off-chain transfers:
   failure path. If the operator is to be paid, it is a separate transfer
   outside this contract, and it is not conditioned on anything the
   contract records.
-- **No status pays an address that is not one of the three named
-  parties.** Even the permissionless functions send funds only to
-  `cooperative` or `buyer`, never to `msg.sender`. A third-party caller
-  can choose *when* a sweep happens, but never *to whom*.
+- **Caller bounties are strictly bounded and opt-in (#453).** When `caller_bounty_bps == 0` (the default), no status pays any address other than `cooperative`, `buyer`, or (for arbitration fee/bond return when `ArbiterConfig` is set) `arbiter`. When a commitment opts into `caller_bounty_bps` (capped at `MAX_CALLER_BOUNTY_BPS = 100` bps = 1%), the `*_with_bounty` / `expire_floor_topup_window(Some(caller))` permissionless terminal expiry paths pay `floor(balance * caller_bounty_bps / 10_000)` to `caller` and `balance - bounty` to the beneficiary — preserving exact conservation (`bounty + beneficiary_payout == balance`, final contract balance `0`). Non-expiry paths (`settle`, `cancel`, `cancel_with_unwind`, `reclaim_on_nondelivery`) never pay a caller bounty. When arbitration is active, total balance conservation extends to `Δbuyer + Δcooperative + Δarbiter + Δcontract = 0` across every ruling, no-show forfeiture, and early-settlement combination (pinned in `contracts/escrow/tests/arbitration.rs`).
+- **Yield and receivables (#429–#432)** change who receives a leg, never
+  how big the principal legs are. With a yield strategy, conservation becomes
+  `principal in + yield in == payouts out (+ any realized pool loss)`, and each
+  terminal path additionally emits `yield_distributed`. A receivable
+  assignment splits a cooperative leg into a lender part and a cooperative part
+  of the same total. A pool that cannot pay leaves part of a leg queued as a
+  `PendingWithdrawal`, owed but not lost. See `docs/yield-and-receivables.md`
+  and `contracts/escrow/tests/yield_and_receivables.rs`.
 - **A tranche that is neither claimed nor expired blocks `settle`
   forever** (`TrancheUnresolved`) but does **not** block either default
   sweep or `reclaim_on_nondelivery`. That asymmetry is the reason several

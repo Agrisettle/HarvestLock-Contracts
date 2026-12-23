@@ -16,7 +16,9 @@ address identity decision in the contract is either delegated to the host
 (`require_auth`) or performed with `soroban_sdk::Address`'s `PartialEq`, which
 compares the underlying `ScAddress` value. `src/lib.rs` is `#![no_std]` and has
 no `String` in scope; it never calls `to_string`, `to_strkey`, `format!`,
-`from_str`, or any byte-level conversion on an `Address`.
+`from_str`, or any byte-level conversion on an `Address` to decide identity. The
+one byte-level use is `panel_commitment` (#442), which feeds two addresses' XDR
+into a SHA-256 preimage; see its row below.
 
 ## The audit
 
@@ -28,6 +30,8 @@ an address and a stored address — could be judged equal:
 | `initialize`, `lock`, `claim_tranche` (via `claim_advance_1`/`_2`), `reclaim_tranche`, `fund_remainder`, `reclaim_on_nondelivery`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `set_allocation`, `fund_fx_shortfall` | no comparison at all: `Address::require_auth()` hands the address to the host's auth layer, which matches the authorizing principal against the address value in the auth entry | type-safe, host-enforced |
 | `flag_dispute`'s `NotAParty` gate | `flagger != c.buyer && flagger != c.cooperative && flagger != c.warehouse_operator` | `Address: PartialEq` → host equality over the `ScAddress` value. Not string- or byte-based |
 | `require_once_each` (backs `cancel`, `reassign_buyer`, `resolve_dispute`) | `addresses[..i].iter().all(\|seen\| seen != addr)` | same `PartialEq`, through one layer of `&`; no coercion |
+| `is_arbiter`, `is_panel_arbiter`, the duplicate and party checks in `configure_arbiter_panel`, the ballot lookups in `commit_panel_vote`/`reveal_panel_vote` (#441, #442) | `==` / `Vec::contains` on `Address` | same `PartialEq` |
+| `panel_commitment` (#442) | the resulting hashes, never the addresses: XDR is the preimage that binds a vote to one escrow and one arbiter, and the arbiter is identified by `PartialEq` and `require_auth` first | not an identity check |
 | `settle`, `resolve_fx_shortfall`, all token transfers | addresses used only as keys/arguments (`token::Client::new(&env, &c.token)`, transfer `from`/`to`) | no equality comparison |
 | `get_commitment`, storage reads | `Address` fields round-tripped through `contracttype` as `ScVal::Address` | value preserved across the round trip (pinned by a test) |
 

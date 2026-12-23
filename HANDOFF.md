@@ -23,6 +23,16 @@ implementation surfaces things neither anticipated. When it drifts, trust
 this file for "what actually exists" and flag the drift rather than
 silently reconciling it.
 
+## Reflector feed selection (#427)
+
+Each commitment selects a symbol or a Stellar token address. The
+[interface guide](docs/0002-interface-spec.md#2-get_oracle_config) covers
+client migration and the delivery quote on replacement. The
+[offline example](examples/reflector-replay/EXAMPLE.md) calls the locally
+built escrow against both Testnet oracles at ledger 6,304,213. No deployment
+was made. Regenerate clients for the new contract only. Existing deployed
+contracts keep their original interface.
+
 ## Toolchain state (as of this session)
 
 - Rust `1.97.1`, target `wasm32v1-none` already installed (this is the
@@ -93,9 +103,31 @@ silently reconciling it.
 
 ## What's implemented
 
-One contract, `contracts/escrow`, crate name `harvestlock-escrow`. One
-`Commitment` per contract instance, matching PRD §4.8's "one instance per
-commitment."
+Two contracts are implemented: `contracts/escrow` (`harvestlock-escrow`),
+with one `Commitment` per instance as required by PRD §4.8, and the optional
+`contracts/receipt-registry` (`harvestlock-receipt-registry`) for warehouse
+capacity and lot reservations.
+
+### Receipt registry (#412–#415)
+
+The registry stores warehouse-published capacity by depot and season, lot
+quantities with evidence hashes, per-escrow bookings, and cooperative
+pledges. It rejects overbooking and double-pledging within the registry;
+splits can consume only unpledged quantity. When an escrow opts in during
+`Draft`, its `lock` verifies a matching booking and pledged quantity covering
+the contracted terms. Older escrows remain unaffected.
+
+Terminal resources are released explicitly through permissionless
+`release_terminal`, rather than calling back into the registry from escrow
+terminal methods. This avoids re-entry; delayed cleanup leaves capacity
+temporarily unavailable but cannot reopen a live commitment's reservation.
+Cross-system pledges, false operator attestations, and evidence retention are
+not defended; see [`docs/receipts-threat-model.md`](docs/receipts-threat-model.md).
+The property state machine is in
+[`contracts/receipt-registry/tests/state_machine_model.rs`](contracts/receipt-registry/tests/state_machine_model.rs).
+CI runs the receipt lifecycle against a local quickstart network and uploads
+the execution transcript; this checkout has no container runtime, so no
+local-network transcript has been generated here.
 
 The state machine, now with **two-phase funding** and the **buyer-default /
 seller-non-delivery forfeiture paths** — this was the top item in last
@@ -619,7 +651,52 @@ verified to leave every measured value byte-identical on the zero-argument
 path. **Worth reporting upstream** — it blocks the tool for any contract
 with a `u32`/`i32`/`u64` parameter, which is most of them.
 
-**All eleven deployments' instances are validation artifacts, not
+**Deployment 12** (this session, 23 Nov 2026, Issue #284) — WASM hash
+`c0e1146c70bf192b9ed5ed19290e70ae22c6bbc6c531a6f3853a2a69ce6845ca` (82,917 bytes
+optimized, 34 exported functions). Deployed instance
+`CAB6NIVIIGZ47WM3Y3DFMFJCDAXPRMWBTNJBL74JC2LMC4CDBPBR4TI2`. This deployment
+closed the trustline visibility gap identified in #284: prior live walkthroughs
+relied on the native XLM SAC, which hides the trustline requirement. Added
+`scripts/test-asset.sh` to issue a 7-decimal classic asset (`HLUSD:GDHWDMKSONZUJP74QOLDGLXCW2RJLEDNB6JJOHNOEFGZVZRTKYFSPOZH`),
+configure issuer flags (`AUTH_REVOCABLE`, `AUTH_CLAWBACK_ENABLED`), deploy its
+Soroban Asset Contract (SAC `CAFC34O2KANLBWHYIPDT6MHPOETAEM7VXYSLHASJRUHEWUDMHNJW6SDL`),
+establish trustlines for the buyer (`GDOIZBN5SS7QBB2AVJHYMVY47CJK63NB6NHIAN43EZYRU2DSCMI7LFKU`)
+and cooperative (`GD7MTFWUYJA3G7PTRRPH6PWHNEBUGBUFDZGWM2W4UXEQ75YQBNP7DSVI`),
+and mint 100,000,000 stroops to the buyer. Walked through live on testnet:
+instance initialized with the SAC as token, locked by buyer (35,000,000 stroop deposit
+transferred into escrow), tranche 1 released, and successfully claimed by cooperative
+(15,000,000 stroops transferred to cooperative), proving issued-asset settlement and
+trustline mechanics. Documented per-role trustline prerequisites in
+`docs/trustline-prerequisites.md`.
+
+**Deployment 13** (this session, 24 Nov 2026, Issue #286) — Scripted full lifecycle
+e2e verification on testnet with real transaction hashes recorded for every step
+across three distinct scenarios: happy path, buyer default (`expire_remainder_window`),
+and seller non-delivery (`reclaim_on_nondelivery`). Orchestrated via `scripts/e2e.sh`
+using `scripts/deploy.sh` and issued test asset `HLUSD` (`CAFC34O2KANLBWHYIPDT6MHPOETAEM7VXYSLHASJRUHEWUDMHNJW6SDL`)
+from `scripts/test-asset.sh`. Each call was submitted on testnet with retry resilience,
+asserting `get_status` and on-chain token balances after every step, producing complete
+structured JSON transcripts (`transcripts/e2e-testnet-latest.json` and timestamped run logs)
+and corresponding snapshot replay fixtures (`contracts/escrow/tests/fixtures/deployment-13-real-hashes-*.snap`).
+1. **Happy path** — Contract `CBF4LWV2NHI5I64OVKAVLEF6O3D2SEFV4NZ4MS74QQTUF2R5S7F4CI3N`.
+   Walked through `initialize` (tx `d1ab5438...`), `lock` (tx `9406d21a...`, 30,000,000 deposit),
+   `release_advance_1` (tx `1a93b653...`), `claim_advance_1` (tx `e2ebe205...`, 15,000,000 to coop),
+   `mark_checkpoint` (tx `73cd806a...`, by warehouse), `release_advance_2` (tx `a4959d69...`),
+   `claim_advance_2` (tx `6743d4ec...`, 15,000,000 to coop), `ready_for_delivery` (tx `2d19c474...`),
+   `fund_remainder` (tx `abf6f582...`, 70,000,000 from buyer), `confirm_delivery` (tx `bec984fa...`, full delivery),
+   and `settle` (tx `3263103d...`, remaining 70,000,000 to coop). Final status: `Settled`.
+2. **Buyer default** — Contract `CCCLSWRWCEYI27XZCOZXCRN4DQ7RJR666WU7GWELLQ5JUEPVWRRY2RWA`.
+   Walked through `initialize` (tx `33b96efc...`), `lock` (tx `e404a8b3...`, 30,000,000 deposit),
+   `release_advance_1` (tx `871881c0...`), `claim_advance_1` (tx `ebc1b9c2...`, 15,000,000 to coop),
+   `mark_checkpoint` (tx `f8e0b97f...`), `release_advance_2` (tx `e38df061...`), `ready_for_delivery`
+   (tx `c1cdb73a...`, opening remainder window). Waited out 60s remainder window, then executed
+   `expire_remainder_window` (tx `4bd99379...`), sweeping remaining deposit (15,000,000) to coop. Final status: `Defaulted`.
+3. **Seller non-delivery** — Contract `CDUSNWRP4VTFTIRU6RK3YOXBVUIFDAIK5CMJ42TCHQS4Z4PYEERLIJG7`.
+   Walked through `initialize` (tx `f8453055...`), `lock` (tx `c1705f7e...`, 30,000,000 deposit).
+   Waited out 60s delivery window, then executed `reclaim_on_nondelivery` (tx `eea43d19...`),
+   refunding full deposit (30,000,000) to buyer. Final status: `Forfeited`.
+
+**All thirteen deployments' instances are validation artifacts, not
 infrastructure.** Redeploy fresh for future testing; don't build anything
 that depends on any of these addresses continuing to exist or hold correct
 state.
@@ -968,7 +1045,222 @@ if it doesn't, trust the code and the test output over this file, and fix
 this file to match before doing anything else.
 
 ---
-*Last updated: 20 Nov 2026 — pinned the toolchain: new root
+*Last updated: 24 Nov 2026 — #222, offline per-method CPU/memory budget
+baseline. **No contract code changed.** New
+`contracts/escrow/tests/budget.rs` drives every one of the contract's **34
+exported methods** to a state where the call genuinely succeeds, resets
+`env.cost_estimate().budget()` immediately before the measured call so
+scenario setup cannot leak in, and records CPU instructions, peak memory
+bytes, read/write entry counts and read/write byte counts against the new
+committed `contracts/escrow/budget.snapshot`. Coverage includes the oracle
+paths (`oracle_rate`, `resolve_fx_shortfall`, `refresh_fx_quote_status`,
+`fund_fx_shortfall`, `expire_fx_shortfall_window`, plus
+`replace_oracle_config`; reads go to an in-process fixed-quote oracle) and the
+multi-party paths
+(`reassign_buyer`, `resolve_dispute`, `cancel`). Adding, removing or renaming
+a method fails the suite until the harness and baseline are updated.
+
+The tolerance is **1%**, not the issue's suggested 5%: native host metering
+is deterministic here (two `BLESS_BUDGET=1` runs produced a byte-identical
+snapshot), while the smallest meaningful regression — one extra read of the
+stored `Commitment` — adds ~11k instructions, i.e. only ~1.9% of the heaviest
+method. Verified rather than assumed: injecting exactly that extra read into
+`cancel` failed the suite with
+`cancel cpu: 574297 -> 584725 (+1.8%) exceeds 1%`, then the probe was reverted.
+The baseline was re-blessed on top of current `upstream/main`: `initialize`
+moved +1,295 CPU with the new `CommitmentTerms` argument shape, and methods
+that publish `StatusChanged` carry the upstream default `map` encoding (the
+`single-value` switch is still an open PR, #345). Neither is a behavior change
+from this work.
+Re-bless workflow, format and the native-vs-WASM caveat are documented in
+`docs/gas-costs.md`'s new "Offline regression baseline" section, with a
+cross-link from `docs/cost-estimation.md` §4. The suite disables Soroban's
+`test_snapshots/*.json` capture for its envs, so the baseline adds no
+footprint artifacts per run.
+
+Verified at this HEAD: `cargo fmt --check` clean; `cargo test --no-fail-fast`
+**331 passing, 0 failing, 3 ignored** (231 unit; 100 across the 15 integration
+targets, including this new budget suite's 3/3). The pre-existing
+`clippy::too_many_arguments` warnings on contract entry points are unchanged
+and still not CI-gated.
+
+*Last updated: 23 Nov 2026 — two-issue bundle (#220, #221): one event
+encoding change, and a new fuzz crate for the XDR boundary. **No workflow
+files touched** (maintainer policy), and the contract's storage
+`Commitment` struct and every entry point's behaviour are unchanged.*
+
+*Last updated: 24 Nov 2026 — four-issue bundle (#274, #275, #276, #277).
+**No workflow files touched** (maintainer policy). New terminal `Error`
+variant `LockAfterDeliveryDeadline = 47`, so `error_discriminants.snapshot`
+and `interface.snapshot` grew by one line each and the WASM needs a rebuild
+before the interface guard is re-run.*
+
+- **#277 — `lock` refuses once the delivery window has passed.** The window
+  is `created_at + delivery_window_secs`, anchored at `initialize`, and
+  `delivery_deadline`'s field doc now says so (and why it is not anchored at
+  `lock`: re-anchoring would let a buyer extend the cooperative's deadline
+  unilaterally). `can_lock` gained a `now` argument and the
+  `now > delivery_deadline` guard, `available_actions` advertises `lock`
+  with `ActionDeadline::Inclusive(delivery_deadline)` instead of `None`, and
+  the deadline second itself is still in time. Closes the
+  late-lock-then-`reclaim_on_nondelivery` sequence. Tests: the exact
+  boundary from both sides, and the sequence itself (three tests).
+- **#275 — a zero remainder is funded by `ready_for_delivery`.** With
+  `advance1_bps + advance2_bps == 10_000` the deposit is `total_amount`, so
+  the remainder is 0 and requiring `fund_remainder`
+  let a fully-prepaid buyer be `Defaulted` — and lose the deposit — for not
+  sending zero tokens. New private helper `remainder_amount`, used by
+  `ready_for_delivery` (auto-fund), `fund_remainder` (transfers it) and the
+  new test-build invariant "a zero remainder is never left unfunded while
+  its window is open". `expire_remainder_window` is now unreachable for that
+  shape (`RemainderAlreadyFunded`). Tests: the full lifecycle for the 10 000
+  bps case, the default path refusing after the window lapses, and the
+  9 999 bps near-miss that must still be funded by the buyer (three tests).
+- **#274 — one test harness.** `crate::testutils` (new
+  `contracts/escrow/src/testutils.rs`, declared
+  `#[cfg(any(test, feature = "testutils"))]`) now holds the windows, the
+  grade schedule, token minting, the clock helpers, `World`/`Setup` and the
+  drive helpers, with a `Terms` builder. `src/test.rs` does
+  `use crate::testutils::*` and `tests/common/mod.rs` is a re-export shim;
+  no test body changed. Integration suites link this crate without
+  `cfg(test)`, so `Cargo.toml` gained a *dev-only self-dependency*
+  (`harvestlock-escrow = { path = ".", features = ["testutils"] }`) — plain
+  `cargo test` needs no `--features` flag, and the release WASM is
+  unaffected. `Cargo.lock` gained exactly one line (the crate's own package
+  listing itself as a dependency) and `--locked` builds stay valid.
+- **#276 — downstream integration example.** `examples/escrow-reader/` is a
+  minimal contract that imports the escrow's built WASM with
+  `soroban_sdk::contractimport!` and reads `get_status`/`get_commitment`
+  across the boundary, plus a test that registers the escrow *from that
+  WASM*. Deliberately **not** a member of the root workspace: the import
+  needs the escrow artifact at compile time, which would otherwise break
+  `cargo llvm-cov --workspace` and `stellar contract build` on a clean
+  checkout. Its README and the root README's "Building and testing" section
+  document the supported pattern (WASM import, not the rlib) and the build
+  order: `stellar contract build --package harvestlock-escrow`, then
+  `cargo test --manifest-path examples/escrow-reader/Cargo.toml`. Measured
+  locally: the example's own WASM is 8,156 bytes and exports exactly the two
+  read functions — it does not embed the escrow.
+
+Verified in this session: `cargo check --tests --locked` and `cargo build
+--tests --locked` (every test target compiles and links against the new
+harness), `stellar contract build --locked` for the escrow and for the
+example, the example's test target type-checks, `check_error_discriminants.sh`,
+`check_auth_docs.sh`, `check_wasm_size.sh` (87,640 bytes, +5,073 against the
+stale 82,567 baseline, inside the 5,120 budget) and
+`check_interface_snapshot.sh`. Once the PR's CI ran, `cargo test --locked`
+was also run locally in full: **230 unit tests (229 passing, 1 ignored) and
+96 across `tests/` (94 passing, 2 ignored)**, all green — the warnings it
+prints (unused `Ledger`/`TrancheClaimed`/`TrancheReclaimed`/`TOTAL_AMOUNT`/
+`Error` imports in `event_sourcing`, `nonstandard_token` and
+`state_machine_model`) are pre-existing and CI does not run Clippy or
+`-D warnings`.
+
+**Also fixed here, inherited from `main`:** `main` at `25dffee` was red.
+`terminal_transition_exclusivity::fx_funding_and_expiry_are_exclusive` built
+its pre-state with `prefix_claims = false`, leaving a tranche open, and then
+called `resolve_fx_shortfall`, which shares `settle`'s `tranches_resolved`
+guard (`cannot_resolve_fx_shortfall_before_tranches_are_resolved` pins that
+guard deliberately — it needs final, settled figures). The call was
+correctly refused with `TrancheUnresolved`, so the pair was never
+comparable; `cargo test`, `code coverage`, the 28.0.0 SDK differential and
+the mutation job all failed on that one test. The pair's pre-state now
+always claims both advances (the `prefix_claims` axis still varies in the
+other pairs, where it is meaningful), and a third `#[should_panic]`
+invariant test (`save_rejects_a_zero_remainder_left_unfunded_with_its_window_open`)
+keeps #275's new invariant from being weakenable to a no-op — without it,
+mutating the guard to `remainder_deadline == 0` would let every lifecycle
+test pass and the mutation job would report a survivor.
+
+Prior entry: 23 Nov 2026 — issue #285: extracted duplicate `claimed_by_coop` and
+`reclaimed_by_buyer` calculations into private helpers on `EscrowContract`
+with unit test coverage for all four claimed/reclaimed combinations. Zero
+behaviour change across `settle` and `resolve_fx_shortfall`.
+Prior entry: 23 Nov 2026 — issue #284: added `scripts/test-asset.sh` and
+documented per-role trustline prerequisites in `docs/trustline-prerequisites.md`.
+Deployment 12: issued a 7-decimal classic asset (`HLUSD`), configured issuer
+flags (`AUTH_REVOCABLE`, `AUTH_CLAWBACK_ENABLED`), deployed its Soroban Asset Contract
+(SAC `CAFC34O2KANLBWHYIPDT6MHPOETAEM7VXYSLHASJRUHEWUDMHNJW6SDL`), added trustlines for
+buyer and cooperative, minted 100,000,000 stroops to buyer, and verified live on
+testnet through `initialize`, `lock`, `release_advance_1`, and `claim_advance_1`
+(cooperative balance: 15,000,000 stroops). Closes the trustline visibility gap
+from prior native-XLM-only walkthroughs.
+
+Prior entry: 21 Nov 2026 — four-issue bundle (#254, #256, #258, #259):
+one new contract read view, a real FX-decimals bug fix, rounding-dust tests,
+and a new WASM-capability guard. **No workflow files touched** (maintainer
+policy), and the contract's storage `Commitment` struct is unchanged.
+
+- **#254 — compiled-artifact import guard.** New standalone crate
+  `tools/wasm-imports` (deliberately outside the contract workspace, so it
+  cannot change what `stellar contract build` compiles) reads the release
+  WASM's import section with `wasmparser`, maps each short import name to its
+  Soroban host function using a vendored copy of `soroban-env-common` 29.0.1's
+  `env.json`, prints the list, and **fails** on denylisted capabilities
+  (`update_current_contract_wasm`,
+  `update_current_contract_executable_ref`, `upload_wasm`, `create_contract`,
+  `create_contract_with_constructor`, `create_asset_contract`,
+  `create_external_ref_contract`). The full list is committed as
+  `tools/wasm-imports/imports.snapshot` — currently 27 imports, all ordinary
+  Soroban surface (auth, instance storage/TTL, `call`, events, ledger facts,
+  value/collection helpers), with no upgrade/deploy import among them. A new
+  capability therefore shows up as a review diff even before it is
+  denylisted. Tests assemble WAT fixtures, including one importing `l6`
+  (`update_current_contract_wasm`) and one importing `l3` (`create_contract`),
+  and assert `check_denied` fails; another pins the bug found while building
+  the tool — the first map-shaped implementation kept only one import per
+  module, swallowing 19 of the real artifact's 27 imports. Docs:
+  `tools/wasm-imports/README.md` (usage, denylist, `env.json` refresh, limits)
+  and threat-model entry 26 now cites it as the artifact-level guard. CI
+  wiring is documented in the README but deliberately **not** applied to
+  `.github/workflows/test.yml`; maintainers own that change.
+- **#256 — versioned read view.** New `get_commitment_view()` returns
+  `CommitmentView` with `schema_version = 1`
+  (`COMMITMENT_VIEW_SCHEMA_VERSION`), `status`/`created_at` at the top level,
+  and semantic groups `parties`, `terms`, `tranches` (per-tranche deadline /
+  claimed / expired), `funding`, `delivery`, `fx` (including `configured`, so
+  "no oracle" is distinguishable from "resolved to zero"), and `dispute`. It
+  is a total projection of all 33 `Commitment` fields; `get_commitment` is
+  kept unchanged for backward compatibility. Added a `docs/versioning.md`
+  §2.1 stability promise (view-shape changes bump the version; storage-only
+  changes do not), updated `docs/0002-interface-spec.md` (29 → 30 methods,
+  18 → 19 permissionless, 7 → 8 reads) and `docs/authorization-matrix.md`
+  (30 → 31 public functions, 5 → 6 views). Measured on the test host:
+  `get_commitment` 218,476 CPU instructions vs `get_commitment_view` 223,471
+  (~2.3% more, same single storage read); a test pins that the view does not
+  start re-reading storage. New tests: all-field mapping, oracle-unconfigured
+  reporting, pre-initialize `NotInitialized`, and the cost bound.
+- **#258 — settlement-token decimals.** `resolve_fx_shortfall` now reads
+  `token.decimals()` and rescales the 7-decimal FX result into the token's own
+  units instead of assuming the token is 7-decimal like native XLM/USDC. The
+  fix was explicit scaling rather than rejecting non-7-decimal tokens in
+  `initialize`, because a real pilot would settle in 6-decimal USDC; no new
+  `Error` variant, so the discriminant snapshot is unchanged. Regression test
+  uses a 6-decimal SEP-41 mock token and asserts `fx_adjusted_total = 700_000`
+  where the old formula would produce `7_000_000`; it also follows the money
+  through `settle`. `OracleConfig`/`resolve_fx_shortfall` doc comments and
+  `docs/reflector-decimals-assumption.md` §5 record the choice and the
+  remaining token-provider trust assumption.
+- **#259 — rounding dust.** New `contracts/escrow/tests/rounding_dust.rs`
+  (7 tests) uses `total_amount = 199`, `advance1_bps = advance2_bps = 1_500`:
+  the deposit floors to 59 while the tranches pay 29 + 29, leaving exactly one
+  unit in the contract. The suite follows that unit through `cancel` (buyer),
+  `expire_remainder_window` (cooperative), `reclaim_on_nondelivery` (buyer),
+  full `settle` (cooperative, because the obligation still exceeds the
+  balance), partial `settle` (buyer), and `expire_fx_shortfall_window`
+  (cooperative). `deposit_amount`'s doc comment now names the recipient on
+  every terminal path.
+
+Verified: `cargo fmt --check` clean; both guard scripts green (discriminants
+1..38; all 31 public-method doc comments name their auth party); `cargo test`
+**238 passing** (174 unit + 64 integration across the eight suites);
+`cargo test --manifest-path tools/wasm-imports/Cargo.toml` 9 passing; the
+tool's default check exits 0 against a fresh `stellar contract build`
+artifact. Test-snapshot policy unchanged: the new tests' snapshots are left
+untracked, and the 9 tracked files a local re-run re-recorded (random member
+hashes) were restored to HEAD rather than committed.
+
+Prior entry: 20 Nov 2026 — pinned the toolchain: new root
 `rust-toolchain.toml` (`channel = "1.97.1"`, `targets =
 ["wasm32v1-none"]`, `components = ["rustfmt", "clippy"]`). **No contract
 code changed, no test added or removed.** The problem it closes: the WASM
@@ -1147,6 +1439,12 @@ tracked files that a local re-run re-recorded (the new `fx_quote_stale`
 field, `live_until` drift) were restored to HEAD rather than committed,
 same reasoning as the prior entries below.
 
+Follow-up for issue #304: this record-only convention is superseded.
+Allocation-member test hashes are now deterministic, and
+`.github/scripts/check_test_snapshots.sh` runs the Rust tests and rejects
+changed, removed, or newly generated snapshots. The script is deliberately
+not wired into CI; workflow changes remain maintainer-managed.
+
 Prior entry: 17 Oct 2026 — #63, the Reflector `decimals()` question:
 documented finding plus one test, no contract behavior changed. `oracle_rate()`
 performs *no* conversion math — it returns the raw `price` from `lastprice`
@@ -1290,6 +1588,8 @@ is 4 Sept, not 5 Sept** (the instance it names, `CCUDE3MM…`, was created
 section names `soroban-sdk = "28.0.0"`, which is what `Cargo.toml` says since
 dependabot PR #5; and the test count is 134, not 129 (measured on `main`).
 
+Prior entry: 24 Nov 2026 — Scripted live e2e lifecycle runs with real transaction hashes (#286): added `scripts/e2e.sh`, `scripts/deploy.sh`, and resilient testnet transaction handling to `scripts/test-asset.sh`. Executed all three scenarios (happy path, buyer default, seller non-delivery) on testnet against issued classic SAC token HLUSD, asserting `get_status` and on-chain token balances at every step. Recorded complete JSON execution transcripts in `transcripts/e2e-testnet-latest.json` and captured real transaction hashes into snapshot replay fixtures (`deployment-13-real-hashes-*.snap`). Documented the transcript format in `docs/e2e-transcript.md`.
+
 Prior entry: 16 Oct 2026 — auth-model scrutiny of the staged multi-party
 Soroban flow (#138–#141). **#138**: proven a staged auth entry whose
 `signature_expiration_ledger` lapses is rejected *by the host*, before the
@@ -1367,3 +1667,171 @@ advance tranches, a real fairness bug in `settle` caught and fixed
 during self-audit, reentrancy-hardened transfer ordering, 24 passing
 tests at the time. Update the date/context here when you next touch
 this repo.*
+
+*Last updated: 17 Dec 2026 — #433 (`get_receivable_view`), #434 (the buyer
+position as a token) and #435 (parametric cover). All additive: a commitment
+that uses none of them behaves as before. **No workflow files touched.***
+
+- **#433 — what a lender can expect.** `get_receivable_view()` returns
+  `Receivable { min, max, settled, assigned_to, at_risk_reasons }`. `min` and
+  `max` are the extremes of what the cooperative can *still* be paid over
+  every terminal status reachable at the current ledger time; `settled` is
+  what it already has. Decisions behind the shape:
+  - Before `Delivered`, `min` is always 0. `cancel` and the two
+    non-delivery paths return the escrow to the buyer, and a claim window
+    that is open now can still be missed.
+  - `max` is an `Option`. With an oracle configured and unresolved, the
+    buyer's top-up has no ceiling this contract can know, and reporting the
+    escrowed amount would understate a real payout.
+  - `assigned_to` is always `None`. #432 (assign the receivable to a lender)
+    is not built; the field is there so adding it does not change the shape.
+  - It reads storage only, never the token balance, so tokens sent in outside
+    the entry points are not counted even though a sweep would pay them out.
+  - The payout arithmetic repeats `settle`'s instead of sharing it, because
+    `settle` works from the live balance. `tests/receivable.rs` is what keeps
+    the two equal: it compares the bounds with real balances at every stage,
+    and a property test does the same over random call orders.
+- **#434 — the buyer position as a transferable token.** Two parts:
+  - In the escrow, `set_buyer_approval` (cooperative) maintains an allow-list
+    in persistent storage and `transfer_buyer` moves the position to an
+    address on it. It shares `replace_buyer` with `reassign_buyer`, so both
+    routes have the same effect and event. `Error::BuyerNotApproved = 49`.
+  - `contracts/position` is the token: one contract and one `TOKEN_ID` per
+    escrow. It stores only the escrow's address. `owner_of` reads
+    `Commitment::buyer`, so "the buyer equals the token owner" needs no
+    synchronisation and also holds after a direct `reassign_buyer`.
+  - The incoming buyer still signs. #434 asks to replace the *cooperative's*
+    live signature; the reason `reassign_buyer` asks for the third one
+    (nobody is handed an obligation they did not accept) is unaffected.
+  - `set_buyer_approval` is legal while `Disputed`, `transfer_buyer` is not.
+    `expire_dispute_window` is permissionless, so a cooperative that had to
+    wait for the freeze to end could lose the race to revoke.
+  - Not included: `approve`/`transfer_from`. The escrow needs the buyer's own
+    signature, so an operator could not complete a transfer anyway.
+
+- **#435 — parametric drought cover.** `contracts/cover` holds one escrow's
+  cover; `docs/parametric-cover.md` has the payouts and limits. Decisions:
+  - **The pool is not in the escrow.** `settle`, `cancel` and both sweeps pay
+    out `balance()`, so cover money held there would go to the wrong party.
+  - **The terms are the cover's, not `CommitmentTerms`'.** Adding them to
+    `initialize` would break every caller and the factory for an optional
+    feature. `set_cover` records an address both parties sign.
+  - **`lock` fails without the agreed cover.** Otherwise a buyer could skip
+    the premium and leave the cooperative unprotected without noticing.
+  - **The coverage is deposited in full before `lock`,** and the provider
+    cannot withdraw while a claim is possible.
+  - **Readings from before `season_end` never pay.** A cumulative index is
+    below any threshold early in the season; freshness alone would not catch
+    that.
+  - **Still open: #436, who funds cover.** `provider` is only an address, so
+    the code does not settle that question. It needs an answer, and a real
+    index oracle, before any use with real money.
+
+
+---
+
+## Session 2026-12-17 — PR #499 conflict resolution (#455–#458)
+
+Rebased the four feature fixes onto upstream `main` (`7633564`) to clear the
+PR #499 merge conflict. `initialize` now takes `meta` and optional
+`price_index_config`; `Commitment`/`CommitmentView` (schema v3) carry `meta`;
+`Error::InvalidPriceIndexConfig=49`; new views `get_metadata`,
+`get_price_index_config`, `get_price_index_base`; new batch claim
+`claim_all_open_tranches`. Unit tests (`cargo test --lib`, 263 passed, 1
+ignored) and static guards (`check_interface_spec.sh`, `check_auth_docs.sh`,
+`check_error_discriminants.sh`) pass. Remaining before merge: full integration
+suite, regenerate `contracts/escrow/interface.snapshot` and TS bindings/XDR
+fixtures with stellar-cli, and capture the #458 zero-XLM testnet transcript.
+
+## Session 2026-12-18 — arbiter panel, bounded arbiter, Blend, cover funding (#436, #438, #441, #442)
+
+- **#442**: k-of-n commit-reveal panel in the escrow (`configure_arbiter_panel`,
+  `commit_panel_vote`, `reveal_panel_vote`, `tally_panel`). No winner means the
+  ordinary dispute timeout; with a winner the timeout is refused until the tally
+  runs. Tests: `contracts/escrow/tests/arbiter_panel.rs`.
+- **#441**: most of it existed as `configure_arbiter`/`arbiter_rule` (#444). Added
+  `RulingOutcome::SettleAsAttested`, refused a party as arbiter, and fixed
+  `arbiter_rule` paying from the raw token balance. All rulings now share
+  `apply_ruling`. `docs/dispute-scope.md` rewritten where it said no arbiter exists.
+- **#438**: `contracts/blend-adapter`, run against the live Blend V2 testnet pool by
+  `scripts/blend-e2e.sh`. Results and limits: `docs/blend-testnet-integration.md`.
+- **#436**: `docs/drought-cover-funding.md` recommends a capped donor-funded pool
+  with a buyer-paid pure premium for the pilot. **Still to do:** link it from the
+  PRD roadmap, which lives in the sibling `HarvestLock` repo.
+
+- With #433/#434 (merged the same day): `transfer_buyer` also refuses an arbiter,
+  and `get_receivable_view` reports what a `SplitFunds` ruling paid.
+
+**The escrow cannot be uploaded as built.** The release WASM is 219,620 bytes
+against a network limit of 131,072, and `main` was already over it: the 129,775 in
+`wasm_size.baseline` predates the merge of #504. About 108 KB is doc-comment text in
+`contractspecv0`. `scripts/strip-spec-docs.mjs` writes a copy without it (110,976
+bytes, all code sections identical), and that copy is what ran on testnet. Moving
+long `///` text to `//` remains the real fix. `scripts/deploy.sh` and
+`scripts/e2e.sh` still upload the full build.
+
+## Session 2026-12-19 — Rung 3, the rung as a term, rounding disclosure (#376–#379)
+
+Built on #519's Rung 2 (#388–#391), not beside it: its root, leaf encoding,
+pool and claims are unchanged. What #376–#379 added on top, and the calls a
+reviewer may question:
+
+- **#378**: `payout_rung` / `coop_margin_bps` / `wallet_rebind_cooldown_secs`
+  in `CommitmentTerms`, view schema 4. The rung is now a term the buyer signs:
+  `set_allocation_root` refuses Rung 1 and Rungs 2/3 cannot `lock` without a
+  root. #519's Rung 2 tests now initialize with `MemberClaims` (`rung2_world`).
+  Rung 3: margin to the cooperative at `settle`, pool = payment − margin,
+  `push_shares` with leaves + proofs (the contract never sees wallets, so the
+  spec's `PushCursor` could not exist). Page cap 20 from measurement.
+- **#379**: `bind_member_wallet` is the push opt-in, not a route — §6 ("the
+  wallet is in the leaf") still holds; a push pays only a leaf whose own
+  wallet is the bound one.
+- **Fallback** (#378): a member with no wallet is a leaf whose wallet is the
+  cooperative's address, visible to the buyer at `Draft`; pushes pay it with
+  `share_to_cooperative`.
+- **#377**: `sweep_member_pool` emits `allocation_remainder`; policy and the
+  Hamilton comparison in `transparency-ladder.md` §14, worked example in
+  `0003-lifecycle-narrative.md` §13.
+- **#376**: the root itself was #519's; added golden fixtures (TS writes, both
+  languages check), 1,000-member proof tests and the cost comparison in
+  `gas-costs.md`. `set_allocation` stays (ladder §4), so on-chain claims stay
+  capped at 200 members.
+- Also fixed what was red on `main`: `docs/0002-interface-spec.md` had no
+  sections for #519's functions (the "auth doc comments" CI job).
+
+## Session 2026-12-19 — household account, passkey costs, recovery drills, coop-account guide (#463–#466)
+
+- **#463**: new crate `contracts/household-account`. One `C...` address per
+  shared handset, one ed25519 sub-key per member, a per-member ledger.
+  Members `claim` their own share (the account calls `claim_share` itself and
+  credits the measured balance change) and `withdraw` only their own balance.
+  Key changes need the cooperative and one member. It does not depend on the
+  coop account. Suite: `contracts/household-account/tests/household.rs`,
+  against a real Rung 2 commitment.
+- **#464–#466** run against the real `contracts/coop-account` from #523:
+  - `tests/passkey_costs.rs` (#464): about 3M instructions per passkey;
+    table in `gas-costs.md`, regenerated with `BLESS_COOP_BUDGET=1`.
+  - `tests/recovery_drill.rs` (#465): the four scenarios; table in
+    `coop-account.md` §10, regenerated with `BLESS_RECOVERY_DRILL=1`.
+  - `tests/threat_model.rs` (#466): one test per threat row in
+    `coop-account.md` §12, plus a test that every row links to a real test,
+    an accepted risk, or an open question.
+  - The guide went into the existing `coop-account.md` as §9–§13. §1–§8 are
+    unchanged apart from one pointer at the end of §5.
+- **Added `contracts/coop-account` to the workspace members.** #523 did not,
+  so nothing built or tested it in CI, and `cargo` refused to build it from
+  its own directory. Its tests now run in the coverage job
+  (`cargo llvm-cov --workspace`), and `stellar contract build` now builds its
+  WASM.
+- **Found while doing this:** `coop-account.md` (from #523) refers to
+  `tests/check_auth.rs`, `tests/escrow_lifecycle.rs`,
+  `tests/webauthn_vectors.rs`, `tests/budget.rs` and `tests/common/mod.rs`
+  in `contracts/coop-account`. None of them is in the repo. The new suites
+  use different file names (and `tests/support/`) so they cannot collide if
+  those files are added later.
+- **Open, for the maintainers:** drills 2 and 4 confirm what §8 says: a lead
+  key in the wrong hands can veto every recovery. The drills pin today's
+  behaviour; if one of the §8 options is chosen, those two tests change.
+- Not verified here: the WASM builds (the `wasm32v1-none` target could not
+  be installed in this environment) and coverage (`cargo llvm-cov` not
+  available). Tests ran with Rust 1.97.0, not the pinned 1.97.1.

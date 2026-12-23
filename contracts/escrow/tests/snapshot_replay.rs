@@ -56,8 +56,10 @@
 //! check = coop_balance 200000000
 //! ```
 
+use harvestlock_escrow::testutils::test_meta;
 use harvestlock_escrow::{
-    AllocationMember, Error, EscrowContract, EscrowContractClient, OracleConfig, Status,
+    AllocationMember, CommitmentTerms, Error, EscrowContract, EscrowContractClient, OracleConfig,
+    Status,
 };
 use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
@@ -241,6 +243,7 @@ fn err_name(name: &str) -> Error {
         ("OracleNotConfigured", Error::OracleNotConfigured),
         ("OraclePriceUnavailable", Error::OraclePriceUnavailable),
         ("OracleStale", Error::OracleStale),
+        ("OracleTimestampInFuture", Error::OracleTimestampInFuture),
         ("FxAlreadyResolved", Error::FxAlreadyResolved),
         ("FxNotResolved", Error::FxNotResolved),
         ("FxShortfallUnfunded", Error::FxShortfallUnfunded),
@@ -613,9 +616,18 @@ fn build(snap: &Snapshot) -> Scene {
                 );
                 OracleConfig {
                     oracle_contract: id,
-                    price_asset: Symbol::new(&env, symbol),
+                    price_asset: Some(Symbol::new(&env, symbol)),
+                    stellar_asset: None,
                     max_age_secs: *max_age,
                     denominated_amount: *denominated,
+                    secondary_oracle: None,
+                    secondary_price_asset: None,
+                    secondary_stellar_asset: None,
+                    max_divergence_bps: None,
+                    twap_records: None,
+                    twap_window_secs: None,
+                    fx_floor: None,
+                    fx_cap: None,
                 }
             });
 
@@ -631,15 +643,30 @@ fn build(snap: &Snapshot) -> Scene {
         &cooperative,
         &warehouse,
         &token_address,
-        &snap.terms.total_amount,
-        &snap.terms.advance1_bps,
-        &snap.terms.advance2_bps,
-        &snap.terms.claim_window_secs,
-        &snap.terms.remainder_window_secs,
-        &snap.terms.delivery_window_secs,
-        &snap.terms.contracted_quantity,
-        &grade_schedule,
+        &CommitmentTerms {
+            total_amount: snap.terms.total_amount,
+            advance1_bps: snap.terms.advance1_bps,
+            advance2_bps: snap.terms.advance2_bps,
+            claim_window_secs: snap.terms.claim_window_secs,
+            remainder_window_secs: snap.terms.remainder_window_secs,
+            delivery_window_secs: snap.terms.delivery_window_secs,
+            contracted_quantity: snap.terms.contracted_quantity,
+            grade_price_bps: grade_schedule,
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
+            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
+        },
+        &test_meta(&env),
         &oracle_config,
+        &None,
     );
 
     Scene {
@@ -712,7 +739,7 @@ fn run_step(scene: &Scene, step: &Step) -> Outcome {
         "expire_fx_shortfall_window" => classify!(c.try_expire_fx_shortfall_window()),
         "flag_dispute" => {
             let who = scene.addr(party_of(&a(0)));
-            classify!(c.try_flag_dispute(&who))
+            classify!(c.try_flag_dispute(&who, &None, &None))
         }
         "reassign_buyer" => {
             let who = scene.addr(party_of(&a(0)));
@@ -1044,7 +1071,7 @@ fn the_recorded_dispute_freeze_rejection_is_still_a_rejection() {
     let scene = build(&snap);
     let c = &scene.contract;
     c.lock();
-    c.flag_dispute(&scene.cooperative);
+    c.flag_dispute(&scene.cooperative, &None, &None);
     assert_eq!(c.get_status(), Status::Disputed);
     let blocked = match classify!(c.try_release_advance_1()) {
         Outcome::ContractError(e) => e,

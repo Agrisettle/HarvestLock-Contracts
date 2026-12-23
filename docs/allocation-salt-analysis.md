@@ -6,7 +6,7 @@ This document analyzes the collision probability of the per-member allocation sa
 
 ## Salt Scheme Details
 
-As documented in [HANDOFF.md](./HANDOFF.md) and implemented in the contract:
+As documented in [HANDOFF.md](../HANDOFF.md) and implemented in the contract:
 
 1. Each member's allocation is recorded as an `AllocationMember` struct:
    ```rust
@@ -79,6 +79,71 @@ In practical terms, with a fresh random salt per member:
 2. **Erasability Guarantee**: Deleting the off-chain salt+phone row (as permitted by NDPA s.34) renders the on-chain hash permanently unlinkable, as recovering the salt would require brute-forcing 2^256 possibilities per attempt.
 
 3. **No Practical Collision Risk**: At realistic allocation sizes (≤200 members), collision probability is negligible for all practical security considerations.
+
+## Cross-commitment stability — reviewed for the uniqueness registry (#391)
+
+The member-uniqueness registry (`contracts/member-registry`, PRD §16.3) keys
+on exactly this `member_hash`, so it only works if **the same person hashes to
+the same reference in every commitment**. That is a property of the salt
+scheme, not of the registry, and it is worth stating explicitly because the
+scheme has two readings and only one of them works.
+
+### The salt is per person, not per commitment
+
+"A fresh random 32-byte salt generated per member" means one salt per member,
+held in one row of the API's Postgres and reused every time that member is
+allocated. It does **not** mean a fresh salt each time an allocation is
+recorded.
+
+The distinction is the whole feature:
+
+| Salt scope | `member_hash` for one person in two commitments | Registry can detect double-counting |
+|---|---|---|
+| Per person (this scheme) | identical | yes |
+| Per commitment | two unrelated 256-bit values | **no** |
+
+Under a per-commitment salt the registry would be silently useless: every
+member would look new in every commitment, no conflict would ever be raised,
+and the check PRD §16.3 asks for would pass vacuously. Any change to the API
+that re-salts a member per allocation therefore breaks the uniqueness
+guarantee without breaking a single test in this repo — the contracts cannot
+detect it, because from on chain the two hashes are simply two different
+members. It belongs in the API's own invariants, and is called out here so a
+reviewer of either side knows the coupling exists.
+
+### What this does and does not cost in privacy
+
+A stable per-person reference is a pseudonym, and a pseudonym that recurs is
+correlatable: anyone reading the chain can see that the same member appears in
+commitment A and commitment B. That is not a leak introduced by accident, it
+is the registry's entire purpose — detecting precisely that recurrence is what
+stops committed quantity being inflated beyond real yield. The honest framing
+is that the ledger was always pseudonymous rather than anonymous, and #391
+makes use of a linkability the scheme already had.
+
+What does not change:
+
+- **No new personal data.** The registry stores `member_hash → commitment
+  address`. Both halves are already public — the hash in the allocation ledger,
+  the address on the network. It holds nothing the chain did not already carry.
+- **Erasability is unaffected, and is in fact cleaner.** NDPA s.34 erasure is
+  still "delete the salt+phone row", and because that row is per person rather
+  than per commitment, one deletion un-links the member from every commitment
+  at once. A per-commitment salt would have required deleting N rows to achieve
+  the same thing, with N growing as the member joins more cooperatives.
+- **Collision analysis is unchanged.** Reusing one salt across commitments
+  does not increase collision probability between *different members*, which is
+  what the birthday calculation above bounds; it only guarantees equality for
+  the *same* member, which is intended.
+
+### Operational consequence
+
+Because the reference is stable, a member whose off-chain row is deleted
+mid-commitment can no longer be recomputed, so their registry entry can be
+released (`release_many` / `release_terminal`) but never re-derived. That is
+the correct outcome — the person has exercised erasure — and it is why the
+registry's release path does not require a hash to be re-derivable from
+anything.
 
 ## Conclusion
 

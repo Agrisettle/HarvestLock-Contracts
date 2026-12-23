@@ -43,8 +43,9 @@ Three transactions create a commitment today:
    and only the fee-paying deployer signs it (`api/src/stellar/deploy.ts`).
    No `constructorArgs` are passed; no party auth is involved.
 2. **initialize** — a separate call, signed by the **buyer**
-   (`buyer.require_auth()` in `lib.rs`). Fourteen parameters, including the
-   `grade_price_bps` schedule and the optional `OracleConfig`.
+   (`buyer.require_auth()` in `lib.rs`). One `CommitmentTerms` struct
+   (fourteen positional parameters before #270), including the
+   `grade_price_bps` schedule, plus the optional `OracleConfig`.
 3. **lock** — also buyer-signed (`c.buyer.require_auth()`), escrows the
    deposit, and is the point of no return.
 
@@ -76,7 +77,8 @@ Mechanics, against `soroban-env-host` 28.x and `@stellar/stellar-sdk` 16:
 - The client-side capability exists: the JS SDK's `createCustomContract`
   passes `constructorArgs` through to `CreateContractArgsV2`. Using it is
   a payload change, not a platform limitation.
-- The payload would be initialize's full surface: 14 arguments plus the
+- The payload would be initialize's full surface — the four party/token
+  addresses, the `CommitmentTerms` struct, and `OracleConfig` — plus the
   buyer's signed auth entry traveling on the deploy op. The contract-side
   code for that already exists — it is `initialize`, moved — but the
   public surface changes either way:
@@ -123,8 +125,8 @@ Adopt the constructor if/when one of these becomes true:
 
 Scope if it flips, so the next reader doesn't have to re-derive it:
 
-- **contracts**: `__constructor` mirroring `initialize`'s 14 args +
-  buyer auth; `initialize` deleted or reduced to a guard; every test's
+- **contracts**: `__constructor` mirroring `initialize`'s argument list
+  (parties, `CommitmentTerms`, `OracleConfig`) + buyer auth; `initialize` deleted or reduced to a guard; every test's
   `env.register(EscrowContract, ())` becomes
   `env.register(EscrowContract, (args...))`; initialization-failure tests
   become deploy-failure tests (including the fx/zero-window validation
@@ -148,3 +150,38 @@ publishes a `status_changed` event on every real transition — see
 cache-refresh trade-off from the *observation* side without touching the
 create-commitment flow. Batching and eventing are independent decisions;
 nothing in this doc changes because events now exist.
+
+## 6. Batching a buyer's season programme (#395)
+
+The factory's `deploy_programme` is a separate, additive path: it deploys and
+initializes several commitments in one invocation, but it does not introduce
+an escrow `__constructor` and does not fuse initialization with `lock`.
+`set_allocation` remains available during each commitment's Draft window.
+The factory itself is constructed with the trusted escrow WASM hash; each
+deployment must match it, so a caller cannot substitute code that bypasses
+initialization or forges the capacity-release callback.
+
+Every entry shares the buyer, token, template terms, metadata, and optional
+oracle configuration. Each tuple supplies a unique salt, cooperative,
+warehouse operator, and contracted quantity. The programme ID is copied into
+the shared metadata's `agreement_hash`; callers should use a stable identifier
+for the agreement. A failed capacity check or initialization reverts the
+entire invocation, including earlier deployments, indexes, reservations, and
+events.
+
+The measured maximum is **15 entries per call**. The dedicated budget test
+builds the escrow WASM, tries increasing programme sizes, and compares CPU,
+memory, ledger-entry, and event measurements to the Soroban SDK 30.0.0
+mainnet resource-limit snapshot. At 15 entries the test measured about 69.5M
+CPU instructions, 39.81MB of modelled memory, 342 total ledger entries
+(154 writes), and 11.6KB of events; 16 entries exceeded the 40MiB memory
+ceiling at 42.70MB. This is a fixed
+safety bound, not a configurable parameter. Re-run the budget test when the
+escrow code, factory accounting, SDK, or network resource limits change.
+
+Run the measurement after building the WASM:
+
+```sh
+stellar contract build --locked
+cargo test --locked -p harvestlock-factory --features programme-budget-tests programme_budget_discovers_maximum_safe_batch_size -- --nocapture
+```

@@ -47,8 +47,9 @@ does not even need a flag).
   remaining escrow (§3.1).
 - The strongest buyer incentive is **delaying its own permanent bar**:
   while `Disputed`, the status is not `Defaulted`, so the off-chain
-  consequence never fires. Re-flagging every window postpones the bar
-  indefinitely (§3.2).
+  consequence never fires. Re-flagging every window postpones the bar,
+  but only up to `MAX_DISPUTE_FLAGS = 3` lapsals before `DisputeCapReached`
+  blocks further flags (§3.2).
 - The warehouse operator can flag, has no funds at stake, and has no
   reputation consequence. It is the only party that can freeze a deal
   forever at zero cost to itself (§3.4).
@@ -64,7 +65,7 @@ does not even need a flag).
 | Not affected | `claim_advance_*`, `reclaim_advance_*`, all deadlines | tranche money can still move; the clock never stops |
 | Ends by | unanimous `resolve_dispute` (all three, **including the flagger**) or permissionless `expire_dispute_window` after the window | the flagger can always force the timeout path |
 | Window length | `remainder_window_secs` | 1 hour to 30 days via the API; unbounded in the contract |
-| Re-flag after expiry | allowed immediately — status is restored, and `flag_dispute` has no cooldown or counter | indefinite serial stalling |
+| Re-flag after expiry | allowed immediately after each expiry, **up to `MAX_DISPUTE_FLAGS = 3` lapsals** — after that `flag_dispute` returns `DisputeCapReached` | bounded serial stalling (at most 3 × `remainder_window_secs`) |
 | Off-chain consequence | **none** — `api/src/reputation.ts` only records `Defaulted` and `Forfeited` | flagging is invisible to reputation |
 
 The decisive asymmetry is in the "ends by" row. `resolve_dispute` needs
@@ -103,6 +104,15 @@ the *undisbursed* balance. For a full list, see
 [`dispute-scope.md`](./dispute-scope.md) §2; the correction that
 claim/reclaim are not blocked was added in this review.
 
+Four tests pin all four directions from both `Advance1Released` and
+`Advance2Released` pre-statuses, so a future refactor cannot add a status
+guard to claim/reclaim without failing them:
+`claim_advance_1_while_disputed_still_pays`,
+`reclaim_advance_1_while_disputed_still_refunds`,
+`claim_advance_2_while_disputed_still_pays`, and
+`reclaim_advance_2_while_disputed_still_refunds`
+(`contracts/escrow/src/test.rs`).
+
 ## 3. Who actually gains, with concrete scenarios
 
 Numbers follow [`terminal-outcomes.md`](./terminal-outcomes.md):
@@ -122,27 +132,18 @@ cooperative's choice set:
 | `flag_dispute` before the buyer's call lands | buyer's reclaim rejects (`InvalidState`); cooperative now has one full window | still 350,000 for now, no strike yet |
 | Flag, then have the operator call `confirm_delivery` after expiry | status restored to `ReadyForDelivery`, operator attests late (no deadline guard), `settle` runs | 1,000,000 total, no strike |
 
-The flag buys the only thing that was missing: time for a late
-attestation. `confirm_delivery` checks `status == ReadyForDelivery`,
-`remainder_funded`, and the grade index — **not** `delivery_deadline`.
-`reclaim_on_nondelivery` checks that the deadline has passed. So after
-the deadline both calls are legal, and whichever lands first decides
-whether the remaining 650,000 goes to the cooperative or back to the
-buyer. A 7-day (or 30-day) freeze is more than enough to organize the
-operator's signature.
+**This attack is closed** (#199). `confirm_delivery` now guards on
+`delivery_deadline`: it returns `Error::DeliveryDeadlinePassed` if the
+ledger timestamp exceeds the deadline set at initialization. The
+at-deadline second is still valid (guard is strictly `>`, not `>=`), and
+`reclaim_on_nondelivery` requires the deadline to have passed, so the
+two calls are strict complements at that boundary: exactly one of them is
+callable in any given ledger second.
 
-The three-party resolution requirement does not deter this. The
-cooperative is the flagger and will simply refuse to sign
-`resolve_dispute`; the buyer can only wait out the permissionless expiry,
-then try again — and the cooperative can flag again if it still needs
-time. The buyer's recourse is a race, not a right.
-
-Caveat on severity: this requires the operator to cooperate with a late
-attestation. Nothing in the contract punishes the operator for attesting
-late, attesting a low grade, or never attesting at all — see §3.4 and
-[`griefing-and-inaction.md`](./griefing-and-inaction.md). So the
-cooperative's plan needs an accomplice, but the accomplice has no
-downside.
+After `delivery_deadline` the flag no longer buys usable time — a late
+`confirm_delivery` will fail with `DeliveryDeadlinePassed` whether or not
+the commitment was frozen during the dispute window. The table row above
+showing "1,000,000 total, no strike" is no longer reachable.
 
 ### 3.2 The buyer: postpone the permanent bar, and block settlement
 
@@ -226,8 +227,11 @@ No, and the reason is structural rather than a matter of degree:
    permissionless and restores the pre-dispute status exactly. It costs
    the flagger nothing; it costs the victim a window. The victim cannot
    recover the delay or charge for it.
-3. **Re-flagging is unconstrained.** No counter, cooldown, bond, or
-   escalating window exists. The strategy is "pay gas, repeat".
+3. **Re-flagging is bounded.** `MAX_DISPUTE_FLAGS = 3` caps how many
+   times `flag_dispute` may lapse per commitment (only
+   `expire_dispute_window` lapsals count; unanimous `resolve_dispute`
+   does not). After three lapsals, `flag_dispute` returns
+   `DisputeCapReached`. The strategy "pay gas, repeat" terminates.
 4. **The reputation layer cannot see it.** Only `Defaulted` and
    `Forfeited` produce standing events, so a party that weaponizes
    disputes but never defaults is invisible. If anything, the mechanism

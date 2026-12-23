@@ -25,11 +25,13 @@ name: Auto-merge bot
 #     does NOT post AI code reviews. The bot's job is merge automation plus
 #     the safety gates a reviewer can't see: CI status and waiting for
 #     CodeRabbit's review check-run before merging.
-#   - When a required check fails it posts the failing check names once per
+#   - Every check on the head commit must pass, not a named subset. Merges
+#     never use --admin, so branch protection always applies.
+#   - When a check fails it posts the failing check names once per
 #     head commit.
-#   - Scope check before merging: a PR that is BOTH large (> 40 files or
-#     > 1 000 added lines) and changes files outside its declared scope is
-#     left for a maintainer with a one-line note. Anything smaller merges.
+#   - Scope check before merging: out-of-scope files are logged only.
+#     Diff size never holds a PR; files too large for GitHub to diff are
+#     fetched whole and run through the malware scan instead.
 #   - Waits for CodeRabbit's review check-run to complete before merging, so
 #     problems are caught before the merge, not after.
 #   - Auto-merges once CI is green AND CodeRabbit has reviewed: normal merge
@@ -86,18 +88,6 @@ jobs:
       GH_TOKEN: ${{ secrets.CONTRIBUTORS_TOKEN || secrets.GITHUB_TOKEN }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       INPUT_PR: ${{ inputs.pr }}
-      # Job names (check-run names) that must pass before auto-merge.
-      # Lockfile-sync matrix (check-lockfile.yml) only reports on PRs
-      # touching **/package*.json — the merge gate treats an absent check
-      # as n/a, so listing both variants is safe for every other PR.
-      # NOTE: no `#` comments inside the block below — it is a literal
-      # string, not YAML comments.
-      REQUIRED_CHECKS: |-
-        Conventional Commits
-        cargo test
-        stellar contract build
-        Verify WASM build reproducibility
-        cargo deny
       # Top-level path prefixes PRs normally touch. Files outside these
       # are listed in the informational diff note (they do not block
       # the merge — only green CI and CodeRabbit do).
@@ -120,8 +110,6 @@ jobs:
 
           REPO="${GITHUB_REPOSITORY}"
 
-          mapfile -t REQUIRED < <(printf '%s\n' "${REQUIRED_CHECKS}" \
-            | grep -v '^$')
           mapfile -t SCOPE_PREFIX < <(printf '%s\n' "${SCOPE_PREFIXES}" \
             | grep -v '^$')
 
@@ -314,35 +302,45 @@ jobs:
             # after a maintainer assigns the issue is welcome: the bot
             # re-evaluates on reopened/synchronize events and the hourly
             # sweep, and a properly assigned PR proceeds normally.
+            # The rules live in .github/scripts/check_assignment.sh (shared
+            # with require-assignment.yml): every linked issue is checked,
+            # case-insensitively; a link to an issue that does not exist
+            # falls back to "is the author assigned to any open issue"; and
+            # an API failure never closes a PR.
             if [ "${SELF}" != "true" ]; then
-              LINKED_ISSUE="$(printf '%s' "${PR_BODY}" \
-                | grep -oE '(Closes|Fixes|close[s]?|fixes) #?[0-9]+' \
-                | head -1 | grep -oE '[0-9]+' || true)"
-              if [ -n "${LINKED_ISSUE}" ]; then
-                IS_ASSIGNED="$(gh issue view "${LINKED_ISSUE}" --repo "${REPO}" \
-                  --json assignees \
-                  --jq '[.assignees[] | select(.login == "'"${AUTHOR}"'")] | length' \
-                  2>/dev/null || echo 0)"
-                if [ "${IS_ASSIGNED}" -eq 0 ]; then
-                  echo "  🚫 ${AUTHOR} is not assigned to #${LINKED_ISSUE} — closing"
+              read -r VERDICT LINKED_ISSUE < <(printf '%s' "${PR_BODY}" \
+                | bash .github/scripts/check_assignment.sh "${REPO}" "${AUTHOR}") \
+                || { VERDICT=unknown; LINKED_ISSUE=-; }
+              case "${VERDICT}" in
+                assigned) echo "  ✅ ${AUTHOR} is assigned to #${LINKED_ISSUE}" ;;
+                fallback) echo "  ✅ linked issue not found; ${AUTHOR} is assigned to #${LINKED_ISSUE}" ;;
+                exempt)   echo "  ℹ️ ${AUTHOR} is exempt from the assignment check" ;;
+                unknown)  echo "  ⚠️ assignment lookup failed — will retry"; continue ;;
+              esac
+              if [ "${VERDICT}" = "unassigned" ] || [ "${VERDICT}" = "none" ]; then
+                {
+                  if [ "${VERDICT}" = "none" ]; then
+                    echo "  🚫 ${AUTHOR} links no issue here and holds no assignment — closing"
+                    ASSIGN_ON="the issue you are working on"
+                  else
+                    echo "  🚫 ${AUTHOR} is not assigned to #${LINKED_ISSUE} — closing"
+                    ASSIGN_ON="#${LINKED_ISSUE}"
+                  fi
                   MARKER_ASSIGN="<!-- BOT-ASSIGN-CLOSE sha=${SHA} -->"
                   ALREADY_ASSIGN="$(gh pr view "${PR}" --repo "${REPO}" \
-                    --json reviews \
-                    --jq "[.reviews[] | select(.author.login == \"${BOT_LOGIN}\")
+                    --json comments \
+                    --jq "[.comments[] | select(.author.login == \"${BOT_LOGIN}\")
                       | select(.body | contains(\"${MARKER_ASSIGN}\"))] | length" \
                     2>/dev/null || echo 0)"
                   if [ "${ALREADY_ASSIGN}" -eq 0 ]; then
-                    ASSIGN_MSG="Closing for now — please ask to be assigned on #${LINKED_ISSUE} first. Once you're assigned, reopen this PR and it will be picked up again."
+                    ASSIGN_MSG="Closing for now — please ask to be assigned on ${ASSIGN_ON} first and link it with \"Closes #N\". Once you're assigned, reopen this PR and it will be picked up again."
                     ASSIGN_MSG+=$'\n\n'
                     ASSIGN_MSG+="${MARKER_ASSIGN}"
                     gh pr comment "${PR}" --repo "${REPO}" --body "${ASSIGN_MSG}" 2>/dev/null || true
                   fi
                   gh pr close "${PR}" --repo "${REPO}" 2>/dev/null || true
-                  continue
-                fi
-                echo "  ✅ ${AUTHOR} is assigned to #${LINKED_ISSUE}"
-              else
-                echo "  ℹ️ No linked issue found in PR body — skipping assignment check"
+                }
+                continue
               fi
             fi
 
@@ -411,37 +409,39 @@ jobs:
 
             # (No bot code-review posts — CodeRabbit handles code review.)
 
-            # ── wait for required checks (up to ~40 min) ──
+            # ── wait for every check (up to ~40 min) ──
             DEADLINE=$(( $(date +%s) + 2400 ))
             OUTCOME="pending"
             FAILED=""
             while [ "$(date +%s)" -lt "${DEADLINE}" ]; do
-              declare -A CONCS=()
-              while IFS=$'\t' read -r NAME CONC; do
-                [ -n "${NAME}" ] || continue
-                CONCS["${NAME}"]="${CONC}"
-              done < <(gh pr view "${PR}" --repo "${REPO}" \
-                --json statusCheckRollup \
-                --jq '.statusCheckRollup[] | [((.name // .context)),
-                  ((.conclusion // .state))] | @tsv' 2>/dev/null || true)
-
               FAILED=""
               PENDING=false
-              for R in "${REQUIRED[@]}"; do
-                C="${CONCS[${R}]:-}"
-                case "${C}" in
+              SEEN=0
+              # CodeRabbit is waited for separately below; this bot's own
+              # job is skipped so it does not wait on itself.
+              while IFS=$'\t' read -r NAME CONC; do
+                [ -n "${NAME}" ] || continue
+                [ "${NAME}" = "Review & auto-merge" ] && continue
+                case "${NAME,,}" in *coderabbit*) continue ;; esac
+                SEEN=$((SEEN + 1))
+                case "${CONC}" in
                   SUCCESS|NEUTRAL|SKIPPED) ;;
-                  FAILURE|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE)
-                    FAILED="${FAILED} ${R} (${C})" ;;
-                  "") # Check doesn't exist on this PR (e.g. PR opened
-                    ;; # before the check was added to ci.yml). Treat as
-                  *) PENDING=true ;; # n/a — don't block on it.
+                  FAILURE|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE)
+                    FAILED="${FAILED} ${NAME} (${CONC})," ;;
+                  *) PENDING=true ;;
                 esac
-              done
+              done < <(gh pr view "${PR}" --repo "${REPO}" \
+                --json statusCheckRollup \
+                --jq '.statusCheckRollup[] | [(.name // .context),
+                  (if (.conclusion // "") != "" then .conclusion
+                   else (.state // .status // "PENDING") end)] | @tsv' \
+                2>/dev/null || true)
+              FAILED="${FAILED%,}"
+              # No checks at all, or an unreadable list, is not a pass.
+              [ "${SEEN}" -gt 0 ] || PENDING=true
 
-              # A required check that has not been CREATED yet looks the same
-              # as a path-filtered check that will never run ("" = n/a), so a
-              # fast bot run could merge before CI has even queued. Also wait
+              # A check that has not been CREATED yet is not in the list, so
+              # a fast bot run could merge before CI has even queued. Wait
               # until every other workflow run on this head SHA has finished
               # (other auto-merge runs excluded to avoid waiting on each
               # other). An API error counts as "still running" (fail-closed).
@@ -459,7 +459,7 @@ jobs:
             done
 
             if [ "${OUTCOME}" = "pending" ]; then
-              echo "  required checks still running — leaving for a later run"
+              echo "  checks still running — leaving for a later run"
               continue
             fi
 
@@ -477,7 +477,7 @@ jobs:
                 FAILED_NAMES="$(printf '%s' "${FAILED}" \
                   | sed -E 's/ \((FAILURE|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE)\)/,/g; s/,$//; s/^ //' \
                   | sed -E 's/, /`, `/g')"
-                BODY="Some required checks are failing: \`${FAILED_NAMES}\`. Please fix and push."
+                BODY="Some checks are failing: \`${FAILED_NAMES}\`. Please fix and push."
                 BODY+=$'\n'"${MARKER}"
                 gh pr review "${PR}" --repo "${REPO}" --comment \
                   --body "${BODY}" 2>/dev/null || true
@@ -485,39 +485,27 @@ jobs:
               continue
             fi
 
-            # ── all required checks passed → diff review, then merge ──
-            echo "  all required checks passed"
+            # ── every check passed → diff review, then merge ──
+            echo "  every check passed"
+            # Merging one PR moves main, and GitHub then reports every other
+            # PR as UNKNOWN until it recomputes. Wait for the real answer
+            # (up to ~2 min) instead of skipping the PR until the next sweep.
+            for _ in $(seq 1 12); do
+              [ "${MERGEABLE}" = "UNKNOWN" ] || break
+              sleep 10
+              MERGEABLE="$(gh pr view "${PR}" --repo "${REPO}" \
+                --json mergeable --jq .mergeable 2>/dev/null || echo UNKNOWN)"
+            done
             [ "${MERGEABLE}" = "MERGEABLE" ] || {
               echo "  not mergeable (${MERGEABLE}) — will retry"; continue; }
 
-            # Scope check: findings go to the log. Only a PR that is BOTH
-            # large and out of its declared scope is left for a maintainer,
-            # with a one-line note (once per head commit).
+            # Scope check: findings go to the log only. Size never holds
+            # a PR: once every check (including the malware
+            # scan) passes, it merges however large the diff is.
             DREV="$(diff_review "${PR}" "${PR_TITLE}" "${PR_BODY}")"
             if [ -n "${DREV}" ]; then
               echo "  scope findings:"
               printf '%s\n' "${DREV}" | sed 's/^/    /'
-            fi
-            read -r NFILES NADD < <(gh pr view "${PR}" --repo "${REPO}" \
-              --json changedFiles,additions \
-              --jq '"\(.changedFiles) \(.additions)"' 2>/dev/null \
-              || echo "0 0")
-            if [ -n "${DREV}" ] && [ "${SELF}" != "true" ] \
-               && { [ "${NFILES:-0}" -gt 40 ] || [ "${NADD:-0}" -gt 1000 ]; }; then
-              echo "  large and out of scope — leaving for a maintainer"
-              MARKER4="<!-- BOT-SCOPE-HOLD sha=${SHA} -->"
-              ALREADY4="$(gh pr view "${PR}" --repo "${REPO}" \
-                --json reviews \
-                --jq "[.reviews[] | select(.author.login == \"${BOT_LOGIN}\")
-                  | select(.body | contains(\"${MARKER4}\"))] | length" \
-                2>/dev/null || echo 0)"
-              if [ "${ALREADY4}" -eq 0 ]; then
-                BODY4="This PR is large (${NFILES} files, +${NADD} lines) and changes files outside its stated scope, so a maintainer needs to review it before merging."
-                BODY4+=$'\n'"${MARKER4}"
-                gh pr review "${PR}" --repo "${REPO}" --comment \
-                  --body "${BODY4}" 2>/dev/null || true
-              fi
-              continue
             fi
 
             # ── CodeRabbit review: trigger, then wait (if installed) ──
@@ -618,7 +606,7 @@ jobs:
             # the branch is behind the base and a clean merge is not
             # possible, rebase instead. Never squash — it rewrites history.
             if MERGE_OUT="$(gh pr merge "${PR}" --repo "${REPO}" \
-              --merge --admin 2>&1)"; then
+              --merge 2>&1)"; then
               echo "  ✅ merged #${PR}"
               if [ "${SELF}" != "true" ]; then
                 gh pr comment "${PR}" --repo "${REPO}" \
@@ -626,7 +614,7 @@ jobs:
                   2>/dev/null || true
               fi
             elif MERGE_OUT="$(gh pr merge "${PR}" --repo "${REPO}" \
-              --rebase --admin 2>&1)"; then
+              --rebase 2>&1)"; then
               echo "  ✅ rebased and merged #${PR}"
               if [ "${SELF}" != "true" ]; then
                 gh pr comment "${PR}" --repo "${REPO}" \

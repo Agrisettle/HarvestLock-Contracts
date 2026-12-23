@@ -1,17 +1,13 @@
 {
-  "name": "projection",
+  "name": "@harvestlock/projection",
   "version": "0.1.0",
+  "description": "Rebuilds a HarvestLock commitment's event-derivable state from its event stream, with no chain reads.",
   "type": "module",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "engines": { "node": ">=22.18" },
   "scripts": {
-    "build": "tsc",
-    "test": "echo 'No tests yet'"
+    "test": "node --test \"test/**/*.ts\""
   },
-  "dependencies": {
-    "@stellar/stellar-sdk": "^16.0.1"
-  },
-  "devDependencies": {
-    "typescript": "^5.6.2"
-  }
+  "license": "Apache-2.0"
 }

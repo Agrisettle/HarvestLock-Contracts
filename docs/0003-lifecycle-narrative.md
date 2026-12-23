@@ -33,14 +33,16 @@ initialize(
   cooperative=0xCoop456,
   warehouse_operator=0xWare789,
   token=USDC_contract,
-  total_amount=100_000_000,
-  advance1_bps=30_000,
-  advance2_bps=20_000,
-  claim_window_secs=604_800,
-  remainder_window_secs=259_200,
-  delivery_window_secs=5_184_000,
-  contracted_quantity=5_000,
-  grade_price_bps=[8_000, 6_500, 5_000],
+  terms=CommitmentTerms {
+    total_amount: 100_000_000,
+    advance1_bps: 30_000,
+    advance2_bps: 20_000,
+    claim_window_secs: 604_800,
+    remainder_window_secs: 259_200,
+    delivery_window_secs: 5_184_000,
+    contracted_quantity: 5_000,
+    grade_price_bps: [8_000, 6_500, 5_000],
+  },
   oracle_config=Some({price_asset: "GBP", oracle_contract:..., max_age_secs: 86_400}),
   denominated_amount=80_000_000_000_000
 )
@@ -61,6 +63,7 @@ lock()
 **What happens:**
 
 - Buyer authorizes the call.
+- `now <= delivery_deadline` — the window is `created_at + delivery_window_secs` and starts at `initialize`, so a lock after it fails with `LockAfterDeliveryDeadline` (#277). Failing here is what stops a late lock from being followed by an immediate `reclaim_on_nondelivery`.
 - Deposit computed: `bps_amount(100_000_000, 30_000 + 20_000) = bps_amount(100_000_000, 50_000) = 100_000_000 * 50_000 / 10_000 = 500_000 units`
 - 500,000 units of USDC transferred from buyer to contract.
 - Status transitions `Draft` → `Locked`.
@@ -316,6 +319,99 @@ If a dispute arises mid-deal:
 **Call:** `resolve_dispute()` (unanimous three-party consent) or `expire_dispute_window()` (permissionless after deadline)
 
 - Status restores to the pre-dispute state.
+
+### 12. Worked Example — Farmer Floor Price (#451)
+
+When a buyer and cooperative agree to a **floor price per unit** (`floor_price_per_unit > 0` in `CommitmentTerms`, expressed in the settlement token's smallest units), settlement guarantees that the cooperative receives at least `floor_price_per_unit × delivered_quantity` (capped at `total_amount`), even if a low attested grade or adverse FX move would otherwise push the payout below the floor.
+
+**Deal parameters (non-FX example):**
+
+| Field | Value |
+|---|---|
+| `total_amount` | `1,000,000` |
+| `advance1_bps` / `advance2_bps` | `1,500` (15%) / `2,000` (20%) → deposit `350,000`, remainder `650,000` |
+| `contracted_quantity` | `1,000` kg (implied full unit price = `1,000` units/kg) |
+| `grade_price_bps` | `[10_000, 9_000, 5_000]` (A = 100%, B = 90%, C = 50%) |
+| `floor_price_per_unit` | `700` units/kg |
+
+**Case A — Full delivery at Grade C (floor beats grade adjustment, no top-up needed):**
+
+1. Buyer locks deposit (`350,000`), cooperative claims both advances (`150,000 + 200,000 = 350,000`), buyer funds remainder (`650,000`). Escrow holds `650,000`.
+2. Warehouse operator calls `confirm_delivery(delivered_quantity = 1_000, grade_index = 2)` (Grade C = `5_000` bps):
+   - Grade-adjusted total = `1,000,000 × 5,000 / 10,000 = 500,000`.
+   - Floor total = `min(700 × 1,000, 1,000,000) = 700,000`.
+   - Effective `adjusted_total = max(500,000, 700,000) = 700,000`.
+   - `owed_from_remainder = 700,000 - 350,000 = 350,000 <= 650,000` (escrow balance) → no top-up required (`floor_topup_amount = 0`).
+3. Anyone calls `settle()`:
+   - Cooperative receives `350,000` from escrow (`350,000` claimed + `350,000` settled = **`700,000`** total — `200,000` more than the unfloored Grade C payout of `500,000`).
+   - Buyer receives `650,000 - 350,000 = 300,000` refund.
+   - Final contract balance = `0`. Conservation: `700,000 + 300,000 = 1,000,000`.
+
+**Case B — Partial delivery at Grade C (`delivered_quantity = 500` kg):**
+
+- `settlement_bps = (500 / 1,000) × 5,000 = 2,500` → grade-adjusted total = `250,000`.
+- Floor total = `min(700 × 500, 1,000,000) = 350,000`.
+- Effective `adjusted_total = max(250,000, 350,000) = 350,000`.
+- Since the cooperative already claimed `350,000` in advances, `owed_from_remainder = 0`; the cooperative keeps `350,000` and the buyer receives the full `650,000` remainder back.
+
+**Case C — Floor top-up window when an advance tranche was reclaimed:**
+
+Suppose instead `floor_price_per_unit = 900`, the cooperative missed advance 1's claim window so the buyer reclaimed `150,000` (`reclaim_advance_1`), the cooperative claimed advance 2 (`200,000`), and the buyer funded the `650,000` remainder (`escrow balance = 650,000`, `claimed_by_coop = 200,000`):
+
+1. `confirm_delivery(delivered_quantity = 1_000, grade_index = 2)` computes `floor_total = 900,000` and `floor_owed = 900,000 - 200,000 = 700,000 > 650,000` (escrow balance).
+2. The contract records `floor_topup_amount = 50,000`, sets `floor_topup_deadline = now + remainder_window_secs`, and emits `FloorTopupRequired`. `settle()` refuses with `FloorTopupUnfunded` until the top-up is paid.
+3. Buyer calls `fund_floor_topup()` within the window (`now <= floor_topup_deadline`), transferring `50,000` into escrow (bringing balance to `700,000`). If the buyer misses the deadline, anyone may call `expire_floor_topup_window` strictly after `floor_topup_deadline` to default the buyer and sweep escrow to the cooperative.
+4. `settle()` pays `700,000` to the cooperative (`200,000 + 700,000 = 900,000` total) and `0` to the buyer. Net buyer outlay: `350,000 - 150,000 + 650,000 + 50,000 = 900,000`.
+
+**Case D — Oracle/FX deal with floor price:**
+
+On an oracle-configured commitment, `resolve_fx_shortfall` applies `fx_adjusted_total = max(fx_converted, min(floor_price_per_unit × delivered_quantity, total_amount))`. If an adverse FX move drops `fx_converted` below the floor, the floor protects the cooperative; if a favourable FX move pushes `fx_converted` above the floor (even above `total_amount`), the full FX obligation applies and the buyer tops up via `fund_fx_shortfall`.
+
+### 13. Worked Example — Paying Members, and Where the Rounding Goes (#377, #378)
+
+In Rungs 2 and 3 (`payout_rung = MemberClaims | DirectByDefault`, agreed at `initialize`), `settle` does not hand the cooperative its whole payment: it holds the members' part in escrow as a **member pool**, and each member is paid from it separately — pulled with `claim_share`, or in Rung 3 pushed with `push_shares`. Every division floors, and the units the floors leave over are swept to the cooperative and disclosed. Full rules: [transparency-ladder.md](./transparency-ladder.md) §7 and §14.
+
+**Deal parameters:**
+
+| Field | Value |
+|---|---|
+| `total_amount` | `1,000,003` |
+| `advance1_bps` / `advance2_bps` | `1,500` / `1,500` → advances `150,000` + `150,000`, both claimed |
+| delivery | full quantity at full grade |
+| allocation | 3 members × `3,333` bps (`sum(share_bps) = 9,999`), committed with `set_allocation` + `set_allocation_root` |
+
+`settle` owes the cooperative `settlement_payment = 1,000,003 − 300,000 = 700,003`.
+
+**Rung 2 (`MemberClaims`):**
+
+1. `settle()` — `member_pool = floor(700,003 × 9,999 / 10,000) = floor(699,932.9997) = 699,932` stays in escrow; the cooperative is paid the unallocated `700,003 − 699,932 = 71` now (`member_pool_funded_event`).
+2. Each member's `claim_share(member_hash, 3333, wallet, proof)` — signed by the wallet in their leaf — pays `floor(699,932 × 3,333 / 9,999) = floor(233,310.67) = 233,310` (`ShareClaimed`).
+3. After the claim window, anyone calls `sweep_member_pool()`. Three claims took `699,930`, so `2` remain: the rounding remainder. The sweep pays it to the cooperative and emits `AllocationRemainder { amount: 2, recipient: cooperative }` and `MemberPoolSwept { amount: 2, unclaimed_members: 0 }`.
+
+| Recipient | Amount |
+|---|---:|
+| each member (× 3) | 233,310 |
+| cooperative at `settle` (unallocated) | 71 |
+| cooperative at sweep (rounding remainder) | 2 |
+| **total** | **700,003**; escrow balance `0` |
+
+**Rung 3 (`DirectByDefault`, `coop_margin_bps = 500`):** member 1 bound their wallet (`bind_member_wallet`, signed by the wallet and the cooperative); member 2 has no wallet, so the cooperative committed its own address in member 2's leaf; member 3 has a wallet but never bound it.
+
+1. `settle()` — `margin = floor(700,003 × 500 / 10,000) = floor(35,000.15) = 35,000` is paid to the cooperative; the members split the rest, `member_pool = 665,003`.
+2. Anyone calls `push_shares([leaf 1, leaf 2, leaf 3])`. Each share is `floor(665,003 × 3,333 / 9,999) = floor(221,667.67) = 221,667`. Leaf 1 goes to member 1's bound wallet (`SharePushed`); leaf 2 goes to the cooperative (`ShareToCooperative` — the fallback, visible per member); leaf 3 is skipped, because member 3 never bound a wallet, and stays claimable. The call returns `2`.
+3. Member 3 pulls with `claim_share`: `221,667`.
+4. After the window, the sweep pays the remainder `665,003 − 3 × 221,667 = 2` to the cooperative, with `AllocationRemainder { amount: 2 }`.
+
+| Recipient | Amount |
+|---|---:|
+| member 1 (pushed) | 221,667 |
+| member 3 (claimed) | 221,667 |
+| cooperative: margin | 35,000 |
+| cooperative: member 2's fallback | 221,667 |
+| cooperative: rounding remainder | 2 |
+| **total** | **700,003**; escrow balance `0` |
+
+Each member received the floor of their exact share. The leftover units do not depend on the member order or on who was paid first — no member's amount reads any other member — and they are on chain in `AllocationRemainder`. In Rung 1 (`Transparent`, the default) `settle` pays the cooperative the full `700,003` exactly as in step 10, and the cooperative distributes off chain. These numbers are asserted in `contracts/escrow/tests/member_payouts.rs`.
 
 ## Summary of State Transitions
 
