@@ -24,7 +24,7 @@ preserved across regenerations). A `.wasm-sha256` file is written
 alongside the generated sources so a reader can tell which WASM a given
 commit's bindings came from without re-running the build.
 
-The script pins the stellar-cli version it expects (currently 28.1.0,
+The script pins the stellar-cli version it expects (currently 30.0.1,
 matching [`docs/ts-bindings-comparison.md`](../../docs/ts-bindings-comparison.md)
 §1); override with `STELLAR_CLI_VERSION` for a deliberate upgrade, and
 update the pin in the script, the doc, and the Reference section of the

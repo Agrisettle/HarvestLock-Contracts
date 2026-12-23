@@ -31,7 +31,7 @@ Options:
       --legacy-interface            Use the pre-terms legacy initialize interface
       --native-token                Use native XLM SAC instead of an issued asset
   -o, --output <PATH>               Transcript output file (default: transcripts/e2e-testnet-<timestamp>.json)
-      --scenario <all|happy|default|non-delivery> Scenario to run (default: all)
+      --scenario <all|happy|default|non-delivery|receipt-lifecycle> Scenario to run (default: all)
   -h, --help                        Show this help message
 USAGE
 }
@@ -98,8 +98,9 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --native-token)
+      # Resolved per network below: the native SAC's contract ID is derived
+      # from the network passphrase, so testnet's ID does not exist elsewhere.
       USE_NATIVE_TOKEN=1
-      TOKEN="CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
       shift
       ;;
     -o|--output)
@@ -178,7 +179,12 @@ STRANGER_ADDR="$(stellar keys address "$STRANGER")"
 DEPLOYER_ADDR="$(stellar keys address "$DEPLOYER")"
 
 # Setup token: use issued asset by default (exact zero-dust balances) or native XLM SAC
-if [[ -z "$TOKEN" ]]; then
+if [[ -z "$TOKEN" && "$USE_NATIVE_TOKEN" -eq 1 ]]; then
+  # A fresh local network has no native SAC yet; on testnet/futurenet it
+  # already exists and the deploy is a harmless no-op failure.
+  stellar contract asset deploy --asset native --source-account "$DEPLOYER" --network "$NETWORK" >/dev/null 2>&1 || true
+  TOKEN="$(stellar contract id asset --asset native --network "$NETWORK")"
+elif [[ -z "$TOKEN" ]]; then
   log "==> Setting up test asset ($ASSET_CODE) with trustlines and buyer mint (300,000,000 stroops)..."
   TOKEN="$("$SCRIPT_DIR/test-asset.sh" \
     --network "$NETWORK" \
@@ -357,6 +363,51 @@ invoke_step() {
         buyer: $buyer_balance,
         cooperative: $coop_balance
       }
+    }'
+}
+
+invoke_registry_step() {
+  local step_num="$1"
+  local action="$2"
+  local caller="$3"
+  local registry_id="$4"
+  shift 4
+  local call_args=("$@")
+
+  log "    [Registry step $step_num] $caller -> $action (${call_args[*]:-})..."
+  local out
+  if ! out="$(stellar contract invoke --id "$registry_id" --source-account "$caller" --network "$NETWORK" --send=yes -- "$action" "${call_args[@]}" 2>&1)"; then
+    echo "error: receipt registry call $action failed" >&2
+    echo "$out" >&2
+    return 1
+  fi
+  local tx_hash
+  tx_hash="$(extract_tx_hash "$out")"
+  if [[ "$tx_hash" == "unknown" ]]; then
+    echo "error: receipt registry call $action returned no transaction hash" >&2
+    echo "$out" >&2
+    return 1
+  fi
+
+  local args_json="[]"
+  if [[ ${#call_args[@]} -gt 0 ]]; then
+    args_json="$(printf '%s\n' "${call_args[@]}" | jq -R . | jq -s .)"
+  fi
+  jq -n \
+    --arg step "$step_num" \
+    --arg action "$action" \
+    --arg caller "$caller" \
+    --arg registry_id "$registry_id" \
+    --arg tx_hash "$tx_hash" \
+    --argjson args "$args_json" \
+    '{
+      step: ($step | tonumber),
+      action: $action,
+      caller: $caller,
+      registry_id: $registry_id,
+      args: $args,
+      tx_hash: $tx_hash,
+      result: "ok"
     }'
 }
 
@@ -759,6 +810,150 @@ run_seller_nondelivery() {
     }'
 }
 
+# =============================================================================
+# SCENARIO 4: Receipt Registry Intake, Pledge, Delivery, and Settlement
+# =============================================================================
+run_receipt_lifecycle() {
+  log ""
+  log "============================================================================="
+  log "Scenario 4: Receipt Registry Intake -> Pledge -> Lock -> Delivery -> Settle"
+  log "============================================================================="
+
+  local depot="$WAREHOUSE_ADDR"
+  local lot_id="0000000000000000000000000000000000000000000000000000000000000415"
+  local evidence_hash="0000000000000000000000000000000000000000000000000000000000000416"
+  local registry_json registry_id registry_deploy_tx registry_wasm_hash
+  registry_json="$("$SCRIPT_DIR/deploy.sh" \
+    --network "$NETWORK" --contract receipt-registry --source "$DEPLOYER")"
+  registry_id="$(echo "$registry_json" | jq -r .contract_id)"
+  registry_deploy_tx="$(echo "$registry_json" | jq -r .deploy_tx_hash)"
+  registry_wasm_hash="$(echo "$registry_json" | jq -r .wasm_hash)"
+  log "    Receipt registry: $registry_id"
+
+  local escrow_json escrow_id escrow_deploy_tx escrow_init_tx escrow_wasm_hash
+  escrow_json="$("$SCRIPT_DIR/deploy.sh" \
+    --network "$NETWORK" \
+    --source "$BUYER" \
+    --buyer "$BUYER" \
+    --cooperative "$COOP" \
+    --warehouse-operator "$WAREHOUSE" \
+    --token "$TOKEN" \
+    --total-amount 100000000 \
+    --advance1-bps 1500 \
+    --advance2-bps 2000 \
+    --claim-window-secs 300 \
+    --remainder-window-secs 300 \
+    --delivery-window-secs 600 \
+    --contracted-quantity 1000 \
+    --season 2026 \
+    --grade-price-bps '[10000,9000,7500]')"
+  escrow_id="$(echo "$escrow_json" | jq -r .contract_id)"
+  escrow_deploy_tx="$(echo "$escrow_json" | jq -r .deploy_tx_hash)"
+  escrow_init_tx="$(echo "$escrow_json" | jq -r .init_tx_hash)"
+  escrow_wasm_hash="$(echo "$escrow_json" | jq -r .wasm_hash)"
+  sleep 2
+  [[ "$(get_contract_status "$escrow_id")" == "Draft" ]] || {
+    echo "error: receipt lifecycle escrow did not initialize in Draft" >&2
+    return 1
+  }
+
+  local steps="[]"
+  local call_json
+  call_json="$(invoke_registry_step 1 "publish_capacity" "$WAREHOUSE" "$registry_id" \
+    --operator "$WAREHOUSE_ADDR" --depot "$depot" --season 2026 --capacity 1000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  local escrow_call
+  escrow_call="$(invoke_step 2 "set_receipt_registry" "$BUYER" "$escrow_id" "Draft" 0 \
+    --registry "$registry_id")" || return 1
+  steps="$(echo "$steps" | jq ". + [$escrow_call]")"
+
+  call_json="$(invoke_registry_step 3 "book_capacity" "$WAREHOUSE" "$registry_id" \
+    --operator "$WAREHOUSE_ADDR" --escrow "$escrow_id" --depot "$depot" \
+    --season 2026 --quantity 1000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  call_json="$(invoke_registry_step 4 "issue_lot" "$WAREHOUSE" "$registry_id" \
+    --operator "$WAREHOUSE_ADDR" --lot_id "$lot_id" --depot "$depot" \
+    --season 2026 --quantity 1000 --evidence_hash "$evidence_hash")" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  call_json="$(invoke_registry_step 5 "pledge_lot" "$COOP" "$registry_id" \
+    --cooperative "$COOP_ADDR" --escrow "$escrow_id" --lot_id "$lot_id" --quantity 1000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  local s6
+  s6="$(invoke_step 6 "lock" "$BUYER" "$escrow_id" "Locked" 35000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s6]")"
+  local s7
+  s7="$(invoke_step 7 "release_advance_1" "$COOP" "$escrow_id" "Advance1Released" 35000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s7]")"
+  local s8
+  s8="$(invoke_step 8 "claim_advance_1" "$COOP" "$escrow_id" "Advance1Released" 20000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s8]")"
+  local s9
+  s9="$(invoke_step 9 "mark_checkpoint" "$WAREHOUSE" "$escrow_id" "CheckpointPassed" 20000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s9]")"
+  local s10
+  s10="$(invoke_step 10 "release_advance_2" "$COOP" "$escrow_id" "Advance2Released" 20000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s10]")"
+  local s11
+  s11="$(invoke_step 11 "claim_advance_2" "$COOP" "$escrow_id" "Advance2Released" 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s11]")"
+  local s12
+  s12="$(invoke_step 12 "ready_for_delivery" "$COOP" "$escrow_id" "ReadyForDelivery" 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s12]")"
+  local s13
+  s13="$(invoke_step 13 "fund_remainder" "$BUYER" "$escrow_id" "ReadyForDelivery" 65000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s13]")"
+
+  call_json="$(invoke_registry_step 14 "record_delivery" "$WAREHOUSE" "$registry_id" \
+    --operator "$WAREHOUSE_ADDR" --escrow "$escrow_id" --lot_id "$lot_id" --quantity 1000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+  local s15
+  s15="$(invoke_step 15 "confirm_delivery" "$WAREHOUSE" "$escrow_id" "Delivered" 65000000 \
+    --delivered-quantity 1000 --grade-index 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s15]")"
+  # A plain (non-oracle) deal settles directly: `resolve_fx_shortfall` is only
+  # for oracle-configured commitments and returns OracleNotConfigured here.
+  local s16
+  s16="$(invoke_step 16 "settle" "$COOP" "$escrow_id" "Settled" 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s16]")"
+  call_json="$(invoke_registry_step 17 "release_terminal" "$DEPLOYER" "$registry_id" \
+    --escrow "$escrow_id")" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  jq -n \
+    --arg name "receipt_registry_lifecycle" \
+    --arg registry_id "$registry_id" \
+    --arg registry_deploy_tx "$registry_deploy_tx" \
+    --arg registry_wasm_hash "$registry_wasm_hash" \
+    --arg escrow_id "$escrow_id" \
+    --arg escrow_deploy_tx "$escrow_deploy_tx" \
+    --arg escrow_init_tx "$escrow_init_tx" \
+    --arg escrow_wasm_hash "$escrow_wasm_hash" \
+    --arg lot_id "$lot_id" \
+    --arg evidence_hash "$evidence_hash" \
+    --argjson steps "$steps" \
+    '{
+      name: $name,
+      receipt_registry: {
+        contract_id: $registry_id,
+        deploy_tx_hash: $registry_deploy_tx,
+        wasm_hash: $registry_wasm_hash
+      },
+      escrow: {
+        contract_id: $escrow_id,
+        deploy_tx_hash: $escrow_deploy_tx,
+        init_tx_hash: $escrow_init_tx,
+        wasm_hash: $escrow_wasm_hash
+      },
+      lot_id: $lot_id,
+      evidence_hash: $evidence_hash,
+      steps: $steps
+    }'
+}
+
 SCENARIOS_JSON="[]"
 
 # Run chosen scenarios
@@ -775,6 +970,11 @@ fi
 if [[ "$SELECTED_SCENARIO" == "all" || "$SELECTED_SCENARIO" == "non-delivery" ]]; then
   N_JSON="$(run_seller_nondelivery)" || exit 1
   SCENARIOS_JSON="$(echo "$SCENARIOS_JSON" | jq ". + [$N_JSON]")"
+fi
+
+if [[ "$SELECTED_SCENARIO" == "all" || "$SELECTED_SCENARIO" == "receipt-lifecycle" ]]; then
+  R_JSON="$(run_receipt_lifecycle)" || exit 1
+  SCENARIOS_JSON="$(echo "$SCENARIOS_JSON" | jq ". + [$R_JSON]")"
 fi
 
 # Write final JSON transcript
