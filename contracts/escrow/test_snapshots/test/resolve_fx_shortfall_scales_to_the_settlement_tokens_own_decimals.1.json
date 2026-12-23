@@ -52,6 +52,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "caller_bounty_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "claim_window_secs"
                       },
                       "val": {
@@ -68,10 +76,34 @@
                     },
                     {
                       "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "delivery_window_secs"
                       },
                       "val": {
                         "u64": "10368000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "draft_expiry_secs"
+                      },
+                      "val": {
+                        "u64": "0"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "floor_price_per_unit"
+                      },
+                      "val": {
+                        "i128": "0"
                       }
                     },
                     {
@@ -94,6 +126,18 @@
                     },
                     {
                       "key": {
+                        "symbol": "payout_rung"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
@@ -106,6 +150,14 @@
                       },
                       "val": {
                         "i128": "1000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -158,11 +210,29 @@
                     },
                     {
                       "key": {
+                        "symbol": "fx_cap"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "fx_floor"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "max_age_secs"
                       },
                       "val": {
                         "u64": "3600"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "max_divergence_bps"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -179,6 +249,42 @@
                       "val": {
                         "symbol": "NGN"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "secondary_oracle"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "secondary_price_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "secondary_stellar_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "stellar_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "twap_records"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "twap_window_secs"
+                      },
+                      "val": "void"
                     }
                   ]
                 },
@@ -741,6 +847,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "caller_bounty_bps"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "claim_window_secs"
                             },
                             "val": {
@@ -813,6 +927,46 @@
                                   "symbol": "Draft"
                                 }
                               ]
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "draft_deadline"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_price_per_unit"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_amount"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_deadline"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "floor_topup_funded"
+                            },
+                            "val": {
+                              "bool": false
                             }
                           },
                           {
@@ -948,6 +1102,12 @@
                           },
                           {
                             "key": {
+                              "symbol": "previous_escrow"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "remainder_deadline"
                             },
                             "val": {
@@ -1021,6 +1181,18 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "OracleConfig"
                           }
                         ]
@@ -1037,11 +1209,29 @@
                           },
                           {
                             "key": {
+                              "symbol": "fx_cap"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "fx_floor"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "max_age_secs"
                             },
                             "val": {
                               "u64": "3600"
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "max_divergence_bps"
+                            },
+                            "val": "void"
                           },
                           {
                             "key": {
@@ -1058,6 +1248,42 @@
                             "val": {
                               "symbol": "NGN"
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "secondary_oracle"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "secondary_price_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "secondary_stellar_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "stellar_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "twap_records"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "twap_window_secs"
+                            },
+                            "val": "void"
                           }
                         ]
                       }

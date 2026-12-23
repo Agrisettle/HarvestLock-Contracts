@@ -99,11 +99,20 @@ impl Fixture {
         mock_oracle::MockOracleClient::new(&env, &oracle_id).set_price(&66_700_000_000, &0);
         let oracle = OracleConfig {
             oracle_contract: oracle_id.clone(),
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: 3_600,
             // Big enough to create an FX shortfall after a full delivery, so
             // the fund/expire-shortfall states are reachable.
             denominated_amount: 2_000_000_000,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         };
 
         let escrow_id = env.register(EscrowContract, ());
@@ -366,6 +375,11 @@ enum Method {
     CancelWithUnwind,
     GetUnwindTerms,
     ReassignBuyer,
+    SetBuyerApproval,
+    TransferBuyer,
+    IsBuyerApproved,
+    SetCover,
+    GetCover,
     FlagDispute,
     FlagDisputeWithReason,
     AddEvidence,
@@ -378,6 +392,12 @@ enum Method {
     GetDisputeContext,
     EscalateDispute,
     ArbiterRule,
+    ConfigureArbiterPanel,
+    GetPanelConfig,
+    GetPanelState,
+    CommitPanelVote,
+    RevealPanelVote,
+    TallyPanel,
     GetPreviousEscrow,
     ConfigureArbitration,
     GetArbiterConfig,
@@ -390,6 +410,7 @@ enum Method {
     GetCommitment,
     AvailableActions,
     GetCommitmentView,
+    GetReceivable,
 }
 
 fn arb_method() -> impl Strategy<Value = Method> {
@@ -429,6 +450,11 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::CancelWithUnwind),
         Just(Method::GetUnwindTerms),
         Just(Method::ReassignBuyer),
+        Just(Method::SetBuyerApproval),
+        Just(Method::TransferBuyer),
+        Just(Method::IsBuyerApproved),
+        Just(Method::SetCover),
+        Just(Method::GetCover),
         Just(Method::FlagDispute),
         Just(Method::FlagDisputeWithReason),
         Just(Method::AddEvidence),
@@ -441,6 +467,12 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::GetDisputeContext),
         Just(Method::EscalateDispute),
         Just(Method::ArbiterRule),
+        Just(Method::ConfigureArbiterPanel),
+        Just(Method::GetPanelConfig),
+        Just(Method::GetPanelState),
+        Just(Method::CommitPanelVote),
+        Just(Method::RevealPanelVote),
+        Just(Method::TallyPanel),
         Just(Method::GetPreviousEscrow),
         Just(Method::ConfigureArbitration),
         Just(Method::GetArbiterConfig),
@@ -453,6 +485,7 @@ fn arb_method() -> impl Strategy<Value = Method> {
         Just(Method::GetCommitment),
         Just(Method::AvailableActions),
         Just(Method::GetCommitmentView),
+        Just(Method::GetReceivable),
     ]
 }
 
@@ -516,9 +549,18 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::ReplaceOracleConfig => {
                 let new_config = OracleConfig {
                     oracle_contract: f.oracle_id.clone(),
-                    price_asset: Symbol::new(&f.env, "NGN"),
+                    price_asset: Some(Symbol::new(&f.env, "NGN")),
+                    stellar_asset: None,
                     max_age_secs: args.max_age_secs,
                     denominated_amount: args.denominated_amount,
+                    secondary_oracle: None,
+                    secondary_price_asset: None,
+                    secondary_stellar_asset: None,
+                    max_divergence_bps: None,
+                    twap_records: None,
+                    twap_window_secs: None,
+                    fx_floor: None,
+                    fx_cap: None,
                 };
                 f.escrow
                     .try_replace_oracle_config(&new_config)
@@ -647,6 +689,31 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                     .try_reassign_buyer(&new_buyer)
                     .is_ok_and(|inner| inner.is_ok())
             }
+            Method::SetBuyerApproval => {
+                let candidate = Address::generate(&f.env);
+                f.escrow
+                    .try_set_buyer_approval(&candidate, &true)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::TransferBuyer => {
+                let new_buyer = Address::generate(&f.env);
+                f.escrow
+                    .try_transfer_buyer(&new_buyer)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::SetCover => {
+                let cover = Address::generate(&f.env);
+                f.escrow
+                    .try_set_cover(&Some(cover))
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetCover => f.escrow.try_get_cover().is_ok_and(|inner| inner.is_ok()),
+            Method::IsBuyerApproved => {
+                let candidate = Address::generate(&f.env);
+                f.escrow
+                    .try_is_buyer_approved(&candidate)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
             Method::FlagDispute => {
                 let flagger = args.flagger(f);
                 f.escrow
@@ -726,17 +793,55 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
                 .try_escalate_dispute()
                 .is_ok_and(|inner| inner.is_ok()),
             Method::ArbiterRule => {
-                let outcome = match args.grade_index % 5 {
+                let outcome = match args.grade_index % 6 {
                     0 => RulingOutcome::Resume,
                     1 => RulingOutcome::CancelAndRefund,
                     2 => RulingOutcome::ForfeitToBuyer,
                     3 => RulingOutcome::DefaultToCooperative,
+                    4 => RulingOutcome::SettleAsAttested,
                     _ => RulingOutcome::SplitFunds,
                 };
                 f.escrow
                     .try_arbiter_rule(&outcome, &args.share_bps)
                     .is_ok_and(|inner| inner.is_ok())
             }
+            Method::ConfigureArbiterPanel => {
+                let cfg = harvestlock_escrow::PanelConfig {
+                    arbiters: soroban_sdk::Vec::from_array(&f.env, [Address::generate(&f.env)]),
+                    threshold: args.grade_index,
+                    negotiation_window_secs: args.max_age_secs,
+                    commit_window_secs: args.max_age_secs,
+                    reveal_window_secs: args.max_age_secs,
+                };
+                f.escrow
+                    .try_configure_arbiter_panel(&cfg)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::GetPanelConfig => f
+                .escrow
+                .try_get_panel_config()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetPanelState => f
+                .escrow
+                .try_get_panel_state()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::CommitPanelVote => {
+                let hash = soroban_sdk::BytesN::from_array(&f.env, &[args.member_count; 32]);
+                f.escrow
+                    .try_commit_panel_vote(&args.flagger(f), &hash)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::RevealPanelVote => {
+                let salt = soroban_sdk::BytesN::from_array(&f.env, &[args.member_count; 32]);
+                let vote = harvestlock_escrow::PanelVote {
+                    outcome: RulingOutcome::SplitFunds,
+                    coop_bps: args.share_bps,
+                };
+                f.escrow
+                    .try_reveal_panel_vote(&args.flagger(f), &vote, &salt)
+                    .is_ok_and(|inner| inner.is_ok())
+            }
+            Method::TallyPanel => f.escrow.try_tally_panel().is_ok_and(|inner| inner.is_ok()),
             Method::GetPreviousEscrow => f
                 .escrow
                 .try_get_previous_escrow()
@@ -775,6 +880,10 @@ fn invoke(f: &Fixture, method: Method, args: &Args) -> bool {
             Method::GetCommitmentView => f
                 .escrow
                 .try_get_commitment_view()
+                .is_ok_and(|inner| inner.is_ok()),
+            Method::GetReceivable => f
+                .escrow
+                .try_get_receivable()
                 .is_ok_and(|inner| inner.is_ok()),
         }
     }));

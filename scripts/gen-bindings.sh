@@ -17,7 +17,7 @@
 #
 # ## Pinned CLI version
 #
-# `stellar-cli 28.1.0` is what `docs/ts-bindings-comparison.md` §1 used to
+# `stellar-cli 30.0.1` is what `docs/ts-bindings-comparison.md` §1 uses to
 # produce the committed bindings, so it is the version this script expects
 # by default. A different CLI version can produce a different (though
 # usually compatible) emission; the point of the drift check is to catch
@@ -25,16 +25,12 @@
 # upgrade is being made, and update the pin in this script, the doc, and
 # the Reference section of the README in the same PR.
 #
-# ## Why this script and not a CI step
+# ## CI and local use
 #
-# `.github/PULL_REQUEST_TEMPLATE.md` says contributors do not change
-# workflows — CI is maintainer-managed, part of the protocol's safety
-# story. So this ships as a script + docs; a maintainer wires the
-# `--check` invocation into `.github/workflows/test.yml` in a separate
-# follow-up PR. The script's two modes are independently usable: a
-# contributor runs it to regenerate after touching a public contract
-# signature; the maintainer's eventual CI job runs `--check` to fail PRs
-# that forgot to.
+# `.github/workflows/test.yml` runs `--check` after building the WASM, so a
+# public signature change cannot merge without regenerated bindings. The
+# generation mode remains available for contributors to refresh the vendored
+# package locally.
 #
 # ## Dependencies
 #
@@ -71,7 +67,7 @@ modified.
 
 Environment:
   STELLAR_CLI_VERSION   Override the pinned stellar-cli version
-                        (default: 28.1.0).
+                        (default: 30.0.1).
 USAGE
 }
 
@@ -89,7 +85,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
-PINNED_CLI_VERSION="${STELLAR_CLI_VERSION:-28.1.0}"
+PINNED_CLI_VERSION="${STELLAR_CLI_VERSION:-30.0.1}"
 WASM_PATH="target/wasm32v1-none/release/harvestlock_escrow.wasm"
 COMMITTED_DIR="bindings/typescript"
 
@@ -139,6 +135,9 @@ stellar contract bindings typescript \
   --wasm "$WASM_PATH" \
   --output-dir "$TMP_OUT" \
   --overwrite
+
+# Normalize trailing whitespace emitted on blank rustdoc lines by stellar-cli.
+sed -i 's/[[:blank:]]*$//' "$TMP_OUT/src/index.ts"
 
 # Pin the generating WASM's hash alongside the bindings themselves, so a
 # reader can tell at a glance which WASM the emitted spec came from
@@ -208,6 +207,7 @@ if [[ $CHECK_MODE -eq 1 ]]; then
   if diff -r \
       --exclude=node_modules \
       --exclude=dist \
+      --exclude=receipt-registry \
       --exclude=.gitignore \
       --exclude=README.md \
       --exclude=test \
@@ -222,6 +222,7 @@ if [[ $CHECK_MODE -eq 1 ]]; then
     diff -r \
       --exclude=node_modules \
       --exclude=dist \
+      --exclude=receipt-registry \
       --exclude=.gitignore \
       --exclude=README.md \
       --exclude=test \
@@ -264,6 +265,11 @@ if [[ -d "$COMMITTED_DIR/test" ]]; then
   SAVED_TEST="$(mktemp -d)"
   cp -R "$COMMITTED_DIR/test/." "$SAVED_TEST/"
 fi
+SAVED_RECEIPT_REGISTRY=""
+if [[ -d "$COMMITTED_DIR/receipt-registry" ]]; then
+  SAVED_RECEIPT_REGISTRY="$(mktemp -d)"
+  cp -R "$COMMITTED_DIR/receipt-registry/." "$SAVED_RECEIPT_REGISTRY/"
+fi
 rm -rf "$COMMITTED_DIR"
 mkdir -p "$COMMITTED_DIR"
 # Copy the generated contents in — `cp -R "$TMP_OUT"/. "$COMMITTED_DIR/"`
@@ -289,6 +295,11 @@ if [[ -n "$SAVED_TEST" ]]; then
   mkdir -p "$COMMITTED_DIR/test"
   cp -R "$SAVED_TEST/." "$COMMITTED_DIR/test/"
   rm -rf "$SAVED_TEST"
+fi
+if [[ -n "$SAVED_RECEIPT_REGISTRY" ]]; then
+  mkdir -p "$COMMITTED_DIR/receipt-registry"
+  cp -R "$SAVED_RECEIPT_REGISTRY/." "$COMMITTED_DIR/receipt-registry/"
+  rm -rf "$SAVED_RECEIPT_REGISTRY"
 fi
 echo "OK: $COMMITTED_DIR regenerated from WASM $WASM_HASH"
 echo "    Review the diff, then commit (the .wasm-sha256 file pins which WASM this came from)."

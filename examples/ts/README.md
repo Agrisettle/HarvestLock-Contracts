@@ -1,3 +1,10 @@
+# TypeScript examples
+
+| Example | What it shows |
+|---|---|
+| [`member-claim/`](./member-claim/README.md) | A member claims their Rung 2 share with a Merkle proof, verifying the API's member list against the root committed on chain (#389) |
+| `cancel-multiparty.ts` (below) | Collecting multi-party Soroban auth for `cancel` |
+
 # Collecting multi-party auth for `cancel`
 
 `cancel` on HarvestLock requires the buyer **and** the cooperative:

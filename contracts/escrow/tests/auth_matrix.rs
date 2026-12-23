@@ -22,6 +22,7 @@ mod common;
 
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW, GRADE_PRICE_BPS, WINDOW};
 use harvestlock_escrow::testutils::test_meta;
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
     AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason, EscrowContract,
     EscrowContractClient, LossBearer, OracleConfig, RulingOutcome, YieldConfig, YieldRecipient,
@@ -290,6 +291,12 @@ fn initialize_requires_exactly_buyer() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &None,
@@ -495,6 +502,44 @@ fn reassign_buyer_requires_buyer_cooperative_and_incoming_buyer() {
 }
 
 #[test]
+fn set_cover_requires_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    let cover = Address::generate(&w.env);
+    w.contract.set_cover(&Some(cover));
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "set_cover",
+    );
+    w.contract.get_cover();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_cover");
+}
+
+#[test]
+fn the_allow_list_route_needs_the_cooperative_first_and_both_buyers_after() {
+    let w = world(1_500, 2_000);
+    drive_to_locked(&w);
+    let new_buyer = Address::generate(&w.env);
+    w.contract.set_buyer_approval(&new_buyer, &true);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.cooperative],
+        "set_buyer_approval",
+    );
+    w.contract.is_buyer_approved(&new_buyer);
+    assert_exact_signers(&w.env, &w.contract.address, &[], "is_buyer_approved");
+    w.contract.transfer_buyer(&new_buyer);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &new_buyer],
+        "transfer_buyer",
+    );
+}
+
+#[test]
 fn flag_dispute_requires_exactly_the_flagger_for_each_party() {
     for label in ["buyer", "cooperative", "warehouse"] {
         let w = world(1_500, 2_000);
@@ -556,9 +601,18 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
 
     let oracle_config = OracleConfig {
         oracle_contract: oracle_id.clone(),
-        price_asset: Symbol::new(&env, "GBP"),
+        price_asset: Some(Symbol::new(&env, "GBP")),
+        stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 1_500_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
 
     let token_admin = Address::generate(&env);
@@ -586,6 +640,12 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &Some(oracle_config),
@@ -806,6 +866,12 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &None,
     );
@@ -1060,9 +1126,18 @@ fn replace_oracle_config_requires_buyer_and_cooperative() {
     drive_to_delivered_oracle(&w);
     let new_config = OracleConfig {
         oracle_contract: oracle.address.clone(),
-        price_asset: Symbol::new(&w.env, "GBP"),
+        price_asset: Some(Symbol::new(&w.env, "GBP")),
+        stellar_asset: None,
         max_age_secs: 7_200,
         denominated_amount: 1_500_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
     let _ = w.env.auths();
     w.contract.replace_oracle_config(&new_config);

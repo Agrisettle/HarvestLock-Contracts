@@ -18,9 +18,9 @@ full matrix.
 
 ## TL;DR
 
-- 40 public functions, 5 authorization shapes, **zero un-gated
-  fund-moving paths**: 21 auth-gated calls and 19 permissionless calls
-  (9 permissionless state changes + 10 no-auth views).
+- 46 public functions, 5 authorization shapes, **zero un-gated
+  fund-moving paths**: 24 auth-gated calls and 22 permissionless calls
+  (9 permissionless state changes + 13 no-auth views).
 - **Permissionless is deliberate, and safe by construction** — a
   permissionless call can only complete a check the deal already fixed at
   lock-in (a deadline lapsed, both tranches resolved, FX comparison
@@ -32,8 +32,8 @@ full matrix.
 - Two deliberate divergences from a plain PRD reading — both *stricter*
   than the PRD, both documented below: `reassign_buyer` requires a third
   signature (the incoming buyer's) beyond §4.8's "cooperative consent";
-  and the PRD's member-list "joint amendment" path does not exist on
-  chain (the ledger is immutable, as §4.9's record-only design intends).
+  and the PRD's member-list "joint amendment" path is buyer **and**
+  cooperative, with the total share fixed (#380, §3.2).
 
 ## 1. The complete matrix
 
@@ -45,6 +45,19 @@ calls no `require_auth()` at all.
 | --- | --- | --- |
 | `initialize` | **Buyer only** | §4.5 — the buyer fixes the deal's release conditions at creation; cooperative/operator co-signing creation is not asked for. |
 | `set_allocation` | **Cooperative** | §4.9 Rung 1 — the cooperative authors the member entitlement record. Cooperative-gated, not buyer-consented (it is the cooperative's own membership data). |
+| `set_allocation_root` | **Cooperative** | #388 — commits the member wallet list as a Merkle root, the same author and `Draft`-only rule as `set_allocation`. Only on a Rung 2/3 commitment (#378). |
+| `claim_share` | **The member's wallet** (the one in the leaf) | #388 — a correct proof signed by anyone else is refused; the wallet is part of what the root commits to. |
+| `sweep_member_pool` | **Permissionless** | #388 — after the claim window, pays what is left to the cooperative, a recipient fixed by the terms. |
+| `push_shares` | **Permissionless** | #378 — pays leaves of the committed root to their bound wallets, or to the cooperative for a member who has none. The caller chooses who is paid next, never to whom or how much; every destination is a wallet in the root the buyer agreed to. |
+| `bind_member_wallet` | **Member's wallet + cooperative** | #379 — opts a member in to Rung 3 pushes. The wallet signs so nobody is made a payee without their key; the cooperative signs because the member is its own. Re-binding needs both again plus `wallet_rebind_cooldown_secs`. Routes no money: a push still goes only to the wallet in the leaf. |
+| `amend_allocation` | **Buyer + cooperative** | PRD "Member list disputed" / #380 — the "joint amendment" the PRD allows post-lock-in. Both sign because the buyer agreed the old division; the total share cannot change, so neither can move value between the members and the cooperative. Never while `Disputed` or after `settle`. |
+| `mark_member_departed` | **Buyer + cooperative**, plus **the member's wallet** for a voluntary departure | PRD §16.3 / #381 — the agreed `departed_member_policy` decides where the share goes; the signers only establish the fact of the departure. A voluntary leaver's wallet is checked against the allocation root. |
+| `sweep_unclaimed_member_shares` | **Permissionless** | #382 — like `sweep_member_pool`: after the member claim window, pays what is left to the cooperative, a recipient fixed by the terms, and names each unclaimed member. |
+| `set_member_registry` | **Buyer + cooperative** | #391 — agrees the member-uniqueness registry, `Draft` only. |
+| `consent_multi_commitment` | **Cooperative** | #391 — half of the two-party multi-crop override. |
+| `release_members` | **Permissionless** | #391 — frees a terminal commitment's members in the registry; moves no funds. |
+| `get_allocation_root`, `get_member_pool`, `has_claimed`, `quote_share`, `get_member_registry`, `get_member_wallet`, `get_allocation_version`, `get_departed_members` | **None (views)** | Read-only (#388–#391, #379, #380, #381). |
+| `set_cover` | **Buyer + cooperative** | #435 — attaches or detaches a parametric cover before the lock. Both sign because it changes what `lock` charges the buyer and what the cooperative is protected by. |
 | `lock` | **Buyer** | §8 — deposit of the advance tranches happens "on lock-in". |
 | `release_advance_1` | **Permissionless** | §8 tranche 1 — merely opens the claim window; can't move funds. |
 | `claim_advance_1` | **Cooperative** | §8 — the tranche-1 entitlement holder claims it. |
@@ -67,6 +80,8 @@ calls no `require_auth()` at all.
 | `expire_fx_shortfall_window` | **Permissionless** | Buyer-default path if the top-up never funds; same uncontested deadline logic as `expire_remainder_window`. |
 | `cancel` | **Buyer + cooperative** | Edge table — "Mutual cancellation: defined unwind… no penalty, logged". Mutual by definition, both signatures required. |
 | `reassign_buyer` | **Current buyer + cooperative + incoming buyer** | §4.8 — "transferable to another KYB-verified buyer with cooperative consent". The *incoming buyer's* signature is deliberately beyond the PRD (see §3.1). |
+| `set_buyer_approval` | **Cooperative** | §4.8 "with cooperative consent", given ahead of time (#434). Decides which addresses `transfer_buyer` accepts; moves nothing. Also legal while `Disputed`, so an approval can be withdrawn before a lapsed freeze lets the position move again. |
+| `transfer_buyer` | **Current buyer + incoming buyer** | §4.8 — `reassign_buyer` with the cooperative's recorded approval in place of its live signature (#434). An address without one is refused with `BuyerNotApproved`. |
 | `reassign_operator` | **Current buyer + cooperative + incoming operator** | #203 — three-party consent transfers the `warehouse_operator` position. Requires the incoming operator's signature so a third party cannot be saddled with the `confirm_delivery` attestation obligation without their knowledge. |
 | `flag_dispute` | **The flagger**, who must be one of the three named parties (own auth; strangers rejected `NotAParty`) | §4.8 must-have "dispute flagging with defined escalation"; optionally records `reason_code` and anchors an initial `evidence_hash` (#445). See `dispute-scope.md`. |
 | `add_evidence` | **The caller**, who must be one of the three named parties (own auth; strangers rejected `NotAParty`) | Anchors a 32-byte evidence digest while `Disputed`, capped at `MAX_DISPUTE_EVIDENCE` (#445). |
@@ -78,13 +93,21 @@ calls no `require_auth()` at all.
 | `accept_arbitration` | **Configured arbiter** | Posts `bond_amount`, opens `ruling_deadline`, and extends `dispute_deadline` to at least `ruling_deadline` (#446). |
 | `arbiter_rule_split` | **Configured arbiter** | Issues binding partial-split ruling within `ruling_deadline`, receiving `fee + bond` and settling remaining escrow into `SettledBySplit` (#443, #446). |
 | `forfeit_arbiter_bond` | **Permissionless** | Callable strictly after `ruling_deadline` on arbiter no-show: refunds paid fees and splits forfeited bond 50/50 between buyer and cooperative (#446). |
+| `configure_arbiter_panel` | **Buyer + cooperative** | One-time opt-in k-of-n arbiter panel in `Draft` before `lock` (#442). No panel member may be a named party. |
+| `commit_panel_vote`, `reveal_panel_vote` | **The voting arbiter**, who must be on the panel (strangers rejected `NotAPanelArbiter`) | Commit and open one hidden vote in the active dispute (#442). |
+| `tally_panel` | **Permissionless** | Applies the result the revealed votes already fix; the caller chooses nothing (#442). |
+| `get_panel_config`, `get_panel_state` | **None (views)** | Read-only (#442). |
 | `configure_yield` | **Buyer + cooperative** | One-time opt-in yield strategy, distribution policy and loss-bearer rule in `Draft` before `lock` (#429–#431). |
 | `retry_withdrawal` | **Permissionless** | Pays only payouts already recorded as owed (`PendingWithdrawal`), oldest first; not status-gated so terminal commitments can still collect (#431). |
 | `assign_receivable` | **Cooperative + lender** | Assigns the cooperative's terminal payouts to `lender` up to `amount_cap` (#432). The buyer is notified by event, not asked: its own payouts are untouched. |
 | `revoke_receivable` | **Cooperative + lender** | Revocation only with the lender's consent (#432). |
 | `get_yield_config`, `get_yield_state`, `get_receivable` | **None (views)** | Read-only (#429–#432). |
+| `configure_depeg_breaker` | **Buyer + cooperative** | One-time depeg circuit breaker — oracle feed, peg, threshold, maximum hold and loss-allocation rule — agreed in `Draft` before `lock` (#417). No setter and no admin override afterwards. |
+| `check_peg` | **Permissionless** | Records an oracle fact only: opens the one peg hold (token off-peg or feed unreadable) or closes it on a fresh in-band quote (#417). Takes no outcome parameter and moves nothing. |
+| `get_depeg_config`, `get_peg_hold` | **None (views)** | Read-only (#417). |
 | `claim_all_open_tranches` | **Cooperative** | #457 — claims every open, unclaimed tranche in one call; once, for the whole batch. |
-| `get_oracle_config`, `get_metadata`, `get_price_index_config`, `get_price_index_base`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256, schema version 3 since #456); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. `get_metadata` (#456), `get_price_index_config` and `get_price_index_base` (#455) expose the new stored config and snapshot. |
+| `get_oracle_config`, `get_metadata`, `get_price_index_config`, `get_price_index_base`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256, schema version 4 since #378); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. `get_metadata` (#456), `get_price_index_config` and `get_price_index_base` (#455) expose the new stored config and snapshot. |
+| `get_oracle_config`, `oracle_rate`, `get_allocation`, `get_dispute_evidence`, `get_arbiter_config`, `get_arbitration_state`, `get_status`, `get_commitment`, `get_commitment_view`, `get_receivable_view`, `is_buyer_approved`, `get_cover`, `available_actions` | **None (views)** | Read-only; no state change, no funds. `get_commitment_view` is the versioned read model (#256); `get_commitment` stays for backward compatibility. `available_actions` reports each currently legal state-changing call's function name, `AuthParty` and `ActionDeadline`; it is derived from the same private `can_*` predicates the real guards call. |
 
 Auth internals worth knowing when reading the code: `claim_advance_1/2`
 and `claim_all_open_tranches` route through the private `claim_tranche` /
@@ -128,7 +151,7 @@ amount as well as the call:
 
 | Call | Amount covered by the buyer's signature tree |
 | --- | --- |
-| `lock` | `deposit_amount` = `(advance1_bps + advance2_bps)` of `total_amount` |
+| `lock` | `deposit_amount` = `(advance1_bps + advance2_bps)` of `total_amount`, and a second transfer of the premium to the cover when `set_cover` attached one |
 | `fund_remainder` | `total_amount - deposit_amount` |
 | `fund_fx_shortfall` | `Commitment::fx_shortfall_amount` as computed by `resolve_fx_shortfall` |
 
@@ -190,18 +213,18 @@ there. The contract took the safe superset. **Do not "fix" this to two
 signatures without a product decision that an unwilling buyer can be
 assigned a live obligations contract.**
 
-### 3.2 Member-list disputes: no on-chain "joint amendment"
+### 3.2 Member-list disputes: the "joint amendment" is buyer + cooperative
 
 The PRD's edge-case table says allocation is "immutable post-lock-in
 except by joint amendment; disputes resolve off-chain against the
-recorded list." The contract implements the immutable half — no amend
-function exists — and the off-chain-resolve-against-the-recorded-list
-half is a process matter that needs no contract surface. The "except by
-joint amendment" clause has no on-chain path today. This is consistent
-with §4.9 Rung 1 (record-only ledger), but if a pilot ever needs an
-on-chain amendment, it is new work with real design questions (what
-counts as joint — buyer too? — and how to audit the change); it must not
-be smuggled in as a relaxed guard on `set_allocation`.
+recorded list." `set_allocation` stays one-time and cooperative-only; the
+amendment is a separate call, `amend_allocation` (#380), and the design
+questions this section used to leave open are answered there: "joint"
+means the buyer **and** the cooperative, the total share cannot change,
+it is refused while `Disputed` (a disagreement goes through the dispute
+instead) and after `settle`, and every amendment is audited by a
+gap-free `AllocationAmended.version` sequence. See
+[allocation-amendments.md](./allocation-amendments.md).
 
 ### 3.3 Where the PRD and code agree, verbatim
 

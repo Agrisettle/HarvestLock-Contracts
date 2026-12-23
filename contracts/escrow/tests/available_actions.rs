@@ -16,10 +16,12 @@
 mod common;
 
 use common::*;
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
-    Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty, CommitmentTerms,
-    DisputeReason, Error, EscalationConfig, EscrowContract, EscrowContractClient, LossBearer,
-    OracleConfig, RulingOutcome, Status, YieldConfig, YieldRecipient,
+    panel_commitment, Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty,
+    CommitmentTerms, DepegConfig, DisputeReason, Error, EscalationConfig, EscrowContract,
+    EscrowContractClient, LossBearer, OracleConfig, PanelConfig, PanelVote, RulingOutcome, Status,
+    YieldConfig, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, ConversionError, Env, InvokeError, Symbol, Vec};
@@ -140,13 +142,28 @@ fn oracle_world(denominated_amount: i128) -> World {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &Some(OracleConfig {
             oracle_contract: oracle_id,
-            price_asset: Symbol::new(&env, "NGN"),
+            price_asset: Some(Symbol::new(&env, "NGN")),
+            stellar_asset: None,
             max_age_secs: MAX_QUOTE_AGE,
             denominated_amount,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
+            fx_floor: None,
+            fx_cap: None,
         }),
         &None,
     );
@@ -406,6 +423,90 @@ fn disputed_with_arbiter_already_escalated() -> World {
     w
 }
 
+// -- arbiter panel fixtures (#442): a 1-of-1 panel, so one vote decides --
+
+const PANEL_VOTE: PanelVote = PanelVote {
+    outcome: RulingOutcome::CancelAndRefund,
+    coop_bps: 0,
+};
+
+fn panel_config(env: &Env) -> PanelConfig {
+    PanelConfig {
+        arbiters: Vec::from_array(env, [Address::generate(env)]),
+        threshold: 1,
+        negotiation_window_secs: 3_600,
+        commit_window_secs: 3_600,
+        reveal_window_secs: 3_600,
+    }
+}
+
+fn panel_arbiter(w: &World) -> Address {
+    match w.contract.get_panel_config() {
+        Some(cfg) => cfg.arbiters.get_unchecked(0),
+        None => Address::generate(&w.env),
+    }
+}
+
+fn panel_hash(w: &World, arbiter: &Address) -> BytesN<32> {
+    panel_commitment(
+        &w.env,
+        &w.contract.address,
+        arbiter,
+        w.contract
+            .get_panel_state()
+            .map_or(0, |s| s.commit_deadline),
+        PANEL_VOTE,
+        &BytesN::from_array(&w.env, &[9u8; 32]),
+    )
+}
+
+fn panel_commit_open() -> World {
+    let w = plain_world();
+    w.contract.configure_arbiter_panel(&panel_config(&w.env));
+    w.contract.lock();
+    w.contract.flag_dispute(&w.buyer, &None, &None);
+    w.set_time(w.contract.get_panel_state().unwrap().commit_opens + 1);
+    w
+}
+
+fn panel_reveal_open() -> World {
+    let w = panel_commit_open();
+    let arbiter = panel_arbiter(&w);
+    w.contract
+        .commit_panel_vote(&arbiter, &panel_hash(&w, &arbiter));
+    w.set_time(w.contract.get_panel_state().unwrap().commit_deadline + 1);
+    w
+}
+
+fn panel_ruling_reached() -> World {
+    let w = panel_reveal_open();
+    w.contract.reveal_panel_vote(
+        &panel_arbiter(&w),
+        &PANEL_VOTE,
+        &BytesN::from_array(&w.env, &[9u8; 32]),
+    );
+    // Past the dispute deadline too: the timeout must not be advertised.
+    w.set_time(w.contract.get_commitment().dispute_deadline + 1);
+    w
+}
+
+/// The rows every open dispute advertises, then `extra`.
+fn disputed_rows(w: &World, extra: &[Action]) -> Vec<Action> {
+    let mut rows = std::vec![
+        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none(),),
+        act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
+        act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
+        act(
+            &w.env,
+            "resolve_dispute_split",
+            AuthParty::BuyerAndCooperative,
+            none(),
+        ),
+    ];
+    rows.extend_from_slice(extra);
+    list(w, &rows)
+}
+
 fn oracle_delivered(denominated_amount: i128) -> World {
     let w = oracle_world(denominated_amount);
     w.drive_to_delivered();
@@ -475,8 +576,18 @@ fn after(t: u64) -> ActionDeadline {
     ActionDeadline::Exclusive(t)
 }
 
-/// `cancel`, `reassign_buyer`, and `reassign_operator` are advertised in every
-/// pre-delivery state, with the same auth and no deadline.
+/// Advertised wherever the buyer position can still move, and while disputed.
+fn push_set_buyer_approval(w: &World, v: &mut Vec<Action>) {
+    v.push_back(act(
+        &w.env,
+        "set_buyer_approval",
+        AuthParty::Cooperative,
+        none(),
+    ));
+}
+
+/// `cancel`, `reassign_buyer`, `transfer_buyer` and `reassign_operator` are
+/// advertised in every pre-delivery state, with the same auth and no deadline.
 fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
     let c = w.contract.get_commitment();
     if c.status != Status::Draft && w.env.ledger().timestamp() <= c.delivery_deadline {
@@ -485,6 +596,21 @@ fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
             "extend_delivery_deadline",
             AuthParty::BuyerAndCooperative,
             at(c.delivery_deadline),
+        ));
+    }
+    if matches!(
+        c.status,
+        Status::Locked
+            | Status::Advance1Released
+            | Status::CheckpointPassed
+            | Status::Advance2Released
+            | Status::ReadyForDelivery
+    ) {
+        v.push_back(act(
+            &w.env,
+            "add_tranche",
+            AuthParty::BuyerAndCooperative,
+            none(),
         ));
     }
     v.push_back(act(
@@ -503,6 +629,13 @@ fn push_pre_delivery_common(w: &World, v: &mut Vec<Action>) {
         &w.env,
         "reassign_buyer",
         AuthParty::BuyerCooperativeAndNewBuyer,
+        none(),
+    ));
+    push_set_buyer_approval(w, v);
+    v.push_back(act(
+        &w.env,
+        "transfer_buyer",
+        AuthParty::BuyerAndNewBuyer,
         none(),
     ));
     v.push_back(act(
@@ -541,6 +674,8 @@ fn push_flag_dispute_pair(w: &World, v: &mut Vec<Action>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     SetAllocation,
+    AmendAllocation,
+    SetCover,
     Lock,
     Release1,
     Claim1,
@@ -549,6 +684,7 @@ enum Call {
     Release2,
     Claim2,
     Reclaim2,
+    AddTranche,
     Ready,
     FundRemainder,
     ExpireRemainder,
@@ -566,6 +702,8 @@ enum Call {
     ExpireFloorTopup,
     Reassign,
     ReassignOperator,
+    SetBuyerApproval,
+    TransferBuyer,
     ConfigureArbiter,
     FlagDispute,
     FlagDisputeWithReason,
@@ -575,17 +713,25 @@ enum Call {
     ExpireDispute,
     EscalateDispute,
     ArbiterRule,
+    ConfigurePanel,
+    CommitVote,
+    RevealVote,
+    TallyPanel,
     ConfigureArbitration,
     ConfigureYield,
     AssignReceivable,
     RevokeReceivable,
     RetryWithdrawal,
+    ConfigureDepegBreaker,
+    CheckPeg,
 }
 
 impl Call {
     fn name(self) -> &'static str {
         match self {
             Call::SetAllocation => "set_allocation",
+            Call::AmendAllocation => "amend_allocation",
+            Call::SetCover => "set_cover",
             Call::Lock => "lock",
             Call::Release1 => "release_advance_1",
             Call::Claim1 => "claim_advance_1",
@@ -594,6 +740,7 @@ impl Call {
             Call::Release2 => "release_advance_2",
             Call::Claim2 => "claim_advance_2",
             Call::Reclaim2 => "reclaim_advance_2",
+            Call::AddTranche => "add_tranche",
             Call::Ready => "ready_for_delivery",
             Call::FundRemainder => "fund_remainder",
             Call::ExpireRemainder => "expire_remainder_window",
@@ -611,6 +758,8 @@ impl Call {
             Call::ExpireFloorTopup => "expire_floor_topup_window",
             Call::Reassign => "reassign_buyer",
             Call::ReassignOperator => "reassign_operator",
+            Call::SetBuyerApproval => "set_buyer_approval",
+            Call::TransferBuyer => "transfer_buyer",
             Call::ConfigureArbiter => "configure_arbiter",
             Call::FlagDispute => "flag_dispute",
             Call::FlagDisputeWithReason => "flag_dispute_with_reason",
@@ -620,11 +769,17 @@ impl Call {
             Call::ExpireDispute => "expire_dispute_window",
             Call::EscalateDispute => "escalate_dispute",
             Call::ArbiterRule => "arbiter_rule",
+            Call::ConfigurePanel => "configure_arbiter_panel",
+            Call::CommitVote => "commit_panel_vote",
+            Call::RevealVote => "reveal_panel_vote",
+            Call::TallyPanel => "tally_panel",
             Call::ConfigureArbitration => "configure_arbitration",
             Call::ConfigureYield => "configure_yield",
             Call::AssignReceivable => "assign_receivable",
             Call::RevokeReceivable => "revoke_receivable",
             Call::RetryWithdrawal => "retry_withdrawal",
+            Call::ConfigureDepegBreaker => "configure_depeg_breaker",
+            Call::CheckPeg => "check_peg",
         }
     }
 }
@@ -656,6 +811,17 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
                     .try_set_allocation(&Vec::from_array(&w.env, [member])),
             )
         }
+        // #380: a joint amendment that splits the same 10_000 bps two ways.
+        Call::AmendAllocation => {
+            let mut members = Vec::new(&w.env);
+            for n in [9u8, 10] {
+                members.push_back(AllocationMember {
+                    member_hash: BytesN::from_array(&w.env, &[n; 32]),
+                    share_bps: 5_000,
+                });
+            }
+            outcome(w.contract.try_amend_allocation(&members, &None)).map(|_| ())
+        }
         Call::Lock => outcome(w.contract.try_lock()),
         Call::Release1 => outcome(w.contract.try_release_advance_1()),
         Call::Claim1 => outcome(w.contract.try_claim_advance_1()),
@@ -664,6 +830,7 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         Call::Release2 => outcome(w.contract.try_release_advance_2()),
         Call::Claim2 => outcome(w.contract.try_claim_advance_2()),
         Call::Reclaim2 => outcome(w.contract.try_reclaim_advance_2()),
+        Call::AddTranche => outcome(w.contract.try_add_tranche(&100, &WINDOW)).map(|_| ()),
         Call::Ready => outcome(w.contract.try_ready_for_delivery()),
         Call::FundRemainder => outcome(w.contract.try_fund_remainder()),
         Call::ExpireRemainder => outcome(w.contract.try_expire_remainder_window()),
@@ -690,6 +857,18 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
             let new_op = Address::generate(&w.env);
             outcome(w.contract.try_reassign_operator(&new_op))
         }
+        Call::SetCover => outcome(w.contract.try_set_cover(&None)),
+        Call::SetBuyerApproval => {
+            let candidate = Address::generate(&w.env);
+            outcome(w.contract.try_set_buyer_approval(&candidate, &true))
+        }
+        Call::TransferBuyer => {
+            // An address approved earlier; where approving is no longer
+            // legal the transfer must be refused for the status instead.
+            let new_buyer = Address::generate(&w.env);
+            let _ = w.contract.try_set_buyer_approval(&new_buyer, &true);
+            outcome(w.contract.try_transfer_buyer(&new_buyer))
+        }
         Call::ConfigureArbiter => outcome(w.contract.try_configure_arbiter(&EscalationConfig {
             arbiter: Address::generate(&w.env),
             negotiation_window_secs: 3_600,
@@ -708,6 +887,21 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         Call::ExpireDispute => outcome(w.contract.try_expire_dispute_window()),
         Call::EscalateDispute => outcome(w.contract.try_escalate_dispute()),
         Call::ArbiterRule => outcome(w.contract.try_arbiter_rule(&RulingOutcome::Resume, &0)),
+        Call::ConfigurePanel => outcome(
+            w.contract
+                .try_configure_arbiter_panel(&panel_config(&w.env)),
+        ),
+        Call::CommitVote => {
+            let arbiter = panel_arbiter(w);
+            let hash = panel_hash(w, &arbiter);
+            outcome(w.contract.try_commit_panel_vote(&arbiter, &hash))
+        }
+        Call::RevealVote => outcome(w.contract.try_reveal_panel_vote(
+            &panel_arbiter(w),
+            &PANEL_VOTE,
+            &BytesN::from_array(&w.env, &[9u8; 32]),
+        )),
+        Call::TallyPanel => outcome(w.contract.try_tally_panel()),
         Call::ConfigureArbitration => {
             let cfg = ArbiterConfig {
                 arbiter: Address::generate(&w.env),
@@ -733,6 +927,20 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         ),
         Call::RevokeReceivable => outcome(w.contract.try_revoke_receivable()),
         Call::RetryWithdrawal => outcome(w.contract.try_retry_withdrawal()),
+        Call::ConfigureDepegBreaker => {
+            let cfg = DepegConfig {
+                oracle_contract: Address::generate(&w.env),
+                price_asset: Some(Symbol::new(&w.env, "USDC")),
+                stellar_asset: None,
+                max_age_secs: 3_600,
+                peg_price: 100_000_000_000_000,
+                depeg_threshold_bps: 200,
+                max_hold_secs: 86_400,
+                buyer_loss_share_bps: 5_000,
+            };
+            outcome(w.contract.try_configure_depeg_breaker(&cfg))
+        }
+        Call::CheckPeg => outcome(w.contract.try_check_peg()),
     }
 }
 
@@ -741,7 +949,9 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
 /// right after `configure_arbitration` (both Draft-only, two-party), and
 /// `assign_receivable` closes the list everywhere from `Draft` through
 /// `Delivered`. No fixture here configures yield or assigns a receivable, so
-/// `revoke_receivable` and `retry_withdrawal` are never advertised.
+/// `revoke_receivable` and `retry_withdrawal` are never advertised. The
+/// #417 `configure_depeg_breaker` row follows `configure_yield` for the same
+/// reason; no fixture agrees a breaker, so `check_peg` is never advertised.
 fn with_yield_and_receivable_rows(w: &World, mut v: Vec<Action>) -> Vec<Action> {
     let status = w.status();
     if status == Status::Draft {
@@ -758,6 +968,24 @@ fn with_yield_and_receivable_rows(w: &World, mut v: Vec<Action>) -> Vec<Action> 
                 none(),
             ),
         );
+        v.insert(
+            at_index + 2,
+            act(
+                &w.env,
+                "configure_depeg_breaker",
+                AuthParty::BuyerAndCooperative,
+                none(),
+            ),
+        );
+    }
+    // #442: `configure_arbiter_panel` follows `configure_arbiter`, `Draft` only.
+    if status == Status::Draft {
+        v.push_back(act(
+            &w.env,
+            "configure_arbiter_panel",
+            AuthParty::BuyerAndCooperative,
+            none(),
+        ));
     }
     if !matches!(
         status,
@@ -816,6 +1044,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 ));
                 v.push_back(act(
                     &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "configure_arbitration",
                     AuthParty::BuyerAndCooperative,
                     none(),
@@ -833,17 +1067,22 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::SetCover,
                 Call::SetAllocation,
                 Call::ConfigureArbitration,
                 Call::ConfigureYield,
+                Call::ConfigureDepegBreaker,
                 Call::Lock,
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::AssignReceivable,
             ],
             absent: vec![
                 absent(Call::RevokeReceivable, Error::ReceivableNotAssigned),
+                absent(Call::AmendAllocation, Error::AllocationNotSet),
                 absent(Call::RetryWithdrawal, Error::YieldNotConfigured),
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::FlagDispute, Error::InvalidState),
@@ -857,6 +1096,18 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             setup: draft_with_allocation,
             expected: |w| {
                 let mut v = Vec::new(&w.env);
+                v.push_back(act(
+                    &w.env,
+                    "amend_allocation",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
                 v.push_back(act(
                     &w.env,
                     "configure_arbitration",
@@ -873,11 +1124,15 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::AmendAllocation,
+                Call::SetCover,
                 Call::ConfigureArbitration,
                 Call::Lock,
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
             ],
             absent: vec![
                 absent(Call::SetAllocation, Error::AllocationAlreadySet),
@@ -898,6 +1153,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 ));
                 v.push_back(act(
                     &w.env,
+                    "set_cover",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
+                v.push_back(act(
+                    &w.env,
                     "configure_arbitration",
                     AuthParty::BuyerAndCooperative,
                     none(),
@@ -906,6 +1167,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::SetCover,
                 Call::SetAllocation,
                 Call::ConfigureArbitration,
                 Call::Cancel,
@@ -931,6 +1193,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -938,6 +1202,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::Release2, Error::InvalidState),
                 absent(Call::ReclaimNondelivery, Error::DeliveryDeadlineNotPassed),
+                absent(Call::SetCover, Error::InvalidState),
                 absent(Call::FundRemainder, Error::InvalidState),
             ],
         },
@@ -956,6 +1221,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -987,6 +1254,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1023,6 +1292,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1059,6 +1330,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1096,6 +1369,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1128,6 +1403,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1172,6 +1449,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1217,6 +1496,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1260,6 +1541,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1289,6 +1572,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1318,6 +1603,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1348,6 +1635,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1376,6 +1665,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
+                Call::SetBuyerApproval,
+                Call::TransferBuyer,
                 Call::FlagDispute,
             ],
             absent: vec![
@@ -1412,6 +1703,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             advertised: vec![Call::Settle, Call::FlagDispute, Call::AssignReceivable],
             absent: vec![
                 absent(Call::ConfigureYield, Error::InvalidState),
+                absent(Call::ConfigureDepegBreaker, Error::InvalidState),
+                absent(Call::CheckPeg, Error::DepegNotConfigured),
                 absent(Call::ResolveFx, Error::OracleNotConfigured),
                 absent(Call::RefreshFx, Error::OracleNotConfigured),
                 absent(Call::FundFx, Error::FxNotResolved),
@@ -1419,6 +1712,8 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 absent(Call::Cancel, Error::InvalidState),
                 absent(Call::Reassign, Error::InvalidState),
                 absent(Call::ReassignOperator, Error::InvalidState),
+                absent(Call::SetBuyerApproval, Error::InvalidState),
+                absent(Call::TransferBuyer, Error::InvalidState),
             ],
         },
         Scenario {
@@ -1531,6 +1826,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1561,6 +1857,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1593,6 +1890,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1629,6 +1927,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1659,6 +1958,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1691,6 +1991,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 list(
                     w,
                     &[
+                        act(&w.env, "set_buyer_approval", AuthParty::Cooperative, none()),
                         act(&w.env, "add_evidence", AuthParty::AnyNamedParty, none()),
                         act(&w.env, "resolve_dispute", AuthParty::AllParties, none()),
                         act(
@@ -1710,6 +2011,65 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
         },
         Scenario {
+            name: "Disputed with a panel, commit window open",
+            setup: panel_commit_open,
+            expected: |w| {
+                let d = w.contract.get_panel_state().unwrap().commit_deadline;
+                disputed_rows(
+                    w,
+                    &[act(
+                        &w.env,
+                        "commit_panel_vote",
+                        AuthParty::PanelArbiter,
+                        at(d),
+                    )],
+                )
+            },
+            advertised: vec![Call::ResolveDispute, Call::CommitVote],
+            absent: vec![
+                absent(Call::RevealVote, Error::PanelRevealNotOpen),
+                absent(Call::TallyPanel, Error::PanelVotingOpen),
+                absent(Call::ArbiterRule, Error::ArbiterNotConfigured),
+                absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
+            ],
+        },
+        Scenario {
+            name: "Disputed with a panel, reveal window open",
+            setup: panel_reveal_open,
+            expected: |w| {
+                let d = w.contract.get_panel_state().unwrap().reveal_deadline;
+                disputed_rows(
+                    w,
+                    &[act(
+                        &w.env,
+                        "reveal_panel_vote",
+                        AuthParty::PanelArbiter,
+                        at(d),
+                    )],
+                )
+            },
+            advertised: vec![Call::ResolveDispute, Call::RevealVote],
+            absent: vec![
+                absent(Call::CommitVote, Error::PanelCommitClosed),
+                absent(Call::TallyPanel, Error::PanelVotingOpen),
+                absent(Call::ExpireDispute, Error::DisputeWindowNotPassed),
+            ],
+        },
+        Scenario {
+            name: "Disputed with a panel, ruling reached, dispute deadline passed",
+            setup: panel_ruling_reached,
+            expected: |w| {
+                disputed_rows(w, &[act(&w.env, "tally_panel", AuthParty::Anyone, none())])
+            },
+            advertised: vec![Call::ResolveDispute, Call::TallyPanel],
+            absent: vec![
+                absent(Call::CommitVote, Error::PanelCommitClosed),
+                absent(Call::RevealVote, Error::PanelRevealClosed),
+                absent(Call::ExpireDispute, Error::PanelRulingPending),
+                absent(Call::ConfigurePanel, Error::InvalidState),
+            ],
+        },
+        Scenario {
             name: "Delivered with an oracle, FX unresolved",
             setup: || oracle_delivered(DENOMINATED_NO_SHORTFALL),
             expected: |w| {
@@ -1724,6 +2084,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                             none(),
                         ),
                         act(&w.env, "refresh_fx_quote_status", AuthParty::Anyone, none()),
+                        act(&w.env, "agree_fallback_rate", AuthParty::AllParties, none()),
                         act(
                             &w.env,
                             "configure_arbiter",

@@ -616,9 +616,18 @@ fn build(snap: &Snapshot) -> Scene {
                 );
                 OracleConfig {
                     oracle_contract: id,
-                    price_asset: Symbol::new(&env, symbol),
+                    price_asset: Some(Symbol::new(&env, symbol)),
+                    stellar_asset: None,
                     max_age_secs: *max_age,
                     denominated_amount: *denominated,
+                    secondary_oracle: None,
+                    secondary_price_asset: None,
+                    secondary_stellar_asset: None,
+                    max_divergence_bps: None,
+                    twap_records: None,
+                    twap_window_secs: None,
+                    fx_floor: None,
+                    fx_cap: None,
                 }
             });
 
@@ -646,6 +655,12 @@ fn build(snap: &Snapshot) -> Scene {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
+            kyb_attestor: None,
         },
         &test_meta(&env),
         &oracle_config,

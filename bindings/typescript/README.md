@@ -40,6 +40,12 @@ overwrites the generated files (`package.json`, `tsconfig.json`, `src/index.ts`,
 `README.md`, `.gitignore`, and `test/` are preserved across regeneration; the
 script re-applies the SDK package metadata after generation.
 
+The script pins the stellar-cli version it expects (currently 30.0.1,
+matching [`docs/ts-bindings-comparison.md`](../../docs/ts-bindings-comparison.md)
+§1); override with `STELLAR_CLI_VERSION` for a deliberate upgrade, and
+update the pin in the script, the doc, and the Reference section of the
+top-level `README.md` in the same PR.
+
 ## Drift check
 
 ```sh

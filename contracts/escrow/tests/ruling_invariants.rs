@@ -20,7 +20,7 @@
 //!    invalid `coop_bps`, missing/wrong auth, or unconfigured arbiter) leaves
 //!    storage, all token balances, and the event log byte-for-byte unchanged.
 //! 4. **Exhaustive `DisputeReason × RulingOutcome` matrix (#449)**: every one
-//!    of the 6 × 5 pairs is exercised on-chain, including `DisputeReason::Grade`
+//!    of the 6 × 6 pairs is exercised on-chain, including `DisputeReason::Grade`
 //!    returning `Error::GradeDisputeUseOperatorAppeals`.
 //!
 //! ## Running in CI vs. long nightly sweeps
@@ -71,12 +71,13 @@ const ALL_REASONS: [DisputeReason; 6] = [
     DisputeReason::Grade,
 ];
 
-const ALL_OUTCOMES: [RulingOutcome; 5] = [
+const ALL_OUTCOMES: [RulingOutcome; 6] = [
     RulingOutcome::Resume,
     RulingOutcome::CancelAndRefund,
     RulingOutcome::ForfeitToBuyer,
     RulingOutcome::DefaultToCooperative,
     RulingOutcome::SplitFunds,
+    RulingOutcome::SettleAsAttested,
 ];
 
 struct RulingFixture {
@@ -330,6 +331,7 @@ fn arb_outcome() -> impl Strategy<Value = RulingOutcome> {
         Just(RulingOutcome::ForfeitToBuyer),
         Just(RulingOutcome::DefaultToCooperative),
         Just(RulingOutcome::SplitFunds),
+        Just(RulingOutcome::SettleAsAttested),
     ]
 }
 
@@ -352,7 +354,7 @@ fn arb_seq_op() -> impl Strategy<Value = SeqOp> {
         Just(SeqOp::Escalate),
         Just(SeqOp::PartyResolve),
         Just(SeqOp::ExpireDispute),
-        ([0u8..5, 0u8..5, 0u8..5], 0u32..=12_000)
+        ([0u8..6, 0u8..6, 0u8..6], 0u32..=12_000)
             .prop_map(|(votes, coop_bps)| SeqOp::PanelVoteAndRule { votes, coop_bps }),
         Just(SeqOp::Claim1),
         Just(SeqOp::Reclaim1),
@@ -598,7 +600,7 @@ proptest! {
     }
 }
 
-/// Exhaustive #449 matrix test: exercises all 6 × 5 = 30 `(DisputeReason, RulingOutcome)`
+/// Exhaustive #449 matrix test: exercises all 6 × 6 = 36 `(DisputeReason, RulingOutcome)`
 /// combinations on-chain and verifies exact acceptance/rejection, error codes,
 /// status transitions, and token payouts.
 #[test]
@@ -626,7 +628,7 @@ fn exhaustive_dispute_reason_by_ruling_outcome_matrix() {
         assert_eq!(f.escrow.get_dispute_context(), None);
     }
 
-    // 2. Exhaustive 5 × 5 on-chain matrix for all valid dispute reasons.
+    // 2. Exhaustive 5 × 6 on-chain matrix for all valid dispute reasons.
     let valid_reasons = [
         DisputeReason::NonDelivery,
         DisputeReason::Quantity,
@@ -638,9 +640,12 @@ fn exhaustive_dispute_reason_by_ruling_outcome_matrix() {
     for reason in valid_reasons {
         for outcome in ALL_OUTCOMES {
             let f = RulingFixture::new(1_000_000, 1_500, 2_000, 3_600, 7 * 24 * 3_600, true);
-            f.drive_stage(0); // Locked with 350_000 deposit in escrow
+            // `SettleAsAttested` needs an attestation; everything else is
+            // ruled from Locked, with the 350_000 deposit in escrow.
+            let attested = outcome == RulingOutcome::SettleAsAttested;
+            f.drive_stage(if attested { 7 } else { 0 });
             let escrowed = f.token.balance(&f.escrow_id);
-            assert_eq!(escrowed, 350_000);
+            assert_eq!(escrowed, if attested { 650_000 } else { 350_000 });
 
             f.escrow.flag_dispute_with_reason(&f.buyer, &reason);
             let ctx = f.escrow.get_dispute_context().unwrap();
@@ -663,21 +668,26 @@ fn exhaustive_dispute_reason_by_ruling_outcome_matrix() {
                     | RulingOutcome::CancelAndRefund
                     | RulingOutcome::ForfeitToBuyer,
                 ) => true,
-                (DisputeReason::Quantity, RulingOutcome::Resume | RulingOutcome::SplitFunds) => {
-                    true
-                }
+                (
+                    DisputeReason::Quantity,
+                    RulingOutcome::Resume
+                    | RulingOutcome::SplitFunds
+                    | RulingOutcome::SettleAsAttested,
+                ) => true,
                 (
                     DisputeReason::Payment,
                     RulingOutcome::Resume
                     | RulingOutcome::DefaultToCooperative
-                    | RulingOutcome::SplitFunds,
+                    | RulingOutcome::SplitFunds
+                    | RulingOutcome::SettleAsAttested,
                 ) => true,
                 (DisputeReason::CounterpartyConduct, _) => true,
                 (
                     DisputeReason::Other,
                     RulingOutcome::Resume
                     | RulingOutcome::CancelAndRefund
-                    | RulingOutcome::SplitFunds,
+                    | RulingOutcome::SplitFunds
+                    | RulingOutcome::SettleAsAttested,
                 ) => true,
                 _ => false,
             };
@@ -729,6 +739,12 @@ fn exhaustive_dispute_reason_by_ruling_outcome_matrix() {
                             f.token.balance(&f.buyer),
                             1_000_000 - escrowed + expected_buyer_back
                         );
+                    }
+                    RulingOutcome::SettleAsAttested => {
+                        assert_eq!(f.escrow.get_status(), Status::Settled);
+                        assert_eq!(f.token.balance(&f.escrow_id), 0);
+                        assert_eq!(f.token.balance(&f.cooperative), 1_000_000);
+                        assert_eq!(f.token.balance(&f.buyer), 0);
                     }
                 }
             } else {

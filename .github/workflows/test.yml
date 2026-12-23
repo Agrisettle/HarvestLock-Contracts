@@ -46,6 +46,35 @@ jobs:
         working-directory: contracts/escrow
         run: cargo test --locked --verbose
 
+  receipt-registry:
+    name: receipt registry and escrow booking tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Test receipt registry and property model
+        run: cargo test --locked -p harvestlock-receipt-registry --verbose
+
+      - name: Test escrow booking enforcement
+        run: cargo test --locked -p harvestlock-escrow --test receipt_registry --verbose
+
   # Coverage gate (#478). Three things on top of the old "just print it" step:
   #   1. an absolute line-coverage floor (COVERAGE_MIN_LINES) that fails the run;
   #   2. a per-function machine-readable report uploaded as an artifact;
@@ -110,7 +139,7 @@ jobs:
           cargo llvm-cov report --lcov --output-path lcov.info
 
       - name: Upload coverage reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-reports
           path: |
@@ -175,7 +204,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           # 24.x: native TypeScript type-stripping and `.ts` ESM imports are on
           # by default (they are flagged/absent before Node 22.18, which is why
@@ -197,7 +226,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -376,6 +405,35 @@ jobs:
         working-directory: contracts/escrow
         run: cargo test --test window_overflow --verbose
 
+  member-payout-conservation:
+    name: "#386 member payout conservation"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      # Property test, fixed seed: members' payouts plus the cooperative's
+      # remainder always equal the cooperative's share, in push and pull
+      # modes, whatever the claim order. A pull request sees the same cases
+      # every time; the nightly workflow (member-payouts-nightly.yml) explores
+      # fresh seeds at many more cases.
+      - name: cargo test --test member_payout_conservation
+        working-directory: contracts/escrow
+        run: cargo test --locked --test member_payout_conservation --verbose
+
   build-wasm:
     name: stellar contract build
     # Pinned, not floating `ubuntu-latest`: this job's native build
@@ -417,13 +475,22 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config
 
       - name: Install Stellar CLI
-        run: cargo install --locked stellar-cli
+        run: cargo install --locked stellar-cli --version 30.0.1
 
       # --locked: same reasoning as the test job above -- the wasm must be
       # built from the same pinned dependency set the rest of CI uses.
       - name: stellar contract build
         working-directory: .
         run: stellar contract build --locked
+
+      # docs/interface-spec.json and the generated tables / args / returns in
+      # docs/0002-interface-spec.md come from this WASM's contract spec; fails
+      # on any drift (#488). Fix with `bash .github/scripts/check_interface_spec_generated.sh --update`.
+      - name: Check generated interface spec for drift
+        working-directory: .
+        env:
+          WASM: target/wasm32v1-none/release/harvestlock_escrow.wasm
+        run: bash .github/scripts/check_interface_spec_generated.sh
 
       - name: Verify WASM build reproducibility
         working-directory: .
@@ -441,6 +508,15 @@ jobs:
             exit 1
           fi
           echo "WASM build is reproducible (hash=$HASH_1)"
+
+      - name: Measure maximum safe factory programme size
+        run: cargo test --locked -p harvestlock-factory --features programme-budget-tests programme_ -- --nocapture
+
+      - name: Check escrow TypeScript bindings
+        run: scripts/gen-bindings.sh --check
+
+      - name: Check receipt registry TypeScript bindings
+        run: scripts/gen-receipt-registry-bindings.sh --check
 
   # Regression safety nets one layer up from `cargo test`: both guard a
   # class of problem no single hand-written test is positioned to catch

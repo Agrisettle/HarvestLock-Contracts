@@ -31,15 +31,23 @@
 //!   for `Error` codes.
 
 use harvestlock_escrow::{
-    AllocationRecorded, ArbiterAccepted, ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded,
-    BuyerReassigned, CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta,
-    DeliveryConfirmed, DisputeEnded, DisputeEscalated, DisputeFlagged, DisputeOutcome,
-    DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired, EscrowContract,
-    EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired, FxQuoteStaleChanged,
-    FxResolved, FxShortfallFunded, LossBearer, OracleConfigReplaced, Payout, ReceivableAssigned,
-    ReceivableRevoked, RemainderFunded, RulingOutcome, Status, StatusChanged, TrancheClaimed,
-    TrancheReclaimed, UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed,
-    YieldLossRealized, YieldRecipient,
+    AllocationAmended, DepartedMemberPolicy, MemberDeparted, MemberShareRedirected,
+    MemberShareSwept,
+};
+use harvestlock_escrow::{
+    AllocationRecorded, AllocationRemainder, AllocationRootSet, ArbiterAccepted,
+    ArbiterBondForfeited, ArbiterConfigured, ArbiterFeeFunded, BuyerApprovalSet, BuyerReassigned,
+    CallerBountyPaid, CancelledWithUnwind, CommitmentCreated, CommitmentMeta, CoverSet,
+    DeliveryConfirmed, DepegBreakerConfigured, DepegLossAllocated, DisputeEnded, DisputeEscalated,
+    DisputeFlagged, DisputeOutcome, DisputeReason, DisputeRuled, DisputeSplitSettled, DraftExpired,
+    EscrowContract, EscrowRolledOver, EvidenceAdded, FloorTopupFunded, FloorTopupRequired,
+    FxQuoteStaleChanged, FxResolved, FxShortfallFunded, LossBearer, MemberPoolFundedEvent,
+    MemberPoolSwept, MemberWalletBound, OracleConfigReplaced, PanelRuled, PanelVoteCommitted,
+    PanelVoteRevealed, Payout, PegHoldEntered, PegHoldRecovered, ReceivableAssigned,
+    ReceivableRevoked, RemainderFunded, RulingOutcome, ShareClaimed, SharePushed,
+    ShareToCooperative, Status, StatusChanged, TrancheAdded, TrancheClaimed, TrancheReclaimed,
+    UnwindTerms, WithdrawalPending, YieldConfigured, YieldDistributed, YieldLossRealized,
+    YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig};
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScVal};
@@ -140,6 +148,16 @@ fn every_event_matches_the_committed_snapshot() {
         line(
             &env,
             &contract,
+            TrancheAdded {
+                tranche: 3,
+                bps: 500,
+                amount: 50_000,
+                deadline: 604_800,
+            },
+        ),
+        line(
+            &env,
+            &contract,
             TrancheClaimed {
                 tranche: 1,
                 to: party.clone(),
@@ -177,6 +195,21 @@ fn every_event_matches_the_committed_snapshot() {
             BuyerReassigned {
                 previous: party.clone(),
                 new_buyer: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            BuyerApprovalSet {
+                candidate: party.clone(),
+                approved: true,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            CoverSet {
+                cover: Some(party.clone()),
             },
         ),
         line(
@@ -261,6 +294,7 @@ fn every_event_matches_the_committed_snapshot() {
             &contract,
             FxResolved {
                 rate: 66_700_000_000,
+                raw_rate: 70_000_000_000,
                 rate_timestamp: 1,
                 fx_adjusted_total: 1_334_000,
                 shortfall: 334_000,
@@ -283,6 +317,134 @@ fn every_event_matches_the_committed_snapshot() {
             AllocationRecorded {
                 member_count: 2,
                 total_share_bps: 10_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            AllocationRootSet {
+                root: BytesN::from_array(&env, &[0x5Au8; 32]),
+                member_count: 3,
+                total_share_bps: 9_999,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberPoolFundedEvent {
+                amount: 665_003,
+                total_share_bps: 9_999,
+                claim_deadline: 604_800,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ShareClaimed {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                wallet: new_party.clone(),
+                amount: 221_667,
+                pool_remaining: 443_336,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            SharePushed {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                wallet: new_party.clone(),
+                amount: 221_667,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            ShareToCooperative {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                amount: 221_667,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberWalletBound {
+                member_hash: BytesN::from_array(&env, &[0x11u8; 32]),
+                wallet: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            AllocationRemainder {
+                amount: 2,
+                recipient: new_party.clone(),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberPoolSwept {
+                amount: 2,
+                unclaimed_members: 0,
+            },
+        ),
+        // #380–#383: the member lifecycle events.
+        line(
+            &env,
+            &contract,
+            AllocationAmended {
+                version: 2,
+                member_count: 4,
+                total_share_bps: 9_999,
+                root: Some(BytesN::from_array(&env, &[0x33u8; 32])),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            AllocationAmended {
+                version: 3,
+                member_count: 3,
+                total_share_bps: 10_000,
+                root: None,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberDeparted {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                share_bps: 3_333,
+                voluntary: true,
+                policy: DepartedMemberPolicy::ToEstate,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareRedirected {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                recipient: new_party.clone(),
+                amount: 233_310,
+                policy: DepartedMemberPolicy::ToEstate,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareRedirected {
+                member_hash: BytesN::from_array(&env, &[0x22u8; 32]),
+                recipient: new_party.clone(),
+                amount: 233_310,
+                policy: DepartedMemberPolicy::RedistributeProRata,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            MemberShareSwept {
+                member_hash: BytesN::from_array(&env, &[0x33u8; 32]),
+                amount: 233_310,
             },
         ),
         line(
@@ -384,6 +546,35 @@ fn every_event_matches_the_committed_snapshot() {
         line(
             &env,
             &contract,
+            PanelVoteCommitted {
+                arbiter: new_party.clone(),
+                commitment: BytesN::from_array(&env, &[3u8; 32]),
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PanelVoteRevealed {
+                arbiter: new_party.clone(),
+                outcome: RulingOutcome::SplitFunds,
+                coop_bps: 2_500,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PanelRuled {
+                reason: DisputeReason::Quantity,
+                outcome: RulingOutcome::SettleAsAttested,
+                votes: 2,
+                target_status: Status::Settled,
+                coop_amount: 600_000,
+                buyer_amount: 400_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
             EscrowRolledOver {
                 previous_escrow: party.clone(),
                 new_escrow: new_party.clone(),
@@ -431,6 +622,41 @@ fn every_event_matches_the_committed_snapshot() {
             DraftExpired {
                 draft_deadline: 86_400,
                 allocation_released: true,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DepegBreakerConfigured {
+                oracle_contract: Address::generate(&env),
+                peg_price: 100_000_000_000_000,
+                depeg_threshold_bps: 200,
+                max_hold_secs: 259_200,
+                buyer_loss_share_bps: 5_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PegHoldEntered {
+                price: 95_000_000_000_000,
+                expires_at: 259_200,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            PegHoldRecovered {
+                price: 99_900_000_000_000,
+            },
+        ),
+        line(
+            &env,
+            &contract,
+            DepegLossAllocated {
+                price: 95_000_000_000_000,
+                unadjusted: 950_000,
+                adjusted: 975_000,
             },
         ),
     ];

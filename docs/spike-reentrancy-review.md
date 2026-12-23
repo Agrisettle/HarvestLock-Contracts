@@ -83,6 +83,14 @@ account). They add no call site today. Before any of them merges, it must add:
    method from every external entry point, and
 2. a row per call site in the table below, with any post-call write justified.
 
+### C. Swap Router (`RouterConfig.router`) — new in #423
+Calls made:
+- `env.invoke_contract(&router, "swap", (from, to, amount_in, min_out))` via `try_invoke_contract`
+- `token::Client::new(&env, &c.token).transfer(&me, &router, &amount_in)` (authorized pull)
+
+Locations:
+- `try_settle_swap` (invoked by `settle_with_options` when `payout_asset` is `Some`).
+
 ---
 
 ## 3. Checks-Effects-Interactions Table (per call site)

@@ -47,6 +47,10 @@ pub trait Contract {
     /// Quotes the most recent price for `asset`. `None` if the oracle
     /// doesn't quote that asset at all (see `assets()`).
     fn lastprice(asset: Asset) -> Option<PriceData>;
+    /// Quotes up to `records` of the most recent prices for `asset`, newest
+    /// first. Rounds that skipped the asset are simply absent from the
+    /// result, so timestamps can be further apart than the resolution.
+    fn prices(asset: Asset, records: u32) -> Option<Vec<PriceData>>;
 }
 
 #[contracttype]

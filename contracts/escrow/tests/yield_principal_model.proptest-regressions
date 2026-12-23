@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3eb6bfa4a9d5d7fe497484354d2aaeaded9a70123cb5dc2b67317a9787c67cdf # shrinks to steps = [Pool(Accrue(44813)), Pool(Liquidity(Some(150000)))], recipient = Buyer, bearer = Buyer, util = 3507
+cc 00d0d243fa13ca463a6a536cf000e601ae3d5ec78464d0d57997262d24fedc73 # shrinks to steps = [Pool(Liquidity(Some(61170))), Pool(Accrue(1))], recipient = Buyer, bearer = Buyer, util = 2039
+cc 507a207989445e64c10e104b2a5112013473f0ae99b24e9fb489ea43310f0727 # shrinks to steps = [Pool(Accrue(9853)), Pool(Accrue(35266)), Pool(Accrue(47072)), Pool(Accrue(17230)), Pool(Liquidity(Some(92926))), Life(ReleaseAdvance1), Pool(Accrue(1610)), Life(ReleaseAdvance1)], recipient = Split(5161), bearer = Buyer, util = 1
+cc 86ca9bf27d11969cd27702e84f0c588967696513a9856fcecc4067798de750a4 # shrinks to steps = [Pool(Accrue(49124)), Pool(Liquidity(Some(150001)))], recipient = Split(6112), bearer = Buyer, util = 4493

@@ -29,6 +29,10 @@ soroban-sdk = "30.0.0"
 # new package to the resolution, only a direct (test) dependency edge.
 ed25519-dalek = "3.0.0"
 proptest = "1.12.0"
+# Test-only: reads the allocation-tree golden fixtures shared with the
+# TypeScript example (#376). Already in Cargo.lock transitively through
+# soroban-env-host, so this adds a direct (test) edge, not a new package.
+serde_json = "1"
 soroban-sdk = { version = "30.0.0", features = ["testutils"] }
 # Cargo does not turn a crate's own features on for its test targets, and the
 # integration suites in `tests/` link this crate as a normal dependency —
@@ -40,3 +44,4 @@ soroban-sdk = { version = "30.0.0", features = ["testutils"] }
 # The same dev-only unification is what makes `soroban-sdk`'s own `testutils`
 # feature available in the library build those suites link against.
 harvestlock-escrow = { path = ".", features = ["testutils"] }
+harvestlock-receipt-registry = { path = "../receipt-registry" }

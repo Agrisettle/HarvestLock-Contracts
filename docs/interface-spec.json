@@ -1,0 +1,4713 @@
+{
+  "contract": "HarvestLockEscrow",
+  "generated_from": "contractspecv0 of harvestlock_escrow.wasm",
+  "methods": [
+    {
+      "name": "accept_arbitration",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "add_evidence",
+      "args": [
+        {
+          "name": "caller",
+          "type": "Address"
+        },
+        {
+          "name": "evidence_hash",
+          "type": "BytesN<32>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "add_tranche",
+      "args": [
+        {
+          "name": "bps",
+          "type": "u32"
+        },
+        {
+          "name": "claim_window_secs",
+          "type": "u64"
+        }
+      ],
+      "returns": "Result<u32, Error>"
+    },
+    {
+      "name": "agree_fallback_rate",
+      "args": [
+        {
+          "name": "rate",
+          "type": "i128"
+        },
+        {
+          "name": "source_ref_hash",
+          "type": "BytesN<32>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "amend_allocation",
+      "args": [
+        {
+          "name": "members",
+          "type": "Vec<AllocationMember>"
+        },
+        {
+          "name": "root",
+          "type": "Option<BytesN<32>>"
+        }
+      ],
+      "returns": "Result<u32, Error>"
+    },
+    {
+      "name": "arbiter_rule",
+      "args": [
+        {
+          "name": "outcome",
+          "type": "RulingOutcome"
+        },
+        {
+          "name": "coop_bps",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "arbiter_rule_split",
+      "args": [
+        {
+          "name": "cooperative_bps",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "assign_receivable",
+      "args": [
+        {
+          "name": "lender",
+          "type": "Address"
+        },
+        {
+          "name": "amount_cap",
+          "type": "i128"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "available_actions",
+      "args": [],
+      "returns": "Vec<Action>"
+    },
+    {
+      "name": "bind_member_wallet",
+      "args": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "wallet",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "cancel",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "cancel_with_unwind",
+      "args": [
+        {
+          "name": "unwind",
+          "type": "UnwindTerms"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "check_peg",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "claim_advance",
+      "args": [
+        {
+          "name": "tranche",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "claim_advance_1",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "claim_advance_2",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "claim_all_open_tranches",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "claim_share",
+      "args": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "share_bps",
+          "type": "u32"
+        },
+        {
+          "name": "wallet",
+          "type": "Address"
+        },
+        {
+          "name": "proof",
+          "type": "Vec<BytesN<32>>"
+        }
+      ],
+      "returns": "Result<i128, Error>"
+    },
+    {
+      "name": "commit_panel_vote",
+      "args": [
+        {
+          "name": "arbiter",
+          "type": "Address"
+        },
+        {
+          "name": "commitment",
+          "type": "BytesN<32>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "configure_arbiter",
+      "args": [
+        {
+          "name": "config",
+          "type": "EscalationConfig"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "configure_arbiter_panel",
+      "args": [
+        {
+          "name": "config",
+          "type": "PanelConfig"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "configure_arbitration",
+      "args": [
+        {
+          "name": "config",
+          "type": "ArbiterConfig"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "configure_depeg_breaker",
+      "args": [
+        {
+          "name": "config",
+          "type": "DepegConfig"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "configure_yield",
+      "args": [
+        {
+          "name": "config",
+          "type": "YieldConfig"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "confirm_delivery",
+      "args": [
+        {
+          "name": "delivered_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "grade_index",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "consent_multi_commitment",
+      "args": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "other",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "escalate_dispute",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_delivery_window",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_delivery_with_bounty",
+      "args": [
+        {
+          "name": "caller",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_dispute_window",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_draft",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_floor_topup_window",
+      "args": [
+        {
+          "name": "caller",
+          "type": "Option<Address>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_fx_shortfall_window",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_fx_shortfall_with_bounty",
+      "args": [
+        {
+          "name": "caller",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_remainder_window",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "expire_remainder_with_bounty",
+      "args": [
+        {
+          "name": "caller",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "extend_delivery_deadline",
+      "args": [
+        {
+          "name": "new_deadline",
+          "type": "u64"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "flag_dispute",
+      "args": [
+        {
+          "name": "flagger",
+          "type": "Address"
+        },
+        {
+          "name": "reason_code",
+          "type": "Option<u32>"
+        },
+        {
+          "name": "evidence_hash",
+          "type": "Option<BytesN<32>>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "flag_dispute_with_reason",
+      "args": [
+        {
+          "name": "flagger",
+          "type": "Address"
+        },
+        {
+          "name": "reason",
+          "type": "DisputeReason"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "forfeit_arbiter_bond",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "fund_arbiter_fee",
+      "args": [
+        {
+          "name": "payer",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "fund_floor_topup",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "fund_fx_shortfall",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "fund_remainder",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "get_allocation",
+      "args": [],
+      "returns": "Result<Vec<AllocationMember>, Error>"
+    },
+    {
+      "name": "get_allocation_root",
+      "args": [],
+      "returns": "Result<Option<AllocationCommitment>, Error>"
+    },
+    {
+      "name": "get_allocation_version",
+      "args": [],
+      "returns": "Result<u32, Error>"
+    },
+    {
+      "name": "get_arbiter_config",
+      "args": [],
+      "returns": "Result<Option<ArbiterConfig>, Error>"
+    },
+    {
+      "name": "get_arbitration_state",
+      "args": [],
+      "returns": "Result<ArbitrationState, Error>"
+    },
+    {
+      "name": "get_commitment",
+      "args": [],
+      "returns": "Result<Commitment, Error>"
+    },
+    {
+      "name": "get_commitment_view",
+      "args": [],
+      "returns": "Result<CommitmentView, Error>"
+    },
+    {
+      "name": "get_cooperative",
+      "args": [],
+      "returns": "Result<Address, Error>"
+    },
+    {
+      "name": "get_cover",
+      "args": [],
+      "returns": "Option<Address>"
+    },
+    {
+      "name": "get_departed_members",
+      "args": [],
+      "returns": "Result<Vec<DepartedMember>, Error>"
+    },
+    {
+      "name": "get_depeg_config",
+      "args": [],
+      "returns": "Result<Option<DepegConfig>, Error>"
+    },
+    {
+      "name": "get_dispute_context",
+      "args": [],
+      "returns": "Result<Option<DisputeContext>, Error>"
+    },
+    {
+      "name": "get_dispute_evidence",
+      "args": [],
+      "returns": "Result<Vec<DisputeEvidence>, Error>"
+    },
+    {
+      "name": "get_escalation_config",
+      "args": [],
+      "returns": "Result<Option<EscalationConfig>, Error>"
+    },
+    {
+      "name": "get_fx_health",
+      "args": [],
+      "returns": "Result<FxHealth, Error>"
+    },
+    {
+      "name": "get_member_entitlement",
+      "args": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        }
+      ],
+      "returns": "Result<MemberEntitlement, Error>"
+    },
+    {
+      "name": "get_member_pool",
+      "args": [],
+      "returns": "Result<Option<MemberPool>, Error>"
+    },
+    {
+      "name": "get_member_registry",
+      "args": [],
+      "returns": "Result<Option<Address>, Error>"
+    },
+    {
+      "name": "get_member_wallet",
+      "args": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        }
+      ],
+      "returns": "Option<MemberWallet>"
+    },
+    {
+      "name": "get_metadata",
+      "args": [],
+      "returns": "Result<CommitmentMeta, Error>"
+    },
+    {
+      "name": "get_oracle_config",
+      "args": [],
+      "returns": "Result<Option<OracleConfig>, Error>"
+    },
+    {
+      "name": "get_panel_config",
+      "args": [],
+      "returns": "Result<Option<PanelConfig>, Error>"
+    },
+    {
+      "name": "get_panel_state",
+      "args": [],
+      "returns": "Result<Option<PanelState>, Error>"
+    },
+    {
+      "name": "get_peg_hold",
+      "args": [],
+      "returns": "Result<Option<PegHold>, Error>"
+    },
+    {
+      "name": "get_previous_escrow",
+      "args": [],
+      "returns": "Result<Option<Address>, Error>"
+    },
+    {
+      "name": "get_price_index_base",
+      "args": [],
+      "returns": "Result<Option<i128>, Error>"
+    },
+    {
+      "name": "get_price_index_config",
+      "args": [],
+      "returns": "Result<Option<PriceIndexConfig>, Error>"
+    },
+    {
+      "name": "get_receipt_registry",
+      "args": [],
+      "returns": "Result<Option<Address>, Error>"
+    },
+    {
+      "name": "get_receivable",
+      "args": [],
+      "returns": "Result<Option<ReceivableAssignment>, Error>"
+    },
+    {
+      "name": "get_receivable_view",
+      "args": [],
+      "returns": "Result<Receivable, Error>"
+    },
+    {
+      "name": "get_status",
+      "args": [],
+      "returns": "Result<Status, Error>"
+    },
+    {
+      "name": "get_token_authorization",
+      "args": [],
+      "returns": "Result<TokenAuthorization, Error>"
+    },
+    {
+      "name": "get_unwind_terms",
+      "args": [],
+      "returns": "Result<Option<UnwindTerms>, Error>"
+    },
+    {
+      "name": "get_warehouse_operator",
+      "args": [],
+      "returns": "Result<Address, Error>"
+    },
+    {
+      "name": "get_yield_config",
+      "args": [],
+      "returns": "Result<Option<YieldConfig>, Error>"
+    },
+    {
+      "name": "get_yield_state",
+      "args": [],
+      "returns": "Result<YieldState, Error>"
+    },
+    {
+      "name": "has_claimed",
+      "args": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "name": "initialize",
+      "args": [
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "meta",
+          "type": "CommitmentMeta"
+        },
+        {
+          "name": "oracle_config",
+          "type": "Option<OracleConfig>"
+        },
+        {
+          "name": "price_index_config",
+          "type": "Option<PriceIndexConfig>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "initialize_managed",
+      "args": [
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "meta",
+          "type": "CommitmentMeta"
+        },
+        {
+          "name": "oracle_config",
+          "type": "Option<OracleConfig>"
+        },
+        {
+          "name": "price_index_config",
+          "type": "Option<PriceIndexConfig>"
+        },
+        {
+          "name": "accounting_factory",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "initialize_rollover",
+      "args": [
+        {
+          "name": "previous_escrow",
+          "type": "Address"
+        },
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "oracle_config",
+          "type": "Option<OracleConfig>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "initialize_rollover_managed",
+      "args": [
+        {
+          "name": "previous_escrow",
+          "type": "Address"
+        },
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "oracle_config",
+          "type": "Option<OracleConfig>"
+        },
+        {
+          "name": "accounting_factory",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "is_buyer_approved",
+      "args": [
+        {
+          "name": "candidate",
+          "type": "Address"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "name": "lock",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "mark_checkpoint",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "mark_member_departed",
+      "args": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "estate_wallet",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "consent",
+          "type": "Option<MemberConsent>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "oracle_rate",
+      "args": [],
+      "returns": "Result<OracleRate, Error>"
+    },
+    {
+      "name": "push_shares",
+      "args": [
+        {
+          "name": "entries",
+          "type": "Vec<MemberShare>"
+        }
+      ],
+      "returns": "Result<u32, Error>"
+    },
+    {
+      "name": "quote_share",
+      "args": [
+        {
+          "name": "share_bps",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<i128, Error>"
+    },
+    {
+      "name": "ready_for_delivery",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reassign_buyer",
+      "args": [
+        {
+          "name": "new_buyer",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reassign_operator",
+      "args": [
+        {
+          "name": "new_operator",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reclaim_advance",
+      "args": [
+        {
+          "name": "tranche",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reclaim_advance_1",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reclaim_advance_2",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reclaim_on_nondelivery",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "refresh_fx_quote_status",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "release_advance_1",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "release_advance_2",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "release_members",
+      "args": [
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<u32, Error>"
+    },
+    {
+      "name": "replace_oracle_config",
+      "args": [
+        {
+          "name": "new_config",
+          "type": "OracleConfig"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "resolve_dispute",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "resolve_dispute_split",
+      "args": [
+        {
+          "name": "cooperative_bps",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "resolve_fx_shortfall",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "retry_withdrawal",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "reveal_panel_vote",
+      "args": [
+        {
+          "name": "arbiter",
+          "type": "Address"
+        },
+        {
+          "name": "vote",
+          "type": "PanelVote"
+        },
+        {
+          "name": "salt",
+          "type": "BytesN<32>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "revoke_receivable",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "set_allocation",
+      "args": [
+        {
+          "name": "members",
+          "type": "Vec<AllocationMember>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "set_allocation_root",
+      "args": [
+        {
+          "name": "root",
+          "type": "BytesN<32>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "set_buyer_approval",
+      "args": [
+        {
+          "name": "candidate",
+          "type": "Address"
+        },
+        {
+          "name": "approved",
+          "type": "bool"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "set_cover",
+      "args": [
+        {
+          "name": "cover",
+          "type": "Option<Address>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "set_member_registry",
+      "args": [
+        {
+          "name": "registry",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "set_receipt_registry",
+      "args": [
+        {
+          "name": "registry",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "settle",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "settle_with_options",
+      "args": [
+        {
+          "name": "payout_asset",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "max_slippage_bps",
+          "type": "Option<u32>"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "sweep_member_pool",
+      "args": [],
+      "returns": "Result<i128, Error>"
+    },
+    {
+      "name": "sweep_unclaimed_member_shares",
+      "args": [
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "returns": "Result<i128, Error>"
+    },
+    {
+      "name": "tally_panel",
+      "args": [],
+      "returns": "Result<(), Error>"
+    },
+    {
+      "name": "transfer_buyer",
+      "args": [
+        {
+          "name": "new_buyer",
+          "type": "Address"
+        }
+      ],
+      "returns": "Result<(), Error>"
+    }
+  ],
+  "events": [
+    {
+      "name": "AllocationAmended",
+      "topics": [
+        "allocation_amended"
+      ],
+      "fields": [
+        {
+          "name": "version",
+          "type": "u32",
+          "location": "topic"
+        },
+        {
+          "name": "member_count",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "total_share_bps",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "root",
+          "type": "Option<BytesN<32>>",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "AllocationRecorded",
+      "topics": [
+        "allocation_recorded"
+      ],
+      "fields": [
+        {
+          "name": "member_count",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "total_share_bps",
+          "type": "u32",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "AllocationRemainder",
+      "topics": [
+        "allocation_remainder"
+      ],
+      "fields": [
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "recipient",
+          "type": "Address",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "AllocationRootSet",
+      "topics": [
+        "allocation_root_set"
+      ],
+      "fields": [
+        {
+          "name": "root",
+          "type": "BytesN<32>",
+          "location": "data"
+        },
+        {
+          "name": "member_count",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "total_share_bps",
+          "type": "u32",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "ArbiterAccepted",
+      "topics": [
+        "arbiter_accepted"
+      ],
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "bond_amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "ruling_deadline",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "ArbiterBondForfeited",
+      "topics": [
+        "arbiter_bond_forfeited"
+      ],
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "buyer_bond",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "cooperative_bond",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "buyer_fee_refund",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "cooperative_fee_refund",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "ArbiterConfigured",
+      "topics": [
+        "arbiter_configured"
+      ],
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "fee_amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "buyer_fee_bps",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "bond_amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "ruling_window_secs",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "ArbiterFeeFunded",
+      "topics": [
+        "arbiter_fee_funded"
+      ],
+      "fields": [
+        {
+          "name": "payer",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "fully_funded",
+          "type": "bool",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "BuyerApprovalSet",
+      "topics": [
+        "buyer_approval_set"
+      ],
+      "fields": [
+        {
+          "name": "candidate",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "approved",
+          "type": "bool",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "BuyerReassigned",
+      "topics": [
+        "buyer_reassigned"
+      ],
+      "fields": [
+        {
+          "name": "previous",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "new_buyer",
+          "type": "Address",
+          "location": "topic"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "CallerBountyPaid",
+      "topics": [
+        "caller_bounty_paid"
+      ],
+      "fields": [
+        {
+          "name": "reason",
+          "type": "Symbol",
+          "location": "topic"
+        },
+        {
+          "name": "caller",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "CancelledWithUnwind",
+      "topics": [
+        "cancelled_with_unwind"
+      ],
+      "fields": [
+        {
+          "name": "unwind",
+          "type": "UnwindTerms",
+          "location": "data"
+        },
+        {
+          "name": "claimed_advances",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "returned_escrow",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "CommitmentCreated",
+      "topics": [
+        "commitment_created"
+      ],
+      "fields": [
+        {
+          "name": "meta",
+          "type": "CommitmentMeta",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "CoverSet",
+      "topics": [
+        "cover_set"
+      ],
+      "fields": [
+        {
+          "name": "cover",
+          "type": "Option<Address>",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DeliveryConfirmed",
+      "topics": [
+        "delivery_confirmed"
+      ],
+      "fields": [
+        {
+          "name": "grade_index",
+          "type": "u32",
+          "location": "topic"
+        },
+        {
+          "name": "delivered_quantity",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "settlement_bps",
+          "type": "u32",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DepegBreakerConfigured",
+      "topics": [
+        "depeg_breaker_configured"
+      ],
+      "fields": [
+        {
+          "name": "oracle_contract",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "peg_price",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "depeg_threshold_bps",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "max_hold_secs",
+          "type": "u64",
+          "location": "data"
+        },
+        {
+          "name": "buyer_loss_share_bps",
+          "type": "u32",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DepegLossAllocated",
+      "topics": [
+        "depeg_loss_allocated"
+      ],
+      "fields": [
+        {
+          "name": "price",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "unadjusted",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "adjusted",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DisputeEnded",
+      "topics": [
+        "dispute_ended"
+      ],
+      "fields": [
+        {
+          "name": "outcome",
+          "type": "DisputeOutcome",
+          "location": "topic"
+        },
+        {
+          "name": "restored",
+          "type": "Status",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DisputeEscalated",
+      "topics": [
+        "dispute_escalated"
+      ],
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "reason",
+          "type": "DisputeReason",
+          "location": "topic"
+        },
+        {
+          "name": "escalated_at",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DisputeFlagged",
+      "topics": [
+        "dispute_flagged"
+      ],
+      "fields": [
+        {
+          "name": "flagger",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "pre_status",
+          "type": "Status",
+          "location": "data"
+        },
+        {
+          "name": "deadline",
+          "type": "u64",
+          "location": "data"
+        },
+        {
+          "name": "reason_code",
+          "type": "Option<u32>",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DisputeRuled",
+      "topics": [
+        "dispute_ruled"
+      ],
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "reason",
+          "type": "DisputeReason",
+          "location": "topic"
+        },
+        {
+          "name": "outcome",
+          "type": "RulingOutcome",
+          "location": "data"
+        },
+        {
+          "name": "target_status",
+          "type": "Status",
+          "location": "data"
+        },
+        {
+          "name": "coop_amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "buyer_amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DisputeSplitSettled",
+      "topics": [
+        "dispute_split_settled"
+      ],
+      "fields": [
+        {
+          "name": "outcome",
+          "type": "DisputeOutcome",
+          "location": "topic"
+        },
+        {
+          "name": "cooperative_bps",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "cooperative_amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "buyer_amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "DraftExpired",
+      "topics": [
+        "draft_expired"
+      ],
+      "fields": [
+        {
+          "name": "draft_deadline",
+          "type": "u64",
+          "location": "data"
+        },
+        {
+          "name": "allocation_released",
+          "type": "bool",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "EscrowRolledOver",
+      "topics": [
+        "escrow_rolled_over"
+      ],
+      "fields": [
+        {
+          "name": "previous_escrow",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "new_escrow",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "buyer",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "EvidenceAdded",
+      "topics": [
+        "evidence_added"
+      ],
+      "fields": [
+        {
+          "name": "submitter",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "evidence_hash",
+          "type": "BytesN<32>",
+          "location": "data"
+        },
+        {
+          "name": "index",
+          "type": "u32",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "FallbackRateAgreed",
+      "topics": [
+        "fallback_rate_agreed"
+      ],
+      "fields": [
+        {
+          "name": "rate",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "source_ref_hash",
+          "type": "BytesN<32>",
+          "location": "topic"
+        },
+        {
+          "name": "agreed_by",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "agreed_at",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "FallbackRateUsed",
+      "topics": [
+        "fallback_rate_used"
+      ],
+      "fields": [
+        {
+          "name": "rate",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "to",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "FloorTopupFunded",
+      "topics": [
+        "floor_topup_funded"
+      ],
+      "fields": [
+        {
+          "name": "from",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "FloorTopupRequired",
+      "topics": [
+        "floor_topup_required"
+      ],
+      "fields": [
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "deadline",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "FxQuoteStaleChanged",
+      "topics": [
+        "fx_quote_stale_changed"
+      ],
+      "fields": [
+        {
+          "name": "stale",
+          "type": "bool",
+          "location": "data"
+        }
+      ],
+      "data_format": "single"
+    },
+    {
+      "name": "FxResolved",
+      "topics": [
+        "fx_resolved"
+      ],
+      "fields": [
+        {
+          "name": "rate",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "raw_rate",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "rate_timestamp",
+          "type": "u64",
+          "location": "data"
+        },
+        {
+          "name": "fx_adjusted_total",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "shortfall",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "deadline",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "FxShortfallFunded",
+      "topics": [
+        "fx_shortfall_funded"
+      ],
+      "fields": [
+        {
+          "name": "from",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "MemberAdvanceFunded",
+      "topics": [
+        "member_advance_funded"
+      ],
+      "fields": [
+        {
+          "name": "tranche",
+          "type": "u32",
+          "location": "topic"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "pool_funded",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "MemberDeparted",
+      "topics": [
+        "member_departed"
+      ],
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>",
+          "location": "topic"
+        },
+        {
+          "name": "share_bps",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "voluntary",
+          "type": "bool",
+          "location": "data"
+        },
+        {
+          "name": "policy",
+          "type": "DepartedMemberPolicy",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "MemberPoolFundedEvent",
+      "topics": [
+        "member_pool_funded_event"
+      ],
+      "fields": [
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "total_share_bps",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "claim_deadline",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "MemberPoolSwept",
+      "topics": [
+        "member_pool_swept"
+      ],
+      "fields": [
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "unclaimed_members",
+          "type": "u32",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "MemberShareRedirected",
+      "topics": [
+        "member_share_redirected"
+      ],
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>",
+          "location": "topic"
+        },
+        {
+          "name": "recipient",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "policy",
+          "type": "DepartedMemberPolicy",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "MemberShareSwept",
+      "topics": [
+        "member_share_swept"
+      ],
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>",
+          "location": "topic"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "MemberWalletBound",
+      "topics": [
+        "member_wallet_bound"
+      ],
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>",
+          "location": "topic"
+        },
+        {
+          "name": "wallet",
+          "type": "Address",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "OracleConfigReplaced",
+      "topics": [
+        "oracle_config_replaced"
+      ],
+      "fields": [
+        {
+          "name": "new_oracle_contract",
+          "type": "Address",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "PanelRuled",
+      "topics": [
+        "panel_ruled"
+      ],
+      "fields": [
+        {
+          "name": "reason",
+          "type": "DisputeReason",
+          "location": "topic"
+        },
+        {
+          "name": "outcome",
+          "type": "RulingOutcome",
+          "location": "data"
+        },
+        {
+          "name": "votes",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "target_status",
+          "type": "Status",
+          "location": "data"
+        },
+        {
+          "name": "coop_amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "buyer_amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "PanelVoteCommitted",
+      "topics": [
+        "panel_vote_committed"
+      ],
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "commitment",
+          "type": "BytesN<32>",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "PanelVoteRevealed",
+      "topics": [
+        "panel_vote_revealed"
+      ],
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "outcome",
+          "type": "RulingOutcome",
+          "location": "data"
+        },
+        {
+          "name": "coop_bps",
+          "type": "u32",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "Payout",
+      "topics": [
+        "payout"
+      ],
+      "fields": [
+        {
+          "name": "reason",
+          "type": "Symbol",
+          "location": "topic"
+        },
+        {
+          "name": "to",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "PegHoldEntered",
+      "topics": [
+        "peg_hold_entered"
+      ],
+      "fields": [
+        {
+          "name": "price",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "expires_at",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "PegHoldRecovered",
+      "topics": [
+        "peg_hold_recovered"
+      ],
+      "fields": [
+        {
+          "name": "price",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "single"
+    },
+    {
+      "name": "ReceivableAssigned",
+      "topics": [
+        "receivable_assigned"
+      ],
+      "fields": [
+        {
+          "name": "cooperative",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "lender",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "amount_cap",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "ReceivableRevoked",
+      "topics": [
+        "receivable_revoked"
+      ],
+      "fields": [
+        {
+          "name": "cooperative",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "lender",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "paid",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "RemainderFunded",
+      "topics": [
+        "remainder_funded"
+      ],
+      "fields": [
+        {
+          "name": "from",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "ShareClaimed",
+      "topics": [
+        "share_claimed"
+      ],
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>",
+          "location": "topic"
+        },
+        {
+          "name": "wallet",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "pool_remaining",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "SharePushed",
+      "topics": [
+        "share_pushed"
+      ],
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>",
+          "location": "topic"
+        },
+        {
+          "name": "wallet",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "ShareToCooperative",
+      "topics": [
+        "share_to_cooperative"
+      ],
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>",
+          "location": "topic"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "StatusChanged",
+      "topics": [
+        "status_changed"
+      ],
+      "fields": [
+        {
+          "name": "from",
+          "type": "Status",
+          "location": "topic"
+        },
+        {
+          "name": "to",
+          "type": "Status",
+          "location": "topic"
+        }
+      ],
+      "data_format": "single"
+    },
+    {
+      "name": "SwapExecuted",
+      "topics": [
+        "swap_executed"
+      ],
+      "fields": [
+        {
+          "name": "to",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "amount_in",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "amount_out",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "payout_asset",
+          "type": "Address",
+          "location": "topic"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "SwapFellBackToToken",
+      "topics": [
+        "swap_fell_back_to_token"
+      ],
+      "fields": [
+        {
+          "name": "coop_payment",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "reason",
+          "type": "Symbol",
+          "location": "topic"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "TrancheAdded",
+      "topics": [
+        "tranche_added"
+      ],
+      "fields": [
+        {
+          "name": "tranche",
+          "type": "u32",
+          "location": "topic"
+        },
+        {
+          "name": "bps",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "deadline",
+          "type": "u64",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "TrancheClaimed",
+      "topics": [
+        "tranche_claimed"
+      ],
+      "fields": [
+        {
+          "name": "tranche",
+          "type": "u32",
+          "location": "topic"
+        },
+        {
+          "name": "to",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "TrancheReclaimed",
+      "topics": [
+        "tranche_reclaimed"
+      ],
+      "fields": [
+        {
+          "name": "tranche",
+          "type": "u32",
+          "location": "topic"
+        },
+        {
+          "name": "to",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "WithdrawalPending",
+      "topics": [
+        "withdrawal_pending"
+      ],
+      "fields": [
+        {
+          "name": "reason",
+          "type": "Symbol",
+          "location": "topic"
+        },
+        {
+          "name": "to",
+          "type": "Address",
+          "location": "data"
+        },
+        {
+          "name": "amount",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "YieldConfigured",
+      "topics": [
+        "yield_configured"
+      ],
+      "fields": [
+        {
+          "name": "pool",
+          "type": "Address",
+          "location": "topic"
+        },
+        {
+          "name": "max_utilisation_bps",
+          "type": "u32",
+          "location": "data"
+        },
+        {
+          "name": "recipient",
+          "type": "YieldRecipient",
+          "location": "data"
+        },
+        {
+          "name": "loss_bearer",
+          "type": "LossBearer",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "YieldDistributed",
+      "topics": [
+        "yield_distributed"
+      ],
+      "fields": [
+        {
+          "name": "recipient",
+          "type": "YieldRecipient",
+          "location": "data"
+        },
+        {
+          "name": "buyer_amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "cooperative_amount",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "total",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    },
+    {
+      "name": "YieldLossRealized",
+      "topics": [
+        "yield_loss_realized"
+      ],
+      "fields": [
+        {
+          "name": "loss",
+          "type": "i128",
+          "location": "data"
+        },
+        {
+          "name": "bearer",
+          "type": "LossBearer",
+          "location": "data"
+        },
+        {
+          "name": "unabsorbed",
+          "type": "i128",
+          "location": "data"
+        }
+      ],
+      "data_format": "map"
+    }
+  ],
+  "errors": [
+    {
+      "name": "AlreadyInitialized",
+      "code": 1
+    },
+    {
+      "name": "NotInitialized",
+      "code": 2
+    },
+    {
+      "name": "InvalidState",
+      "code": 3
+    },
+    {
+      "name": "InvalidBps",
+      "code": 4
+    },
+    {
+      "name": "ZeroAmount",
+      "code": 5
+    },
+    {
+      "name": "InvalidWindow",
+      "code": 6
+    },
+    {
+      "name": "NotYetOpened",
+      "code": 7
+    },
+    {
+      "name": "AlreadyClaimed",
+      "code": 8
+    },
+    {
+      "name": "AlreadyExpired",
+      "code": 9
+    },
+    {
+      "name": "ClaimWindowPassed",
+      "code": 10
+    },
+    {
+      "name": "ClaimWindowNotPassed",
+      "code": 11
+    },
+    {
+      "name": "TrancheUnresolved",
+      "code": 12
+    },
+    {
+      "name": "RemainderAlreadyFunded",
+      "code": 13
+    },
+    {
+      "name": "RemainderWindowPassed",
+      "code": 14
+    },
+    {
+      "name": "RemainderWindowNotPassed",
+      "code": 15
+    },
+    {
+      "name": "RemainderNotFunded",
+      "code": 16
+    },
+    {
+      "name": "DeliveryDeadlineNotPassed",
+      "code": 17
+    },
+    {
+      "name": "InvalidQuantity",
+      "code": 18
+    },
+    {
+      "name": "InvalidGradeSchedule",
+      "code": 19
+    },
+    {
+      "name": "InvalidGradeIndex",
+      "code": 20
+    },
+    {
+      "name": "AllocationAlreadySet",
+      "code": 21
+    },
+    {
+      "name": "InvalidAllocation",
+      "code": 22
+    },
+    {
+      "name": "AllocationNotSet",
+      "code": 23
+    },
+    {
+      "name": "InvalidOracleConfig",
+      "code": 24
+    },
+    {
+      "name": "OracleNotConfigured",
+      "code": 25
+    },
+    {
+      "name": "OraclePriceUnavailable",
+      "code": 26
+    },
+    {
+      "name": "OracleStale",
+      "code": 27
+    },
+    {
+      "name": "FxAlreadyResolved",
+      "code": 28
+    },
+    {
+      "name": "FxNotResolved",
+      "code": 29
+    },
+    {
+      "name": "FxShortfallUnfunded",
+      "code": 30
+    },
+    {
+      "name": "NoFxShortfall",
+      "code": 31
+    },
+    {
+      "name": "FxShortfallAlreadyFunded",
+      "code": 32
+    },
+    {
+      "name": "FxShortfallWindowPassed",
+      "code": 33
+    },
+    {
+      "name": "FxShortfallWindowNotPassed",
+      "code": 34
+    },
+    {
+      "name": "NotAParty",
+      "code": 35
+    },
+    {
+      "name": "DisputeWindowNotPassed",
+      "code": 36
+    },
+    {
+      "name": "GradeScheduleTooLong",
+      "code": 37
+    },
+    {
+      "name": "AllocationTooLarge",
+      "code": 38
+    },
+    {
+      "name": "AmountTooLarge",
+      "code": 39
+    },
+    {
+      "name": "OraclePriceInvalid",
+      "code": 40
+    },
+    {
+      "name": "DeliveryGraceWindowNotPassed",
+      "code": 41
+    },
+    {
+      "name": "DisputeCapReached",
+      "code": 42
+    },
+    {
+      "name": "DeliveryDeadlinePassed",
+      "code": 43
+    },
+    {
+      "name": "OracleConversionOutOfRange",
+      "code": 44
+    },
+    {
+      "name": "OracleTimestampInFuture",
+      "code": 45
+    },
+    {
+      "name": "OracleUnavailable",
+      "code": 46
+    },
+    {
+      "name": "LockAfterDeliveryDeadline",
+      "code": 47
+    },
+    {
+      "name": "DeliveryDeadlineNotExtended",
+      "code": 48
+    },
+    {
+      "name": "EvidenceCapReached",
+      "code": 49
+    },
+    {
+      "name": "ArbiterAlreadyConfigured",
+      "code": 50
+    },
+    {
+      "name": "ArbiterNotConfigured",
+      "code": 51
+    },
+    {
+      "name": "InvalidArbiterConfig",
+      "code": 52
+    },
+    {
+      "name": "ArbiterFeeAlreadyFunded",
+      "code": 53
+    },
+    {
+      "name": "ArbiterFeeNotFunded",
+      "code": 54
+    },
+    {
+      "name": "ArbitrationAlreadyAccepted",
+      "code": 55
+    },
+    {
+      "name": "ArbitrationNotAccepted",
+      "code": 56
+    },
+    {
+      "name": "RulingWindowPassed",
+      "code": 57
+    },
+    {
+      "name": "RulingWindowNotPassed",
+      "code": 58
+    },
+    {
+      "name": "ArbitrationActive",
+      "code": 59
+    },
+    {
+      "name": "YieldAlreadyConfigured",
+      "code": 60
+    },
+    {
+      "name": "YieldNotConfigured",
+      "code": 61
+    },
+    {
+      "name": "InvalidYieldConfig",
+      "code": 62
+    },
+    {
+      "name": "NoPendingWithdrawal",
+      "code": 63
+    },
+    {
+      "name": "ReceivableAlreadyAssigned",
+      "code": 64
+    },
+    {
+      "name": "ReceivableNotAssigned",
+      "code": 65
+    },
+    {
+      "name": "InvalidReceivable",
+      "code": 66
+    },
+    {
+      "name": "InvalidPriceIndexConfig",
+      "code": 67
+    },
+    {
+      "name": "NegotiationWindowNotPassed",
+      "code": 68
+    },
+    {
+      "name": "DisputeAlreadyEscalated",
+      "code": 69
+    },
+    {
+      "name": "GradeDisputeUseOperatorAppeals",
+      "code": 70
+    },
+    {
+      "name": "DisallowedDisputeOutcome",
+      "code": 71
+    },
+    {
+      "name": "PredecessorNotSettled",
+      "code": 72
+    },
+    {
+      "name": "RolloverPartyMismatch",
+      "code": 73
+    },
+    {
+      "name": "InvalidFloorPrice",
+      "code": 74
+    },
+    {
+      "name": "FloorTopupUnfunded",
+      "code": 75
+    },
+    {
+      "name": "NoFloorTopup",
+      "code": 76
+    },
+    {
+      "name": "FloorTopupAlreadyFunded",
+      "code": 77
+    },
+    {
+      "name": "FloorTopupWindowPassed",
+      "code": 78
+    },
+    {
+      "name": "FloorTopupWindowNotPassed",
+      "code": 79
+    },
+    {
+      "name": "InvalidUnwindTerms",
+      "code": 80
+    },
+    {
+      "name": "InvalidCallerBounty",
+      "code": 81
+    },
+    {
+      "name": "InvalidBountyRecipient",
+      "code": 82
+    },
+    {
+      "name": "DraftExpiryNotSet",
+      "code": 83
+    },
+    {
+      "name": "DraftNotExpired",
+      "code": 84
+    },
+    {
+      "name": "DraftExpired",
+      "code": 85
+    },
+    {
+      "name": "BuyerNotApproved",
+      "code": 86
+    },
+    {
+      "name": "CoverNotActivated",
+      "code": 87
+    },
+    {
+      "name": "TrancheCapReached",
+      "code": 88
+    },
+    {
+      "name": "InvalidTranche",
+      "code": 89
+    },
+    {
+      "name": "DepegAlreadyConfigured",
+      "code": 90
+    },
+    {
+      "name": "InvalidDepegConfig",
+      "code": 91
+    },
+    {
+      "name": "DepegNotConfigured",
+      "code": 92
+    },
+    {
+      "name": "PegHoldActive",
+      "code": 93
+    },
+    {
+      "name": "DepegDetected",
+      "code": 94
+    },
+    {
+      "name": "DeliveryNotAttested",
+      "code": 95
+    },
+    {
+      "name": "NotAPanelArbiter",
+      "code": 96
+    },
+    {
+      "name": "PanelCommitClosed",
+      "code": 97
+    },
+    {
+      "name": "PanelVoteAlreadyCast",
+      "code": 98
+    },
+    {
+      "name": "PanelRevealNotOpen",
+      "code": 99
+    },
+    {
+      "name": "PanelRevealClosed",
+      "code": 100
+    },
+    {
+      "name": "PanelVoteNotCommitted",
+      "code": 101
+    },
+    {
+      "name": "PanelCommitmentMismatch",
+      "code": 102
+    },
+    {
+      "name": "PanelVotingOpen",
+      "code": 103
+    },
+    {
+      "name": "PanelNoRuling",
+      "code": 104
+    },
+    {
+      "name": "PanelRulingPending",
+      "code": 105
+    },
+    {
+      "name": "OraclePricesDiverged",
+      "code": 106
+    },
+    {
+      "name": "OracleHistoryTooThin",
+      "code": 107
+    },
+    {
+      "name": "MemberRegistryAlreadySet",
+      "code": 108
+    },
+    {
+      "name": "MemberRegistryNotSet",
+      "code": 109
+    },
+    {
+      "name": "MemberAlreadyCommitted",
+      "code": 110
+    },
+    {
+      "name": "MemberReleaseNotTerminal",
+      "code": 111
+    },
+    {
+      "name": "AllocationRootAlreadySet",
+      "code": 112
+    },
+    {
+      "name": "AllocationRootNotSet",
+      "code": 113
+    },
+    {
+      "name": "InvalidProof",
+      "code": 114
+    },
+    {
+      "name": "MemberAlreadyClaimed",
+      "code": 115
+    },
+    {
+      "name": "ClaimWindowClosed",
+      "code": 116
+    },
+    {
+      "name": "ClaimWindowOpen",
+      "code": 117
+    },
+    {
+      "name": "InvalidCoopMargin",
+      "code": 118
+    },
+    {
+      "name": "PayoutRungMismatch",
+      "code": 119
+    },
+    {
+      "name": "AllocationRootRequired",
+      "code": 120
+    },
+    {
+      "name": "WalletRebindTooSoon",
+      "code": 121
+    },
+    {
+      "name": "InvalidMemberWallet",
+      "code": 122
+    },
+    {
+      "name": "PushBatchTooLarge",
+      "code": 123
+    },
+    {
+      "name": "FallbackGraceNotPassed",
+      "code": 124
+    },
+    {
+      "name": "FreshOracleAvailable",
+      "code": 125
+    },
+    {
+      "name": "FallbackRateAlreadySet",
+      "code": 126
+    },
+    {
+      "name": "FallbackRateNotSet",
+      "code": 127
+    },
+    {
+      "name": "InvalidSlippageBps",
+      "code": 128
+    },
+    {
+      "name": "SwapSlippageBreached",
+      "code": 129
+    },
+    {
+      "name": "SwapNotConfigured",
+      "code": 130
+    },
+    {
+      "name": "RouterUnavailable",
+      "code": 131
+    },
+    {
+      "name": "NothingToClaim",
+      "code": 132
+    },
+    {
+      "name": "MemberNotInAllocation",
+      "code": 133
+    },
+    {
+      "name": "AllocationTotalChanged",
+      "code": 134
+    },
+    {
+      "name": "AllocationHasDepartures",
+      "code": 135
+    },
+    {
+      "name": "MemberAlreadyDeparted",
+      "code": 136
+    },
+    {
+      "name": "InvalidEstateWallet",
+      "code": 137
+    },
+    {
+      "name": "MemberConsentUnverifiable",
+      "code": 138
+    },
+    {
+      "name": "InvalidMemberClaimWindow",
+      "code": 139
+    },
+    {
+      "name": "RedistributionFixed",
+      "code": 140
+    },
+    {
+      "name": "AmendmentRootRequired",
+      "code": 141
+    },
+    {
+      "name": "TooManyDepartedMembers",
+      "code": 142
+    },
+    {
+      "name": "NothingToSweep",
+      "code": 143
+    },
+    {
+      "name": "AmendmentAfterClaims",
+      "code": 144
+    },
+    {
+      "name": "KybAttestationMissing",
+      "code": 145
+    },
+    {
+      "name": "KybAttestationExpired",
+      "code": 146
+    },
+    {
+      "name": "EscrowTokenUnauthorized",
+      "code": 147
+    },
+    {
+      "name": "RecipientTokenUnauthorized",
+      "code": 148
+    },
+    {
+      "name": "ReceiptRegistryAlreadySet",
+      "code": 149
+    },
+    {
+      "name": "ReceiptRegistryBookingRequired",
+      "code": 150
+    }
+  ],
+  "types": {
+    "Action": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "auth",
+          "type": "AuthParty"
+        },
+        {
+          "name": "deadline",
+          "type": "ActionDeadline"
+        },
+        {
+          "name": "function",
+          "type": "Symbol"
+        }
+      ]
+    },
+    "ActionDeadline": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "None",
+          "types": null
+        },
+        {
+          "name": "Inclusive",
+          "types": [
+            "u64"
+          ]
+        },
+        {
+          "name": "Exclusive",
+          "types": [
+            "u64"
+          ]
+        }
+      ]
+    },
+    "AllocationCommitment": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "member_count",
+          "type": "u32"
+        },
+        {
+          "name": "root",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "total_share_bps",
+          "type": "u32"
+        }
+      ]
+    },
+    "AllocationMember": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "share_bps",
+          "type": "u32"
+        }
+      ]
+    },
+    "ArbiterConfig": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address"
+        },
+        {
+          "name": "bond_amount",
+          "type": "i128"
+        },
+        {
+          "name": "buyer_fee_bps",
+          "type": "u32"
+        },
+        {
+          "name": "fee_amount",
+          "type": "i128"
+        },
+        {
+          "name": "ruling_window_secs",
+          "type": "u64"
+        }
+      ]
+    },
+    "ArbitrationPhase": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "None",
+          "types": null
+        },
+        {
+          "name": "Funding",
+          "types": null
+        },
+        {
+          "name": "FeeFunded",
+          "types": null
+        },
+        {
+          "name": "Accepted",
+          "types": null
+        }
+      ]
+    },
+    "ArbitrationState": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "bond_held",
+          "type": "i128"
+        },
+        {
+          "name": "buyer_fee_funded",
+          "type": "bool"
+        },
+        {
+          "name": "buyer_fee_paid",
+          "type": "i128"
+        },
+        {
+          "name": "cooperative_fee_funded",
+          "type": "bool"
+        },
+        {
+          "name": "cooperative_fee_paid",
+          "type": "i128"
+        },
+        {
+          "name": "phase",
+          "type": "ArbitrationPhase"
+        },
+        {
+          "name": "ruling_deadline",
+          "type": "u64"
+        }
+      ]
+    },
+    "AuthParty": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Anyone",
+          "types": null
+        },
+        {
+          "name": "Buyer",
+          "types": null
+        },
+        {
+          "name": "Cooperative",
+          "types": null
+        },
+        {
+          "name": "WarehouseOperator",
+          "types": null
+        },
+        {
+          "name": "BuyerAndCooperative",
+          "types": null
+        },
+        {
+          "name": "AllParties",
+          "types": null
+        },
+        {
+          "name": "AnyNamedParty",
+          "types": null
+        },
+        {
+          "name": "BuyerCooperativeAndNewBuyer",
+          "types": null
+        },
+        {
+          "name": "BuyerCooperativeAndNewOperator",
+          "types": null
+        },
+        {
+          "name": "BuyerAndNewBuyer",
+          "types": null
+        },
+        {
+          "name": "BuyerOrCooperative",
+          "types": null
+        },
+        {
+          "name": "Arbiter",
+          "types": null
+        },
+        {
+          "name": "CooperativeAndLender",
+          "types": null
+        },
+        {
+          "name": "PanelArbiter",
+          "types": null
+        }
+      ]
+    },
+    "Commitment": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "advance1_bps",
+          "type": "u32"
+        },
+        {
+          "name": "advance1_claimed",
+          "type": "bool"
+        },
+        {
+          "name": "advance1_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "advance1_expired",
+          "type": "bool"
+        },
+        {
+          "name": "advance2_bps",
+          "type": "u32"
+        },
+        {
+          "name": "advance2_claimed",
+          "type": "bool"
+        },
+        {
+          "name": "advance2_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "advance2_expired",
+          "type": "bool"
+        },
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "caller_bounty_bps",
+          "type": "u32"
+        },
+        {
+          "name": "claim_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "contracted_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "created_at",
+          "type": "u64"
+        },
+        {
+          "name": "delivered_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "delivery_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "dispute_count",
+          "type": "u32"
+        },
+        {
+          "name": "dispute_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "dispute_pre_status",
+          "type": "Status"
+        },
+        {
+          "name": "draft_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "floor_price_per_unit",
+          "type": "i128"
+        },
+        {
+          "name": "floor_topup_amount",
+          "type": "i128"
+        },
+        {
+          "name": "floor_topup_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "floor_topup_funded",
+          "type": "bool"
+        },
+        {
+          "name": "fx_adjusted_total",
+          "type": "i128"
+        },
+        {
+          "name": "fx_quote_stale",
+          "type": "bool"
+        },
+        {
+          "name": "fx_recorded_price",
+          "type": "i128"
+        },
+        {
+          "name": "fx_recorded_timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "fx_resolved",
+          "type": "bool"
+        },
+        {
+          "name": "fx_shortfall_amount",
+          "type": "i128"
+        },
+        {
+          "name": "fx_shortfall_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "fx_shortfall_funded",
+          "type": "bool"
+        },
+        {
+          "name": "grade_index",
+          "type": "u32"
+        },
+        {
+          "name": "grade_price_bps",
+          "type": "Vec<u32>"
+        },
+        {
+          "name": "kyb_attestor",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "meta",
+          "type": "CommitmentMeta"
+        },
+        {
+          "name": "previous_escrow",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "remainder_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "remainder_funded",
+          "type": "bool"
+        },
+        {
+          "name": "remainder_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "settlement_bps",
+          "type": "u32"
+        },
+        {
+          "name": "status",
+          "type": "Status"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "total_amount",
+          "type": "i128"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        }
+      ]
+    },
+    "CommitmentDelivery": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "delivered_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "grade_index",
+          "type": "u32"
+        },
+        {
+          "name": "settlement_bps",
+          "type": "u32"
+        }
+      ]
+    },
+    "CommitmentDispute": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "deadline",
+          "type": "u64"
+        },
+        {
+          "name": "pre_status",
+          "type": "Status"
+        }
+      ]
+    },
+    "CommitmentFunding": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "floor_topup_amount",
+          "type": "i128"
+        },
+        {
+          "name": "floor_topup_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "floor_topup_funded",
+          "type": "bool"
+        },
+        {
+          "name": "remainder_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "remainder_funded",
+          "type": "bool"
+        }
+      ]
+    },
+    "CommitmentFx": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "adjusted_total",
+          "type": "i128"
+        },
+        {
+          "name": "configured",
+          "type": "bool"
+        },
+        {
+          "name": "quote_stale",
+          "type": "bool"
+        },
+        {
+          "name": "resolved",
+          "type": "bool"
+        },
+        {
+          "name": "shortfall_amount",
+          "type": "i128"
+        },
+        {
+          "name": "shortfall_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "shortfall_funded",
+          "type": "bool"
+        }
+      ]
+    },
+    "CommitmentMeta": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "agreement_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "crop",
+          "type": "Symbol"
+        },
+        {
+          "name": "region",
+          "type": "Symbol"
+        },
+        {
+          "name": "season",
+          "type": "u32"
+        }
+      ]
+    },
+    "CommitmentParties": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "buyer",
+          "type": "Address"
+        },
+        {
+          "name": "cooperative",
+          "type": "Address"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        },
+        {
+          "name": "warehouse_operator",
+          "type": "Address"
+        }
+      ]
+    },
+    "CommitmentTerms": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "advance1_bps",
+          "type": "u32"
+        },
+        {
+          "name": "advance2_bps",
+          "type": "u32"
+        },
+        {
+          "name": "caller_bounty_bps",
+          "type": "u32"
+        },
+        {
+          "name": "claim_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "contracted_quantity",
+          "type": "u32"
+        },
+        {
+          "name": "coop_margin_bps",
+          "type": "u32"
+        },
+        {
+          "name": "delivery_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "departed_member_policy",
+          "type": "DepartedMemberPolicy"
+        },
+        {
+          "name": "draft_expiry_secs",
+          "type": "u64"
+        },
+        {
+          "name": "floor_price_per_unit",
+          "type": "i128"
+        },
+        {
+          "name": "grade_price_bps",
+          "type": "Vec<u32>"
+        },
+        {
+          "name": "kyb_attestor",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "member_claim_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "payout_rung",
+          "type": "PayoutRung"
+        },
+        {
+          "name": "remainder_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "total_amount",
+          "type": "i128"
+        },
+        {
+          "name": "wallet_rebind_cooldown_secs",
+          "type": "u64"
+        }
+      ]
+    },
+    "CommitmentTranches": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "advance1",
+          "type": "TrancheView"
+        },
+        {
+          "name": "advance2",
+          "type": "TrancheView"
+        },
+        {
+          "name": "extra",
+          "type": "Vec<ExtraTrancheView>"
+        }
+      ]
+    },
+    "CommitmentView": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "created_at",
+          "type": "u64"
+        },
+        {
+          "name": "delivery",
+          "type": "CommitmentDelivery"
+        },
+        {
+          "name": "dispute",
+          "type": "CommitmentDispute"
+        },
+        {
+          "name": "funding",
+          "type": "CommitmentFunding"
+        },
+        {
+          "name": "fx",
+          "type": "CommitmentFx"
+        },
+        {
+          "name": "meta",
+          "type": "CommitmentMeta"
+        },
+        {
+          "name": "parties",
+          "type": "CommitmentParties"
+        },
+        {
+          "name": "schema_version",
+          "type": "u32"
+        },
+        {
+          "name": "status",
+          "type": "Status"
+        },
+        {
+          "name": "terms",
+          "type": "CommitmentTerms"
+        },
+        {
+          "name": "tranches",
+          "type": "CommitmentTranches"
+        }
+      ]
+    },
+    "DepartedMember": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "departed_at",
+          "type": "u64"
+        },
+        {
+          "name": "estate_wallet",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "resolved",
+          "type": "bool"
+        },
+        {
+          "name": "share_bps",
+          "type": "u32"
+        },
+        {
+          "name": "voluntary",
+          "type": "bool"
+        }
+      ]
+    },
+    "DepartedMemberPolicy": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "ToCooperative",
+          "types": null
+        },
+        {
+          "name": "ToEstate",
+          "types": null
+        },
+        {
+          "name": "RedistributeProRata",
+          "types": null
+        }
+      ]
+    },
+    "DepegConfig": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "buyer_loss_share_bps",
+          "type": "u32"
+        },
+        {
+          "name": "depeg_threshold_bps",
+          "type": "u32"
+        },
+        {
+          "name": "max_age_secs",
+          "type": "u64"
+        },
+        {
+          "name": "max_hold_secs",
+          "type": "u64"
+        },
+        {
+          "name": "oracle_contract",
+          "type": "Address"
+        },
+        {
+          "name": "peg_price",
+          "type": "i128"
+        },
+        {
+          "name": "price_asset",
+          "type": "Option<Symbol>"
+        },
+        {
+          "name": "stellar_asset",
+          "type": "Option<Address>"
+        }
+      ]
+    },
+    "DisputeContext": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "escalated",
+          "type": "bool"
+        },
+        {
+          "name": "escalation_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "reason",
+          "type": "DisputeReason"
+        }
+      ]
+    },
+    "DisputeEvidence": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "evidence_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "submitted_at",
+          "type": "u64"
+        },
+        {
+          "name": "submitter",
+          "type": "Address"
+        }
+      ]
+    },
+    "DisputeOutcome": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Resolved",
+          "types": null
+        },
+        {
+          "name": "Expired",
+          "types": null
+        },
+        {
+          "name": "Split",
+          "types": null
+        },
+        {
+          "name": "Arbitrated",
+          "types": null
+        }
+      ]
+    },
+    "DisputeReason": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "NonDelivery",
+          "types": null
+        },
+        {
+          "name": "Quantity",
+          "types": null
+        },
+        {
+          "name": "CounterpartyConduct",
+          "types": null
+        },
+        {
+          "name": "Payment",
+          "types": null
+        },
+        {
+          "name": "Other",
+          "types": null
+        },
+        {
+          "name": "Grade",
+          "types": null
+        }
+      ]
+    },
+    "EscalationConfig": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address"
+        },
+        {
+          "name": "negotiation_window_secs",
+          "type": "u64"
+        }
+      ]
+    },
+    "ExtraTrancheView": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "bps",
+          "type": "u32"
+        },
+        {
+          "name": "claimed",
+          "type": "bool"
+        },
+        {
+          "name": "deadline",
+          "type": "u64"
+        },
+        {
+          "name": "expired",
+          "type": "bool"
+        }
+      ]
+    },
+    "FxHealth": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "divergence_bps",
+          "type": "i128"
+        },
+        {
+          "name": "in_collar",
+          "type": "bool"
+        },
+        {
+          "name": "last_rate",
+          "type": "i128"
+        },
+        {
+          "name": "last_timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "peg_ok",
+          "type": "bool"
+        },
+        {
+          "name": "stale",
+          "type": "bool"
+        }
+      ]
+    },
+    "LossBearer": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Buyer",
+          "types": null
+        },
+        {
+          "name": "Cooperative",
+          "types": null
+        },
+        {
+          "name": "ProRata",
+          "types": null
+        }
+      ]
+    },
+    "MemberConsent": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "proof",
+          "type": "Vec<BytesN<32>>"
+        },
+        {
+          "name": "wallet",
+          "type": "Address"
+        }
+      ]
+    },
+    "MemberEntitlement": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "advance_received",
+          "type": "i128"
+        },
+        {
+          "name": "claimed",
+          "type": "i128"
+        },
+        {
+          "name": "payout_rung",
+          "type": "PayoutRung"
+        },
+        {
+          "name": "projected_settlement_max",
+          "type": "Option<i128>"
+        },
+        {
+          "name": "projected_settlement_min",
+          "type": "i128"
+        },
+        {
+          "name": "share_bps",
+          "type": "u32"
+        }
+      ]
+    },
+    "MemberPool": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "claim_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "claimed_count",
+          "type": "u32"
+        },
+        {
+          "name": "remaining",
+          "type": "i128"
+        }
+      ]
+    },
+    "MemberShare": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "member_hash",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "proof",
+          "type": "Vec<BytesN<32>>"
+        },
+        {
+          "name": "share_bps",
+          "type": "u32"
+        },
+        {
+          "name": "wallet",
+          "type": "Address"
+        }
+      ]
+    },
+    "MemberWallet": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "bound_at",
+          "type": "u64"
+        },
+        {
+          "name": "wallet",
+          "type": "Address"
+        }
+      ]
+    },
+    "OracleConfig": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "denominated_amount",
+          "type": "i128"
+        },
+        {
+          "name": "fx_cap",
+          "type": "Option<i128>"
+        },
+        {
+          "name": "fx_floor",
+          "type": "Option<i128>"
+        },
+        {
+          "name": "max_age_secs",
+          "type": "u64"
+        },
+        {
+          "name": "max_divergence_bps",
+          "type": "Option<u32>"
+        },
+        {
+          "name": "oracle_contract",
+          "type": "Address"
+        },
+        {
+          "name": "price_asset",
+          "type": "Option<Symbol>"
+        },
+        {
+          "name": "secondary_oracle",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "secondary_price_asset",
+          "type": "Option<Symbol>"
+        },
+        {
+          "name": "secondary_stellar_asset",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "stellar_asset",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "twap_records",
+          "type": "Option<u32>"
+        },
+        {
+          "name": "twap_window_secs",
+          "type": "Option<u64>"
+        }
+      ]
+    },
+    "OracleRate": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "price",
+          "type": "i128"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        }
+      ]
+    },
+    "PanelBallot": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "arbiter",
+          "type": "Address"
+        },
+        {
+          "name": "commitment",
+          "type": "BytesN<32>"
+        },
+        {
+          "name": "vote",
+          "type": "Vec<PanelVote>"
+        }
+      ]
+    },
+    "PanelConfig": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "arbiters",
+          "type": "Vec<Address>"
+        },
+        {
+          "name": "commit_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "negotiation_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "reveal_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "threshold",
+          "type": "u32"
+        }
+      ]
+    },
+    "PanelState": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "ballots",
+          "type": "Vec<PanelBallot>"
+        },
+        {
+          "name": "commit_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "commit_opens",
+          "type": "u64"
+        },
+        {
+          "name": "reveal_deadline",
+          "type": "u64"
+        }
+      ]
+    },
+    "PanelVote": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "coop_bps",
+          "type": "u32"
+        },
+        {
+          "name": "outcome",
+          "type": "RulingOutcome"
+        }
+      ]
+    },
+    "PayoutParty": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Buyer",
+          "types": null
+        },
+        {
+          "name": "Cooperative",
+          "types": null
+        },
+        {
+          "name": "Lender",
+          "types": null
+        }
+      ]
+    },
+    "PayoutRung": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Transparent",
+          "types": null
+        },
+        {
+          "name": "MemberClaims",
+          "types": null
+        },
+        {
+          "name": "DirectByDefault",
+          "types": null
+        }
+      ]
+    },
+    "PegHold": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "active",
+          "type": "bool"
+        },
+        {
+          "name": "expires_at",
+          "type": "u64"
+        },
+        {
+          "name": "observed_price",
+          "type": "i128"
+        },
+        {
+          "name": "started_at",
+          "type": "u64"
+        }
+      ]
+    },
+    "PendingWithdrawal": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "party",
+          "type": "PayoutParty"
+        },
+        {
+          "name": "reason",
+          "type": "Symbol"
+        },
+        {
+          "name": "to",
+          "type": "Address"
+        }
+      ]
+    },
+    "PriceIndexConfig": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "band_bps",
+          "type": "u32"
+        },
+        {
+          "name": "max_age_secs",
+          "type": "u64"
+        },
+        {
+          "name": "oracle_contract",
+          "type": "Address"
+        },
+        {
+          "name": "participation_bps",
+          "type": "u32"
+        },
+        {
+          "name": "price_asset",
+          "type": "Symbol"
+        }
+      ]
+    },
+    "Receivable": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "assigned_to",
+          "type": "Option<Address>"
+        },
+        {
+          "name": "at_risk_reasons",
+          "type": "Vec<RiskReason>"
+        },
+        {
+          "name": "max",
+          "type": "Option<i128>"
+        },
+        {
+          "name": "min",
+          "type": "i128"
+        },
+        {
+          "name": "settled",
+          "type": "i128"
+        }
+      ]
+    },
+    "ReceivableAssignment": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "amount_cap",
+          "type": "i128"
+        },
+        {
+          "name": "lender",
+          "type": "Address"
+        },
+        {
+          "name": "paid",
+          "type": "i128"
+        }
+      ]
+    },
+    "RiskReason": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Disputed",
+          "types": null
+        },
+        {
+          "name": "NotFunded",
+          "types": null
+        },
+        {
+          "name": "AdvanceUnresolved",
+          "types": null
+        },
+        {
+          "name": "RemainderUnfunded",
+          "types": null
+        },
+        {
+          "name": "DeliveryUnconfirmed",
+          "types": null
+        },
+        {
+          "name": "DeliveryOverdue",
+          "types": null
+        },
+        {
+          "name": "FxUnresolved",
+          "types": null
+        },
+        {
+          "name": "FxShortfallUnfunded",
+          "types": null
+        }
+      ]
+    },
+    "RulingOutcome": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Resume",
+          "types": null
+        },
+        {
+          "name": "CancelAndRefund",
+          "types": null
+        },
+        {
+          "name": "ForfeitToBuyer",
+          "types": null
+        },
+        {
+          "name": "DefaultToCooperative",
+          "types": null
+        },
+        {
+          "name": "SplitFunds",
+          "types": null
+        },
+        {
+          "name": "SettleAsAttested",
+          "types": null
+        }
+      ]
+    },
+    "Status": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Draft",
+          "types": null
+        },
+        {
+          "name": "Locked",
+          "types": null
+        },
+        {
+          "name": "Advance1Released",
+          "types": null
+        },
+        {
+          "name": "CheckpointPassed",
+          "types": null
+        },
+        {
+          "name": "Advance2Released",
+          "types": null
+        },
+        {
+          "name": "ReadyForDelivery",
+          "types": null
+        },
+        {
+          "name": "Delivered",
+          "types": null
+        },
+        {
+          "name": "Settled",
+          "types": null
+        },
+        {
+          "name": "Cancelled",
+          "types": null
+        },
+        {
+          "name": "Defaulted",
+          "types": null
+        },
+        {
+          "name": "Forfeited",
+          "types": null
+        },
+        {
+          "name": "Disputed",
+          "types": null
+        },
+        {
+          "name": "SettledBySplit",
+          "types": null
+        }
+      ]
+    },
+    "TokenAuthorization": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "available",
+          "type": "bool"
+        },
+        {
+          "name": "escrow_authorized",
+          "type": "bool"
+        },
+        {
+          "name": "token",
+          "type": "Address"
+        }
+      ]
+    },
+    "TrancheView": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "claimed",
+          "type": "bool"
+        },
+        {
+          "name": "deadline",
+          "type": "u64"
+        },
+        {
+          "name": "expired",
+          "type": "bool"
+        }
+      ]
+    },
+    "UnwindTerms": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Forgiven",
+          "types": null
+        },
+        {
+          "name": "OffsetAgainstSuccessor",
+          "types": [
+            "Address"
+          ]
+        },
+        {
+          "name": "RepaidByDate",
+          "types": [
+            "u64"
+          ]
+        }
+      ]
+    },
+    "YieldConfig": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "loss_bearer",
+          "type": "LossBearer"
+        },
+        {
+          "name": "max_utilisation_bps",
+          "type": "u32"
+        },
+        {
+          "name": "pool",
+          "type": "Address"
+        },
+        {
+          "name": "recipient",
+          "type": "YieldRecipient"
+        }
+      ]
+    },
+    "YieldRecipient": {
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Buyer",
+          "types": null
+        },
+        {
+          "name": "Cooperative",
+          "types": null
+        },
+        {
+          "name": "Split",
+          "types": [
+            "u32"
+          ]
+        }
+      ]
+    },
+    "YieldState": {
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "loss_realized",
+          "type": "i128"
+        },
+        {
+          "name": "pending",
+          "type": "Vec<PendingWithdrawal>"
+        },
+        {
+          "name": "principal_supplied",
+          "type": "i128"
+        },
+        {
+          "name": "yield_distributed",
+          "type": "i128"
+        },
+        {
+          "name": "yield_held",
+          "type": "i128"
+        }
+      ]
+    }
+  }
+}
