@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HarvestLock escrow — resource cost trend</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 1000px; padding: 0 1rem; }
+    h1 { font-size: 1.4rem; }
+    .controls { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0; }
+    select, button { font: inherit; padding: 0.35rem 0.5rem; }
+    svg { width: 100%; height: 420px; border: 1px solid #8884; border-radius: 6px; }
+    .legend { display: flex; gap: 1rem; flex-wrap: wrap; font-size: 0.9rem; margin-top: 0.5rem; }
+    .swatch { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; margin-right: 0.3rem; }
+    .meta { font-size: 0.85rem; opacity: 0.75; }
+    table { border-collapse: collapse; margin-top: 1rem; font-size: 0.85rem; }
+    th, td { border: 1px solid #8884; padding: 0.25rem 0.5rem; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>HarvestLock escrow — resource cost trend</h1>
+  <p class="meta">
+    Per-method CPU instructions, memory bytes and estimated fee (stroops) from
+    <code>contracts/escrow/tests/budget.rs</code>, appended on every push to
+    <code>main</code>. These are host-model figures for native Rust execution
+    under the test env, not testnet fee quotes.
+  </p>
+  <div class="controls">
+    <label>Method <select id="method"></select></label>
+    <label>Metric
+      <select id="metric">
+        <option value="cpu">CPU instructions</option>
+        <option value="mem">Memory bytes</option>
+        <option value="fee_stroops">Fee estimate (stroops)</option>
+      </select>
+    </label>
+  </div>
+  <svg id="chart" viewBox="0 0 900 420" role="img" aria-label="Cost trend chart"></svg>
+  <div class="legend">
+    <span><span class="swatch" style="background:#2563eb"></span><span id="legend-label">CPU instructions</span></span>
+  </div>
+  <table id="latest">
+    <thead><tr><th>Method</th><th>CPU</th><th>Memory</th><th>Fee (stroops)</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <script>
+    const svg = document.getElementById('chart');
+    const methodSel = document.getElementById('method');
+    const metricSel = document.getElementById('metric');
+    let history = [];
+
+    function fmt(n) { return Number(n).toLocaleString('en-US'); }
+
+    function draw() {
+      const method = methodSel.value;
+      const metric = metricSel.value;
+      const points = history
+        .filter(e => e.methods && e.methods[method])
+        .map(e => ({ date: e.date, commit: e.commit, value: e.methods[method][metric] }));
+      svg.innerHTML = '';
+      if (points.length === 0) {
+        const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        t.setAttribute('x', '20'); t.setAttribute('y', '40');
+        t.textContent = 'No data for this method yet.';
+        svg.appendChild(t);
+        return;
+      }
+      const W = 900, H = 420, padL = 90, padR = 20, padT = 20, padB = 50;
+      const max = Math.max(...points.map(p => p.value), 1);
+      const min = Math.min(...points.map(p => p.value), 0);
+      const span = Math.max(max - min, 1);
+      const x = i => points.length === 1 ? (padL + W - padR) / 2 : padL + (i * (W - padL - padR)) / (points.length - 1);
+      const y = v => padT + (H - padT - padB) * (1 - (v - min) / span);
+
+      const ns = 'http://www.w3.org/2000/svg';
+      for (let i = 0; i <= 4; i++) {
+        const gy = padT + ((H - padT - padB) * i) / 4;
+        const line = document.createElementNS(ns, 'line');
+        line.setAttribute('x1', padL); line.setAttribute('x2', W - padR);
+        line.setAttribute('y1', gy); line.setAttribute('y2', gy);
+        line.setAttribute('stroke', '#8884');
+        svg.appendChild(line);
+        const label = document.createElementNS(ns, 'text');
+        label.setAttribute('x', padL - 8); label.setAttribute('y', gy + 4);
+        label.setAttribute('text-anchor', 'end'); label.setAttribute('font-size', '11');
+        label.textContent = fmt(Math.round(max - (span * i) / 4));
+        svg.appendChild(label);
+      }
+      const poly = document.createElementNS(ns, 'polyline');
+      poly.setAttribute('fill', 'none'); poly.setAttribute('stroke', '#2563eb');
+      poly.setAttribute('stroke-width', '2');
+      poly.setAttribute('points', points.map((p, i) => `${x(i)},${y(p.value)}`).join(' '));
+      svg.appendChild(poly);
+      points.forEach((p, i) => {
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(p.value));
+        dot.setAttribute('r', '4'); dot.setAttribute('fill', '#2563eb');
+        const title = document.createElementNS(ns, 'title');
+        title.textContent = `${p.commit.slice(0, 8)} ${p.date}: ${fmt(p.value)}`;
+        dot.appendChild(title);
+        svg.appendChild(dot);
+        if (points.length <= 12 || i === 0 || i === points.length - 1) {
+          const lab = document.createElementNS(ns, 'text');
+          lab.setAttribute('x', x(i)); lab.setAttribute('y', H - padB + 20);
+          lab.setAttribute('text-anchor', 'middle'); lab.setAttribute('font-size', '10');
+          lab.textContent = p.commit.slice(0, 7);
+          svg.appendChild(lab);
+        }
+      });
+    }
+
+    function fillTable() {
+      const tbody = document.querySelector('#latest tbody');
+      tbody.innerHTML = '';
+      const latest = history[history.length - 1];
+      if (!latest) return;
+      Object.keys(latest.methods).sort().forEach(name => {
+        const m = latest.methods[name];
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${name}</td><td>${fmt(m.cpu)}</td><td>${fmt(m.mem)}</td><td>${fmt(m.fee_stroops)}</td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    fetch('data.json')
+      .then(r => r.json())
+      .then(data => {
+        history = data;
+        const latest = history[history.length - 1];
+        if (!latest) return;
+        Object.keys(latest.methods).sort().forEach(name => {
+          const opt = document.createElement('option');
+          opt.value = name; opt.textContent = name;
+          methodSel.appendChild(opt);
+        });
+        methodSel.value = latest.methods['lock'] ? 'lock' : Object.keys(latest.methods).sort()[0];
+        fillTable();
+        draw();
+      })
+      .catch(err => {
+        svg.innerHTML = `<text x="20" y="40">Could not load data.json: ${err}</text>`;
+      });
+
+    methodSel.addEventListener('change', draw);
+    metricSel.addEventListener('change', () => {
+      document.getElementById('legend-label').textContent = metricSel.options[metricSel.selectedIndex].text;
+      draw();
+    });
+  </script>
+</body>
+</html>

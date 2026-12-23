@@ -16,11 +16,12 @@
 mod common;
 
 use common::*;
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
     panel_commitment, Action, ActionDeadline, AllocationMember, ArbiterConfig, AuthParty,
-    CommitmentTerms, DepegConfig, DisputeReason, Error, EscalationConfig, EscrowContract,
-    EscrowContractClient, LossBearer, OracleConfig, PanelConfig, PanelVote, RulingOutcome, Status,
-    YieldConfig, YieldRecipient,
+    CommitmentTerms, DeliveryEvidence, DepegConfig, DisputeReason, Error, EscalationConfig,
+    EscrowContract, EscrowContractClient, LossBearer, OracleConfig, PanelConfig, PanelVote,
+    RulingOutcome, Status, YieldConfig, YieldRecipient,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, ConversionError, Env, InvokeError, Symbol, Vec};
@@ -141,7 +142,14 @@ fn oracle_world(denominated_amount: i128) -> World {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(OracleConfig {
@@ -150,6 +158,12 @@ fn oracle_world(denominated_amount: i128) -> World {
             stellar_asset: None,
             max_age_secs: MAX_QUOTE_AGE,
             denominated_amount,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
             fx_floor: None,
             fx_cap: None,
         }),
@@ -662,6 +676,7 @@ fn push_flag_dispute_pair(w: &World, v: &mut Vec<Action>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     SetAllocation,
+    AmendAllocation,
     SetCover,
     Lock,
     Release1,
@@ -677,6 +692,7 @@ enum Call {
     ExpireRemainder,
     ReclaimNondelivery,
     ConfirmDelivery,
+    ConfirmDeliveryWithEvidence,
     Settle,
     ResolveFx,
     RefreshFx,
@@ -717,6 +733,7 @@ impl Call {
     fn name(self) -> &'static str {
         match self {
             Call::SetAllocation => "set_allocation",
+            Call::AmendAllocation => "amend_allocation",
             Call::SetCover => "set_cover",
             Call::Lock => "lock",
             Call::Release1 => "release_advance_1",
@@ -732,6 +749,7 @@ impl Call {
             Call::ExpireRemainder => "expire_remainder_window",
             Call::ReclaimNondelivery => "reclaim_on_nondelivery",
             Call::ConfirmDelivery => "confirm_delivery",
+            Call::ConfirmDeliveryWithEvidence => "confirm_delivery_with_evidence",
             Call::Settle => "settle",
             Call::ResolveFx => "resolve_fx_shortfall",
             Call::RefreshFx => "refresh_fx_quote_status",
@@ -797,6 +815,17 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
                     .try_set_allocation(&Vec::from_array(&w.env, [member])),
             )
         }
+        // #380: a joint amendment that splits the same 10_000 bps two ways.
+        Call::AmendAllocation => {
+            let mut members = Vec::new(&w.env);
+            for n in [9u8, 10] {
+                members.push_back(AllocationMember {
+                    member_hash: BytesN::from_array(&w.env, &[n; 32]),
+                    share_bps: 5_000,
+                });
+            }
+            outcome(w.contract.try_amend_allocation(&members, &None)).map(|_| ())
+        }
         Call::Lock => outcome(w.contract.try_lock()),
         Call::Release1 => outcome(w.contract.try_release_advance_1()),
         Call::Claim1 => outcome(w.contract.try_claim_advance_1()),
@@ -811,6 +840,17 @@ fn invoke(call: Call, w: &World) -> Result<(), Error> {
         Call::ExpireRemainder => outcome(w.contract.try_expire_remainder_window()),
         Call::ReclaimNondelivery => outcome(w.contract.try_reclaim_on_nondelivery()),
         Call::ConfirmDelivery => outcome(w.contract.try_confirm_delivery(&CONTRACTED_QUANTITY, &0)),
+        Call::ConfirmDeliveryWithEvidence => {
+            outcome(w.contract.try_confirm_delivery_with_evidence(
+                &CONTRACTED_QUANTITY,
+                &0,
+                &DeliveryEvidence {
+                    moisture_bp: 1_250,
+                    aflatoxin_ppb: 4,
+                    evidence_hash: BytesN::from_array(&w.env, &[0xAB; 32]),
+                },
+            ))
+        }
         Call::Settle => outcome(w.contract.try_settle()),
         Call::ResolveFx => outcome(w.contract.try_resolve_fx_shortfall()),
         Call::RefreshFx => outcome(w.contract.try_refresh_fx_quote_status()),
@@ -1057,6 +1097,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             ],
             absent: vec![
                 absent(Call::RevokeReceivable, Error::ReceivableNotAssigned),
+                absent(Call::AmendAllocation, Error::AllocationNotSet),
                 absent(Call::RetryWithdrawal, Error::YieldNotConfigured),
                 absent(Call::Claim1, Error::NotYetOpened),
                 absent(Call::FlagDispute, Error::InvalidState),
@@ -1070,6 +1111,12 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             setup: draft_with_allocation,
             expected: |w| {
                 let mut v = Vec::new(&w.env);
+                v.push_back(act(
+                    &w.env,
+                    "amend_allocation",
+                    AuthParty::BuyerAndCooperative,
+                    none(),
+                ));
                 v.push_back(act(
                     &w.env,
                     "set_cover",
@@ -1092,6 +1139,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                 v
             },
             advertised: vec![
+                Call::AmendAllocation,
                 Call::SetCover,
                 Call::ConfigureArbitration,
                 Call::Lock,
@@ -1546,6 +1594,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             absent: vec![
                 absent(Call::ExpireRemainder, Error::RemainderWindowNotPassed),
                 absent(Call::ConfirmDelivery, Error::RemainderNotFunded),
+                absent(Call::ConfirmDeliveryWithEvidence, Error::RemainderNotFunded),
                 absent(Call::Settle, Error::InvalidState),
             ],
         },
@@ -1577,6 +1626,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             absent: vec![
                 absent(Call::ExpireRemainder, Error::RemainderWindowNotPassed),
                 absent(Call::ConfirmDelivery, Error::RemainderNotFunded),
+                absent(Call::ConfirmDeliveryWithEvidence, Error::RemainderNotFunded),
                 absent(Call::Settle, Error::InvalidState),
                 absent(Call::ReclaimNondelivery, Error::DeliveryDeadlineNotPassed),
             ],
@@ -1609,6 +1659,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
             absent: vec![
                 absent(Call::FundRemainder, Error::RemainderWindowPassed),
                 absent(Call::ConfirmDelivery, Error::RemainderNotFunded),
+                absent(Call::ConfirmDeliveryWithEvidence, Error::RemainderNotFunded),
                 absent(Call::Settle, Error::InvalidState),
             ],
         },
@@ -1623,12 +1674,19 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                     AuthParty::WarehouseOperator,
                     none(),
                 ));
+                v.push_back(act(
+                    &w.env,
+                    "confirm_delivery_with_evidence",
+                    AuthParty::WarehouseOperator,
+                    none(),
+                ));
                 push_pre_delivery_common(w, &mut v);
                 push_flag_dispute_pair(w, &mut v);
                 v
             },
             advertised: vec![
                 Call::ConfirmDelivery,
+                Call::ConfirmDeliveryWithEvidence,
                 Call::Cancel,
                 Call::Reassign,
                 Call::ReassignOperator,
@@ -2051,6 +2109,7 @@ fn scenarios() -> std::vec::Vec<Scenario> {
                             none(),
                         ),
                         act(&w.env, "refresh_fx_quote_status", AuthParty::Anyone, none()),
+                        act(&w.env, "agree_fallback_rate", AuthParty::AllParties, none()),
                         act(
                             &w.env,
                             "configure_arbiter",

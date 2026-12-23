@@ -1,0 +1,108 @@
+{
+  "events": [
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Draft",
+        "Locked"
+      ]
+    },
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Locked",
+        "Advance1Released"
+      ]
+    },
+    {
+      "data": {
+        "amount": "300000",
+        "to": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+      },
+      "name": "tranche_claimed",
+      "topics": [
+        1
+      ]
+    },
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Advance1Released",
+        "CheckpointPassed"
+      ]
+    },
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "CheckpointPassed",
+        "Advance2Released"
+      ]
+    },
+    {
+      "data": {
+        "amount": "200000",
+        "to": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+      },
+      "name": "tranche_claimed",
+      "topics": [
+        2
+      ]
+    },
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Advance2Released",
+        "ReadyForDelivery"
+      ]
+    },
+    {
+      "data": {
+        "amount": "500000",
+        "from": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+      },
+      "name": "remainder_funded",
+      "topics": []
+    }
+  ],
+  "expected": {
+    "delivery": {
+      "delivered_quantity": 0,
+      "grade_index": 0,
+      "settlement_bps": 0
+    },
+    "funding": {
+      "remainder_funded": true
+    },
+    "fx": {
+      "adjusted_total": "0",
+      "resolved": false,
+      "shortfall_amount": "0",
+      "shortfall_deadline": "0",
+      "shortfall_funded": false
+    },
+    "parties": {
+      "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+    },
+    "schema_version": 7,
+    "status": "ReadyForDelivery",
+    "tranches": {
+      "advance1": {
+        "claimed": true,
+        "expired": false
+      },
+      "advance2": {
+        "claimed": true,
+        "expired": false
+      }
+    }
+  },
+  "genesis": {
+    "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+  },
+  "name": "remainder_funded"
+}

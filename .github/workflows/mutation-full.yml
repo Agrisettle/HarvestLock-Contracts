@@ -1,0 +1,66 @@
+name: mutation (full)
+
+# Full-crate mutation run (#472). test.yml's `mutation-testing` job gates every
+# PR on the lines it changes (`--in-diff`); this is the periodic whole-crate
+# sweep docs/mutation-testing.md recorded as a one-off and flagged as the next
+# step ("A scheduled full-crate run"). It is too slow to gate a PR (~41 min on
+# two cores in the recorded spike), so it runs on a schedule and on demand, not
+# on push.
+#
+# A survivor here is not an automatic failure: class-1/class-2 equivalents in
+# docs/mutation-testing.md are expected. The job prints the survivor list and
+# uploads mutants.out so a human compares it against the documented set; it
+# fails only if cargo-mutants itself errors. Turning survivor *count* into a
+# hard gate waits on the baseline-file policy that doc calls for.
+
+on:
+  schedule:
+    # 05:17 UTC every Monday — off the hour to avoid the cron stampede.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation-full:
+    name: full-crate mutation sweep
+    runs-on: ubuntu-latest
+    # The recorded spike took 41 min; give headroom for a cold runner.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Install cargo-mutants
+        # Pinned to the spike's version so the mutant set matches what
+        # docs/mutation-testing.md triaged.
+        run: cargo install --locked cargo-mutants --version 27.1.0
+
+      - name: Full-crate mutation run
+        run: |
+          cargo mutants \
+            --manifest-path contracts/escrow/Cargo.toml \
+            --jobs 2 \
+            --timeout 180
+
+      - name: Upload mutants.out
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-out
+          path: mutants.out/
+          if-no-files-found: ignore

@@ -25,7 +25,9 @@ name: Auto-merge bot
 #     does NOT post AI code reviews. The bot's job is merge automation plus
 #     the safety gates a reviewer can't see: CI status and waiting for
 #     CodeRabbit's review check-run before merging.
-#   - When a required check fails it posts the failing check names once per
+#   - Every check on the head commit must pass, not a named subset. Merges
+#     never use --admin, so branch protection always applies.
+#   - When a check fails it posts the failing check names once per
 #     head commit.
 #   - Scope check before merging: out-of-scope files are logged only.
 #     Diff size never holds a PR; files too large for GitHub to diff are
@@ -86,18 +88,6 @@ jobs:
       GH_TOKEN: ${{ secrets.CONTRIBUTORS_TOKEN || secrets.GITHUB_TOKEN }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       INPUT_PR: ${{ inputs.pr }}
-      # Job names (check-run names) that must pass before auto-merge.
-      # Lockfile-sync matrix (check-lockfile.yml) only reports on PRs
-      # touching **/package*.json — the merge gate treats an absent check
-      # as n/a, so listing both variants is safe for every other PR.
-      # NOTE: no `#` comments inside the block below — it is a literal
-      # string, not YAML comments.
-      REQUIRED_CHECKS: |-
-        Conventional Commits
-        cargo test
-        stellar contract build
-        Verify WASM build reproducibility
-        cargo deny
       # Top-level path prefixes PRs normally touch. Files outside these
       # are listed in the informational diff note (they do not block
       # the merge — only green CI and CodeRabbit do).
@@ -120,8 +110,6 @@ jobs:
 
           REPO="${GITHUB_REPOSITORY}"
 
-          mapfile -t REQUIRED < <(printf '%s\n' "${REQUIRED_CHECKS}" \
-            | grep -v '^$')
           mapfile -t SCOPE_PREFIX < <(printf '%s\n' "${SCOPE_PREFIXES}" \
             | grep -v '^$')
 
@@ -421,37 +409,39 @@ jobs:
 
             # (No bot code-review posts — CodeRabbit handles code review.)
 
-            # ── wait for required checks (up to ~40 min) ──
+            # ── wait for every check (up to ~40 min) ──
             DEADLINE=$(( $(date +%s) + 2400 ))
             OUTCOME="pending"
             FAILED=""
             while [ "$(date +%s)" -lt "${DEADLINE}" ]; do
-              declare -A CONCS=()
-              while IFS=$'\t' read -r NAME CONC; do
-                [ -n "${NAME}" ] || continue
-                CONCS["${NAME}"]="${CONC}"
-              done < <(gh pr view "${PR}" --repo "${REPO}" \
-                --json statusCheckRollup \
-                --jq '.statusCheckRollup[] | [((.name // .context)),
-                  ((.conclusion // .state))] | @tsv' 2>/dev/null || true)
-
               FAILED=""
               PENDING=false
-              for R in "${REQUIRED[@]}"; do
-                C="${CONCS[${R}]:-}"
-                case "${C}" in
+              SEEN=0
+              # CodeRabbit is waited for separately below; this bot's own
+              # job is skipped so it does not wait on itself.
+              while IFS=$'\t' read -r NAME CONC; do
+                [ -n "${NAME}" ] || continue
+                [ "${NAME}" = "Review & auto-merge" ] && continue
+                case "${NAME,,}" in *coderabbit*) continue ;; esac
+                SEEN=$((SEEN + 1))
+                case "${CONC}" in
                   SUCCESS|NEUTRAL|SKIPPED) ;;
-                  FAILURE|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE)
-                    FAILED="${FAILED} ${R} (${C})" ;;
-                  "") # Check doesn't exist on this PR (e.g. PR opened
-                    ;; # before the check was added to ci.yml). Treat as
-                  *) PENDING=true ;; # n/a — don't block on it.
+                  FAILURE|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE)
+                    FAILED="${FAILED} ${NAME} (${CONC})," ;;
+                  *) PENDING=true ;;
                 esac
-              done
+              done < <(gh pr view "${PR}" --repo "${REPO}" \
+                --json statusCheckRollup \
+                --jq '.statusCheckRollup[] | [(.name // .context),
+                  (if (.conclusion // "") != "" then .conclusion
+                   else (.state // .status // "PENDING") end)] | @tsv' \
+                2>/dev/null || true)
+              FAILED="${FAILED%,}"
+              # No checks at all, or an unreadable list, is not a pass.
+              [ "${SEEN}" -gt 0 ] || PENDING=true
 
-              # A required check that has not been CREATED yet looks the same
-              # as a path-filtered check that will never run ("" = n/a), so a
-              # fast bot run could merge before CI has even queued. Also wait
+              # A check that has not been CREATED yet is not in the list, so
+              # a fast bot run could merge before CI has even queued. Wait
               # until every other workflow run on this head SHA has finished
               # (other auto-merge runs excluded to avoid waiting on each
               # other). An API error counts as "still running" (fail-closed).
@@ -469,7 +459,7 @@ jobs:
             done
 
             if [ "${OUTCOME}" = "pending" ]; then
-              echo "  required checks still running — leaving for a later run"
+              echo "  checks still running — leaving for a later run"
               continue
             fi
 
@@ -487,7 +477,7 @@ jobs:
                 FAILED_NAMES="$(printf '%s' "${FAILED}" \
                   | sed -E 's/ \((FAILURE|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE)\)/,/g; s/,$//; s/^ //' \
                   | sed -E 's/, /`, `/g')"
-                BODY="Some required checks are failing: \`${FAILED_NAMES}\`. Please fix and push."
+                BODY="Some checks are failing: \`${FAILED_NAMES}\`. Please fix and push."
                 BODY+=$'\n'"${MARKER}"
                 gh pr review "${PR}" --repo "${REPO}" --comment \
                   --body "${BODY}" 2>/dev/null || true
@@ -495,8 +485,8 @@ jobs:
               continue
             fi
 
-            # ── all required checks passed → diff review, then merge ──
-            echo "  all required checks passed"
+            # ── every check passed → diff review, then merge ──
+            echo "  every check passed"
             # Merging one PR moves main, and GitHub then reports every other
             # PR as UNKNOWN until it recomputes. Wait for the real answer
             # (up to ~2 min) instead of skipping the PR until the next sweep.
@@ -510,7 +500,7 @@ jobs:
               echo "  not mergeable (${MERGEABLE}) — will retry"; continue; }
 
             # Scope check: findings go to the log only. Size never holds
-            # a PR: once every required check (including the malware
+            # a PR: once every check (including the malware
             # scan) passes, it merges however large the diff is.
             DREV="$(diff_review "${PR}" "${PR_TITLE}" "${PR_BODY}")"
             if [ -n "${DREV}" ]; then
@@ -616,7 +606,7 @@ jobs:
             # the branch is behind the base and a clean merge is not
             # possible, rebase instead. Never squash — it rewrites history.
             if MERGE_OUT="$(gh pr merge "${PR}" --repo "${REPO}" \
-              --merge --admin 2>&1)"; then
+              --merge 2>&1)"; then
               echo "  ✅ merged #${PR}"
               if [ "${SELF}" != "true" ]; then
                 gh pr comment "${PR}" --repo "${REPO}" \
@@ -624,7 +614,7 @@ jobs:
                   2>/dev/null || true
               fi
             elif MERGE_OUT="$(gh pr merge "${PR}" --repo "${REPO}" \
-              --rebase --admin 2>&1)"; then
+              --rebase 2>&1)"; then
               echo "  ✅ rebased and merged #${PR}"
               if [ "${SELF}" != "true" ]; then
                 gh pr comment "${PR}" --repo "${REPO}" \

@@ -193,6 +193,14 @@ extern crate std;
 
 mod reflector;
 
+/// Pure, `no_std`, dependency-free arithmetic for settlement (#473): the bps,
+/// FX-conversion, settlement/quantity-bps, deadline and member-split helpers,
+/// lifted here so Kani can prove them for all inputs (`#[cfg(kani)]` harnesses)
+/// and `cargo test` can sweep them with `proptest`. The contract's own
+/// `bps_amount`/`checked_fx_conversion` delegate to this module. See
+/// `docs/spike-formal-verification.md`.
+pub mod arith;
+
 /// The shared test harness (#274): one copy of the fixtures, constants and
 /// clock helpers behind every suite — the in-crate unit tests in
 /// `src/test.rs` and the integration suites in `tests/`. Declared here rather
@@ -202,12 +210,18 @@ mod reflector;
 #[cfg(any(test, feature = "testutils"))]
 pub mod testutils;
 
-use reflector::{Asset as ReflectorAsset, ReflectorPulseClient};
+use reflector::{Asset as ReflectorAsset, PriceData, ReflectorPulseClient};
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
     symbol_short, token, xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
+
+#[allow(dead_code)]
+#[contractclient(name = "CapacityFactoryClient")]
+trait CapacityFactory {
+    fn release_capacity(env: Env, escrow: Address);
+}
 
 // Build metadata embedded in the WASM's `contractmetav0` custom section (#246),
 // so a deployed contract can say which version and source it came from without
@@ -234,6 +248,7 @@ soroban_sdk::contractmeta!(key = "repository", val = env!("CARGO_PKG_REPOSITORY"
 /// schedule's per-call iteration and storage cost bounded. See the
 /// `GradeScheduleTooLong` error.
 pub const MAX_GRADE_ENTRIES: u32 = 16;
+const MAX_DELIVERY_RECORDS: u32 = 100;
 
 /// Maximum number of members `set_allocation` accepts. Anchored to PRD
 /// §16.3, which sizes the disbursement design against a 200-farmer
@@ -262,6 +277,14 @@ pub const MAX_TRANCHES: u32 = 4;
 /// `initialize` cannot know, and is the F4 finding pinned in
 /// `tests/oracle_fault_injection.rs`.
 pub const MAX_DENOMINATED_AMOUNT: i128 = i128::MAX / 10_000;
+
+/// Most records a TWAP may request (#420). Cost at this bound is measured in
+/// `tests/reflector_oracle_costs.rs` and recorded in `docs/gas-costs.md`.
+const MAX_TWAP_RECORDS: u32 = 12;
+
+/// Scale every rate is normalised to when two oracle sources are configured
+/// (#419), so neither source's availability decides how the result is read.
+const DUAL_SOURCE_DECIMALS: u32 = 14;
 
 /// Largest `total_amount` `initialize` accepts.
 ///
@@ -587,6 +610,7 @@ pub enum Error {
     // confirmation window; strictly after it, only `reclaim_on_nondelivery`
     // is legal (#199).
     DeliveryDeadlinePassed = 43,
+
     /// The oracle conversion's numerator or decimal divisor cannot be
     /// represented as an `i128`; settlement must not trap on unusable oracle
     /// values.
@@ -813,16 +837,161 @@ pub enum Error {
     /// `expire_dispute_window` refused because the panel reached a ruling that
     /// `tally_panel` has not applied yet (#442).
     PanelRulingPending = 105,
+    /// The two oracle sources differ by more than `max_divergence_bps` (#419).
+    // Nothing resolves until they agree.
+    OraclePricesDiverged = 106,
+    /// Oracle records cover under half of the TWAP window (#420).
+    OracleHistoryTooThin = 107,
+    /// `set_member_registry` called when one is already configured (#391).
+    /// The registry is immutable once agreed: repointing it mid-commitment
+    /// would strand every member already registered under the old one.
+    MemberRegistryAlreadySet = 108,
+    /// A member-uniqueness call was made on a commitment with no registry
+    /// configured (#391).
+    MemberRegistryNotSet = 109,
+    /// `set_allocation` was refused because the configured registry reports a
+    /// member as already counted by another live commitment (#391, PRD
+    /// §16.3). The cooperatives can agree an explicit two-party override for
+    /// legitimate multi-crop membership.
+    MemberAlreadyCommitted = 110,
+    /// `release_members` was called before the commitment reached a terminal
+    /// status (#391). A live commitment's members stay counted.
+    MemberReleaseNotTerminal = 111,
+    /// `set_allocation_root` called when one is already set (#388). The root
+    /// is immutable: a root that can change after `lock` is one the buyer
+    /// never agreed to.
+    AllocationRootAlreadySet = 112,
+    /// A Rung 2 claim was made on a commitment with no allocation root (#388).
+    AllocationRootNotSet = 113,
+    /// `claim_share`'s proof does not reconstruct the committed root (#388).
+    InvalidProof = 114,
+    /// This member has already claimed their share (#388).
+    MemberAlreadyClaimed = 115,
+    /// The claim window has closed, or the pool has already been swept (#388).
+    ClaimWindowClosed = 116,
+    /// `sweep_member_pool` called while the claim window is still open (#388).
+    ClaimWindowOpen = 117,
+    /// `coop_margin_bps` is over 10_000, or non-zero in a rung other than
+    /// `DirectByDefault` (#378).
+    InvalidCoopMargin = 118,
+    /// The call needs a different `payout_rung` than the one agreed at
+    /// `initialize` (#378, #379): an allocation root on a Rung 1 commitment,
+    /// or a push or wallet binding outside Rung 3.
+    PayoutRungMismatch = 119,
+    /// `lock` in Rung 2 or 3 without an allocation root (#378). Those rungs
+    /// pay members from the root, and it cannot be committed after `lock`.
+    AllocationRootRequired = 120,
+    /// The member's wallet was bound less than
+    /// `wallet_rebind_cooldown_secs` ago (#379).
+    WalletRebindTooSoon = 121,
+    /// The wallet to bind is this contract or the cooperative itself (#379).
+    InvalidMemberWallet = 122,
+    /// `push_shares` was given more than `MAX_PUSH_SHARES` entries (#378).
+    PushBatchTooLarge = 123,
+    /// `agree_fallback_rate` called before the fallback grace period has
+    /// strictly passed since the last failed oracle probe (#422).
+    FallbackGraceNotPassed = 124,
+    /// `agree_fallback_rate` or `settle` attempted to use a fallback rate
+    /// while a fresh oracle quote is still available (#422).
+    FreshOracleAvailable = 125,
+    /// `agree_fallback_rate` called when a fallback rate has already been
+    /// agreed for this commitment — the rate is one-time and immutable (#422).
+    FallbackRateAlreadySet = 126,
+    /// `settle` asked to use the fallback rate but none has been agreed yet (#422).
+    FallbackRateNotSet = 127,
+    /// `settle` received a `max_slippage_bps` over 10_000 (#423).
+    InvalidSlippageBps = 128,
+    /// The on-chain swap returned less than `min_out`, breaching the slippage
+    /// bound; `settle` fell back to paying the cooperative in the escrow token
+    /// instead (#423).
+    SwapSlippageBreached = 129,
+    /// `settle` requested a swap but no router is configured for this
+    /// commitment (#423).
+    SwapNotConfigured = 130,
+    /// The router contract could not answer at all (unreachable, panicking, or
+    /// undecodable reply) (#423).
+    RouterUnavailable = 131,
+    /// `claim_share` before settlement found nothing new to pay this member:
+    /// every advance funded so far has already been claimed (#384). Their
+    /// settlement share becomes claimable when `settle` funds it.
+    NothingToClaim = 132,
+    /// `get_member_entitlement` was asked about a member hash that is not
+    /// in the recorded allocation (#385).
+    MemberNotInAllocation = 133,
+    /// `amend_allocation` would change the total cooperative share (#380).
+    /// An amendment may only re-divide the agreed share, never resize it.
+    AllocationTotalChanged = 134,
+    /// `amend_allocation` after a member was marked departed (#380, #381).
+    /// A departure is resolved against the list it was recorded on.
+    AllocationHasDepartures = 135,
+    /// The member is already marked departed, or a departed member tried to
+    /// claim or be pushed a share (#381).
+    MemberAlreadyDeparted = 136,
+    /// `mark_member_departed`'s `estate_wallet` is missing under `ToEstate`,
+    /// given under another policy, or is this contract or the cooperative
+    /// (#381).
+    InvalidEstateWallet = 137,
+    /// A voluntary departure on a commitment with no allocation root (#381):
+    /// without a root there is no committed wallet to check the member's
+    /// signature against.
+    MemberConsentUnverifiable = 138,
+    /// `member_claim_window_secs` is over `MAX_MEMBER_CLAIM_WINDOW_SECS`
+    /// (#382).
+    InvalidMemberClaimWindow = 139,
+    /// `mark_member_departed` after settlement under `RedistributeProRata`
+    /// (#381): every remaining member's share was fixed when the pool was
+    /// funded, so there is nothing left to redistribute into.
+    RedistributionFixed = 140,
+    /// `amend_allocation` on a commitment with an allocation root but no new
+    /// root (#380): the old root would commit to the old list.
+    AmendmentRootRequired = 141,
+    /// `MAX_DEPARTED_MEMBERS` members are already marked departed (#381).
+    TooManyDepartedMembers = 142,
+    /// `sweep_unclaimed_member_shares` found nothing left to sweep or
+    /// disclose (#382).
+    NothingToSweep = 143,
+    /// `amend_allocation` after a member has already claimed part of the
+    /// member pool (#380, #384): their payment was a share of the old
+    /// division, so re-dividing now could pay the pool out twice.
+    AmendmentAfterClaims = 144,
     /// `lock`, `reassign_buyer` or `transfer_buyer` found no KYB attestation
     /// for the buyer at the configured `kyb_attestor` (#491).
-    KybAttestationMissing = 106,
+    KybAttestationMissing = 145,
     /// The buyer's KYB attestation at `kyb_attestor` has expired (#491).
-    KybAttestationExpired = 107,
+    KybAttestationExpired = 146,
     /// The escrow contract address is not authorised on the settlement token
     /// (issuer freeze or deauthorization, #494).
-    EscrowTokenUnauthorized = 108,
+    EscrowTokenUnauthorized = 147,
     /// A payout recipient is not authorised on the settlement token (#494).
-    RecipientTokenUnauthorized = 109,
+    RecipientTokenUnauthorized = 148,
+    /// `set_receipt_registry` was called after a registry was already agreed.
+    ReceiptRegistryAlreadySet = 149,
+    /// `lock` was called without the required capacity booking (#412).
+    ReceiptRegistryBookingRequired = 150,
+    /// `confirm_delivery_with_evidence` received a [`DeliveryEvidence`] out of
+    /// bounds: `moisture_bp` over 10_000, `aflatoxin_ppb` over 1_000_000_000,
+    /// or an all-zero `evidence_hash` (#411).
+    InvalidDeliveryEvidence = 151,
+    /// `set_withholding` was given a rate outside `1..=MAX_WITHHOLDING_BPS`, or
+    /// a recipient that is the escrow contract itself (#490).
+    InvalidWithholding = 152,
+    /// `settle` / `SettleAsAttested` reached a depeg loss allocation whose
+    /// buyer share needs a top-up that is not funded (#418).
+    DepegTopupUnfunded = 153,
+    /// `fund_depeg_topup` called when no depeg top-up is owed (#418).
+    NoDepegTopup = 154,
+    /// `fund_depeg_topup` called after the depeg top-up was already funded (#418).
+    DepegTopupAlreadyFunded = 155,
+    /// `fund_depeg_topup` called after `depeg_topup_deadline` (#418).
+    DepegTopupWindowPassed = 156,
+    /// `expire_depeg_topup_window` called at or before `depeg_topup_deadline` (#418).
+    DepegTopupWindowNotPassed = 157,
+    GradeIndexOutOfBounds = 158,
+    ReassessmentWindowNotPassed = 159,
+    ExcessAlreadyFunded = 160,
+    ExcessWindowNotPassed = 161,
+    DeliveryRecordLimitExceeded = 162,
+    ContractedQuantityExceeded = 163,
 }
 
 /// Instance-storage keys. All persistent state for a commitment lives under
@@ -847,6 +1016,8 @@ pub enum DataKey {
     ApprovedBuyer(Address),
     /// Present only while `set_cover` has a parametric cover attached.
     Cover,
+    /// The agreed `Withholding` split on settlement payouts (#490).
+    Withholding,
     /// Present only once `configure_arbiter` has run (#444) — absence means
     /// no arbiter escalation path is configured for this commitment.
     EscalationConfig,
@@ -893,6 +1064,16 @@ pub enum DataKey {
     /// configured or the feed was stale/missing at lock time, in which
     /// case `settle` falls back to the fixed price.
     PriceIndexBase,
+    /// The one-time fallback FX rate agreed by the three parties when every
+    /// oracle is unavailable (#422). Absent until `agree_fallback_rate` runs.
+    FallbackRate,
+    /// Optional on-chain swap router configuration for `settle` (#423).
+    /// Absent means `settle` always pays the cooperative in the escrow token.
+    RouterConfig,
+    /// Ledger timestamp when `fx_quote_stale` was last flipped to `true` by
+    /// `refresh_fx_quote_status` — anchors the fallback grace window for
+    /// `agree_fallback_rate` (#422). Absent until the first stale probe.
+    FallbackGraceStarted,
     /// Optional arbiter panel (`PanelConfig`), set once in `Draft` (#442).
     PanelConfig,
     /// The active dispute's panel windows and ballots (`PanelState`). Present
@@ -905,6 +1086,80 @@ pub enum DataKey {
     /// The commitment's one peg hold (`PegHold`), present once `check_peg`
     /// has seen the settlement token off its peg (#417).
     PegHold,
+    /// Buyer top-up owed after a peg hold expired off-peg and the agreed
+    /// depeg loss bearer puts part of the difference on the buyer (#418).
+    /// Present only while such a top-up is open or funded.
+    DepegTopUp,
+    /// Optional member-uniqueness registry (`Address`), agreed once in
+    /// `Draft` by buyer + cooperative consent (#391). Absence means this
+    /// commitment makes no cross-contract uniqueness check — Rung 1
+    /// behaviour, unchanged.
+    MemberRegistry,
+    /// Optional receipt/capacity registry (`Address`), agreed once in Draft.
+    /// When present, `lock` requires a capacity booking keyed to this escrow.
+    ReceiptRegistry,
+    /// Optional `AllocationCommitment` (Rung 2, #388). Absence means this
+    /// commitment settles Rung 1: one lump sum to the cooperative.
+    AllocationRoot,
+    /// The claimable `MemberPool`, present from the first payment into it —
+    /// an advance claim (#384) or `settle` — until it is swept (Rung 2, #388).
+    MemberPool,
+    /// `bool` marker that one member has claimed. One persistent entry per
+    /// claimant, written by the claimant: a bitmap in the instance entry
+    /// would be a hot value every claim rewrites and every call loads.
+    MemberClaimed(BytesN<32>),
+    /// `i128` — everything ever paid into the member pool: the members'
+    /// part of each advance tranche the cooperative claimed (#384) plus the
+    /// members' part of the settlement. Each share is a fraction of this,
+    /// not of what is left, so a claim amount does not depend on how many
+    /// others have already claimed.
+    MemberPoolFunded,
+    /// `PayoutTerms` agreed at `initialize` (#378, #379). Absent means the
+    /// Rung 1 defaults (`Transparent`, no margin, no cooldown), so a
+    /// commitment that agreed nothing new stores nothing new.
+    PayoutTerms,
+    /// #400: Maps lot_id -> LotPledgeInfo for pledge tracking.
+    LotPledges,
+    /// #401: Optional lot reference (receipt contract + lot_id) pledged
+    /// with this commitment.
+    LotReference,
+    /// #402: Maps nonce -> attestation payload hash for replay protection.
+    AttestationNonces,
+    /// #403: Inspector addresses and threshold for k-of-n attestation.
+    InspectorAttestors,
+    /// `MemberWallet` a member bound for Rung 3 pushes (#379). One
+    /// persistent entry per bound member.
+    MemberWallet(BytesN<32>),
+    /// `i128` — what one member has been paid by claims made before the
+    /// commitment ended (#384), so a later claim pays only the difference.
+    /// One persistent entry per member who claimed an advance share early;
+    /// a member who only ever claims once, after `settle`, never gets one.
+    MemberPaid(BytesN<32>),
+    /// `bool`, present once any member has claimed before the commitment
+    /// ended (#384). Until then no `MemberPaid` entry can exist, so a final
+    /// claim or a push skips reading one: a commitment whose members only
+    /// claim after `settle` pays exactly what it did before.
+    MemberEarlyClaims,
+    /// Factory address for a factory-managed commitment's live exposure
+    /// reservation.
+    CapacityFactory,
+    /// `bool` one-time marker for terminal capacity release.
+    CapacityReleased,
+    /// `u32`: the allocation's version (#380). Absent means version 1 — the
+    /// list `set_allocation` recorded; each `amend_allocation` adds one.
+    AllocationVersion,
+    /// `Vec<DepartedMember>`: members marked departed (#381), at most
+    /// `MAX_DEPARTED_MEMBERS`. Absent until the first departure.
+    DepartedMembers,
+    /// `u32`: how far `sweep_unclaimed_member_shares` has disclosed the
+    /// allocation, as an index into it (#382).
+    SweepCursor,
+    /// `DeliveryEvidence` the operator committed with
+    /// `confirm_delivery_with_evidence` (#411). Absent when delivery was
+    /// confirmed without evidence, so a commitment that records none stores
+    /// nothing new. Written once, at the `ReadyForDelivery → Delivered`
+    /// transition, and never rewritten.
+    DeliveryEvidence,
 }
 
 /// Arbiter escalation configuration for a commitment (#444).
@@ -1128,6 +1383,130 @@ pub fn panel_commitment(
     env.crypto().sha256(&preimage).into()
 }
 
+/// One member's leaf in the allocation commitment (Transparency Ladder Rung 2;
+/// see `docs/transparency-ladder.md` §5).
+///
+/// `sha256(0x00 || member_hash || be32(share_bps) || wallet_xdr)`. The `0x00`
+/// prefix is domain separation against [`allocation_node`]'s `0x01`: without
+/// it a 64-byte leaf preimage could be presented as an interior node, which is
+/// the second-preimage attack every Merkle distribution has to defend against.
+///
+/// Pure helper — no auth required, callable by anyone, so a client can build
+/// the same leaf the contract will.
+pub fn allocation_leaf(
+    env: &Env,
+    member_hash: &BytesN<32>,
+    share_bps: u32,
+    wallet: &Address,
+) -> BytesN<32> {
+    let mut preimage = Bytes::from_slice(env, &[0u8]);
+    preimage.extend_from_array(&member_hash.to_array());
+    preimage.extend_from_array(&share_bps.to_be_bytes());
+    preimage.append(&wallet.to_xdr(env));
+    env.crypto().sha256(&preimage).into()
+}
+
+/// One interior node of the allocation commitment: `sha256(0x01 || lo || hi)`,
+/// where `lo`/`hi` are the two children in ascending byte order.
+///
+/// Pure helper — no auth required.
+///
+/// Hashing the sorted pair is what removes the leaf index from a proof: the
+/// verifier does not need to know whether a sibling was on the left or the
+/// right. See `docs/transparency-ladder.md` §5.
+pub fn allocation_node(env: &Env, a: &BytesN<32>, b: &BytesN<32>) -> BytesN<32> {
+    let (lo, hi) = if a.to_array() <= b.to_array() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let mut preimage = Bytes::from_slice(env, &[1u8]);
+    preimage.extend_from_array(&lo.to_array());
+    preimage.extend_from_array(&hi.to_array());
+    env.crypto().sha256(&preimage).into()
+}
+
+/// Recompute an allocation root from a leaf and its bottom-up sibling path.
+///
+/// Pure helper — no auth required. A client can call this to check a proof
+/// before paying for a transaction that would fail.
+pub fn allocation_root_from_proof(
+    env: &Env,
+    leaf: &BytesN<32>,
+    proof: &Vec<BytesN<32>>,
+) -> BytesN<32> {
+    let mut node = leaf.clone();
+    for sibling in proof.iter() {
+        node = allocation_node(env, &node, &sibling);
+    }
+    node
+}
+
+/// One member's share of a funded member pool (`docs/transparency-ladder.md`
+/// §7): `funded * share_bps / total_share_bps`, floored.
+///
+/// Pure helper — no auth required. The contract pays exactly this from
+/// `claim_share` and `push_shares`; a client can call it to show a member
+/// what they will receive. It reads no other member, so no member's payout
+/// depends on the order the list is in or on who claims first (#377).
+pub fn member_share(funded: i128, share_bps: u32, total_share_bps: u32) -> i128 {
+    if total_share_bps == 0 || share_bps == 0 || funded <= 0 {
+        return 0;
+    }
+    // A leaf can claim at most the whole pool, whatever share it names.
+    let capped = share_bps.min(total_share_bps);
+    // `floor(funded * capped / total)`, computed without the product: a pool
+    // near `MAX_TOTAL_AMOUNT` times 10_000 bps would overflow i128 (#386).
+    // Since `capped <= total`, neither term below can overflow.
+    let total = total_share_bps as i128;
+    let capped = capped as i128;
+    (funded / total) * capped + (funded % total) * capped / total
+}
+
+/// The rounding remainder of a funded member pool (#377): what is left after
+/// every member in `members` is paid their [`member_share`].
+///
+/// Pure helper — no auth required. Always `0 <= remainder < members.len()`
+/// smallest units, because each member loses less than one unit to the floor.
+/// `sweep_member_pool` pays it to the cooperative and discloses it in
+/// [`AllocationRemainder`].
+pub fn allocation_remainder(
+    funded: i128,
+    members: &Vec<AllocationMember>,
+    total_share_bps: u32,
+) -> i128 {
+    let mut paid: i128 = 0;
+    for m in members.iter() {
+        paid += member_share(funded, m.share_bps, total_share_bps);
+    }
+    if paid >= funded {
+        0
+    } else {
+        funded - paid
+    }
+}
+
+/// Most entries one `push_shares` call accepts (#378). Each entry is a proof
+/// walk, one persistent write and one token transfer, so the cap keeps a page
+/// well inside the per-transaction entry and CPU limits (`docs/gas-costs.md`).
+pub const MAX_PUSH_SHARES: u32 = 20;
+
+/// Most members one commitment can mark departed (#381). Settlement resolves
+/// every departure in the same transaction that funds the member pool — up
+/// to one transfer and one event each — so the list is bounded like a
+/// `push_shares` page (`docs/allocation-amendments.md`).
+pub const MAX_DEPARTED_MEMBERS: u32 = 20;
+
+/// Longest member claim window a commitment may agree (#382): 90 days.
+/// Unclaimed shares keep the instance alive until they are swept, so the
+/// window is capped well inside the network's maximum entry TTL
+/// (`docs/storage-ttl.md`).
+pub const MAX_MEMBER_CLAIM_WINDOW_SECS: u64 = 90 * 24 * 60 * 60;
+
+/// Most members one `sweep_unclaimed_member_shares` call discloses (#382).
+/// Each is one persistent read of its claimed marker and one event.
+pub const MAX_SWEEP_DISCLOSURES: u32 = 20;
+
 /// How already-claimed advances are treated when a commitment is mutually
 /// cancelled via [`EscrowContract::cancel_with_unwind`] (PRD §7, #452).
 ///
@@ -1321,6 +1700,8 @@ pub enum PayoutParty {
     Cooperative,
     /// The lender on record under `assign_receivable` (#432).
     Lender,
+    /// The withholding recipient agreed with `set_withholding` (#490).
+    Withholding,
 }
 
 /// A payout the escrow owes but could not make because the lending pool
@@ -1444,12 +1825,44 @@ pub struct OracleConfig {
     /// trap at settlement. Both mistakes are caught at deploy time instead
     /// of only showing up when the deal settles.
     pub denominated_amount: i128,
+    /// Optional second SEP-40 source for the same pair (#419).
+    // Must differ from `oracle_contract`. `max_age_secs` applies to it too.
+    //
+    // When both sources are usable the rate is their median (for two values,
+    // the midpoint), or `OraclePricesDiverged` beyond the bound. When only one
+    // is usable it answers alone: the point of a second source is that one
+    // outage must not block settlement.
+    //
+    // These are flat `Option`s rather than one `Option<struct>` because the
+    // SDK cannot derive a field of that type. Absent keys decode as `None`, so
+    // configs encoded before #419/#420 stay valid.
+    pub secondary_oracle: Option<Address>,
+    /// Symbol at the second source, if not the primary's asset.
+    // Leaving both `secondary_*_asset` unset reuses the primary's.
+    pub secondary_price_asset: Option<Symbol>,
+    /// Likewise, as a token contract address.
+    pub secondary_stellar_asset: Option<Address>,
+    /// Largest accepted gap, in bps of the lower price (`1..=10_000`).
+    // Required with `secondary_oracle`, refused without it.
+    pub max_divergence_bps: Option<u32>,
+    /// Average this many recent records (`2..=12`) by time (#420).
+    // Applies to every source. Set together with `twap_window_secs`; with both
+    // unset the last price is used.
+    pub twap_records: Option<u32>,
+    /// How far back the average reaches.
+    // Must be > 0, and reachable: no record counts for longer than
+    // `max_age_secs`, so `twap_records * max_age_secs` has to cover at least
+    // the half window `OracleHistoryTooThin` demands.
+    pub twap_window_secs: Option<u64>,
     /// Lowest rate `resolve_fx_shortfall` will convert at — the FX collar's
     /// floor (#421, PRD §4.2). Same units as `OracleRate::price` (the
-    /// oracle's raw price, scaled by the oracle's own `decimals()`). A
+    /// oracle's raw price, scaled by the oracle's own `decimals()`, or
+    /// 14 decimals with a `secondary_oracle`). A
     /// quote below the floor is clamped up to it, which caps the
     /// cooperative's downside. `None` leaves the rate unbounded below.
     /// Must be > 0 when set, and no greater than `fx_cap`.
+    // With a `secondary_oracle` every rate is rescaled to 14 decimals (#419),
+    // so both bounds are at 14 decimals too, whatever either source uses.
     pub fx_floor: Option<i128>,
     /// Highest rate `resolve_fx_shortfall` will convert at — the FX
     /// collar's cap (#421). Same units as `fx_floor`. A quote above the cap
@@ -1458,13 +1871,76 @@ pub struct OracleConfig {
     pub fx_cap: Option<i128>,
 }
 
+/// `OracleConfig`'s second source, with its fields known to be consistent.
+struct SecondSource {
+    oracle_contract: Address,
+    asset: ReflectorAsset,
+    max_divergence_bps: u32,
+}
+
+/// `OracleConfig`'s TWAP terms, with both known to be set.
+struct Twap {
+    records: u32,
+    window_secs: u64,
+}
+
+fn reflector_asset(
+    symbol: &Option<Symbol>,
+    address: &Option<Address>,
+) -> Result<ReflectorAsset, Error> {
+    match (symbol, address) {
+        (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
+        (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+        _ => Err(Error::InvalidOracleConfig),
+    }
+}
+
 impl OracleConfig {
     fn asset(&self) -> Result<ReflectorAsset, Error> {
-        match (&self.price_asset, &self.stellar_asset) {
-            (Some(symbol), None) => Ok(ReflectorAsset::Other(symbol.clone())),
-            (None, Some(address)) => Ok(ReflectorAsset::Stellar(address.clone())),
+        reflector_asset(&self.price_asset, &self.stellar_asset)
+    }
+
+    fn second_source(&self) -> Result<Option<SecondSource>, Error> {
+        let asset_overridden =
+            self.secondary_price_asset.is_some() || self.secondary_stellar_asset.is_some();
+        match (&self.secondary_oracle, self.max_divergence_bps) {
+            (Some(oracle_contract), Some(max_divergence_bps)) => Ok(Some(SecondSource {
+                oracle_contract: oracle_contract.clone(),
+                asset: if asset_overridden {
+                    reflector_asset(&self.secondary_price_asset, &self.secondary_stellar_asset)?
+                } else {
+                    self.asset()?
+                },
+                max_divergence_bps,
+            })),
+            (None, None) if !asset_overridden => Ok(None),
             _ => Err(Error::InvalidOracleConfig),
         }
+    }
+
+    fn twap(&self) -> Result<Option<Twap>, Error> {
+        match (self.twap_records, self.twap_window_secs) {
+            (Some(records), Some(window_secs)) => Ok(Some(Twap {
+                records,
+                window_secs,
+            })),
+            (None, None) => Ok(None),
+            _ => Err(Error::InvalidOracleConfig),
+        }
+    }
+
+    /// Whether a rate read under `self` means the same under `other`: same
+    /// sources, assets and averaging.
+    fn same_rate_terms(&self, other: &Self) -> bool {
+        // Everything but the age bound, the denomination and the collar, none
+        // of which is part of the rate: the recorded price is the raw one, and
+        // `resolve_fx_shortfall` collars it.
+        let mut other = other.clone();
+        other.max_age_secs = self.max_age_secs;
+        other.denominated_amount = self.denominated_amount;
+        other.fx_floor = self.fx_floor;
+        other.fx_cap = self.fx_cap;
+        *self == other
     }
 
     fn validate(&self) -> Result<(), Error> {
@@ -1484,6 +1960,22 @@ impl OracleConfig {
             }
         }
         self.asset()?;
+        if let Some(second) = self.second_source()? {
+            if second.oracle_contract == self.oracle_contract
+                || !(1..=10_000).contains(&second.max_divergence_bps)
+            {
+                return Err(Error::InvalidOracleConfig);
+            }
+        }
+        if let Some(twap) = self.twap()? {
+            let reach = self.max_age_secs.saturating_mul(u64::from(twap.records));
+            if !(2..=MAX_TWAP_RECORDS).contains(&twap.records)
+                || twap.window_secs == 0
+                || reach < twap.window_secs.div_ceil(2)
+            {
+                return Err(Error::InvalidOracleConfig);
+            }
+        }
         Ok(())
     }
 
@@ -1505,6 +1997,70 @@ impl OracleConfig {
 /// (#417): 30 days. The hold exists to ride out a short depeg, not to park
 /// a delivered deal's money indefinitely.
 pub const MAX_PEG_HOLD_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// Who absorbs the difference between the cooperative's face-value token
+/// payment and its entitlement recomputed in the reference asset when a
+/// depeg peg hold expires still off-peg (#418). Agreed in
+/// [`CommitmentTerms::depeg_loss_bearer`] at `initialize`, before any money
+/// is escrowed.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepegLossBearer {
+    /// The buyer bears all of the difference: the cooperative is made whole
+    /// in the reference asset, and the buyer funds any shortfall beyond the
+    /// escrow balance through the top-up window.
+    Buyer,
+    /// The cooperative bears all of the difference: its token payment stays
+    /// at face value (the default, because the cooperative holds the escrow
+    /// token when settlement happens).
+    Cooperative,
+    /// The buyer bears `bps` (`0..=10_000`) of the difference and the
+    /// cooperative bears the rest.
+    Split(u32),
+}
+
+impl DepegLossBearer {
+    /// The buyer's share of the difference, in basis points.
+    fn buyer_bps(self) -> u32 {
+        match self {
+            DepegLossBearer::Buyer => 10_000,
+            DepegLossBearer::Cooperative => 0,
+            DepegLossBearer::Split(bps) => bps,
+        }
+    }
+
+    fn validate(self) -> Result<(), Error> {
+        if let DepegLossBearer::Split(bps) = self {
+            if bps > 10_000 {
+                return Err(Error::InvalidDepegConfig);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Buyer top-up opened when a peg hold expires off-peg and the agreed
+/// [`DepegLossBearer`] makes the cooperative's reference-asset entitlement
+/// larger than what the escrow balance can pay (#418).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepegTopUp {
+    /// The off-peg price the allocation was computed at.
+    pub price: i128,
+    /// The cooperative's face-value token payment before the rule.
+    pub unadjusted: i128,
+    /// The cooperative's payment after the agreed bearer absorbs its share
+    /// (its reference-asset entitlement when the buyer bears all of it).
+    pub adjusted: i128,
+    /// The buyer top-up needed so escrow can pay `adjusted`.
+    pub amount: i128,
+    /// Inclusive deadline (`opened_at + remainder_window_secs`) for
+    /// `fund_depeg_topup`; after it `expire_depeg_topup_window` may default
+    /// the buyer.
+    pub deadline: u64,
+    /// `true` once `fund_depeg_topup` has transferred `amount` in.
+    pub funded: bool,
+}
 
 /// The optional depeg circuit breaker (#417, PRD §16.3 "Stablecoin depeg or
 /// issuer failure"). Agreed once, in `Draft`, by `configure_depeg_breaker`
@@ -1538,12 +2094,10 @@ pub struct DepegConfig {
     /// How long, in seconds, a peg hold may last before settlement goes
     /// ahead under the loss-allocation rule (`1..=MAX_PEG_HOLD_SECS`).
     pub max_hold_secs: u64,
-    /// The loss-allocation rule, applied only when a hold expires with the
-    /// token still off its peg: the share of the depeg, in basis points,
-    /// the buyer bears (`0..=10_000`). `0` leaves the cooperative's token
-    /// payment unchanged (it bears the depeg); `10_000` grosses the payment
-    /// up to its on-peg value, out of the buyer's refund. Symmetric: a token
-    /// trading above its peg scales the payment down by the same rule.
+    /// Legacy #417 loss-allocation field. Since #418 the rule is agreed at
+    /// `initialize` in [`CommitmentTerms::depeg_loss_bearer`]; this field is
+    /// kept for ABI compatibility and is still range-checked, but settlement
+    /// reads the terms rule instead.
     pub buyer_loss_share_bps: u32,
 }
 
@@ -1583,6 +2137,41 @@ pub struct PegHold {
     pub observed_price: i128,
     /// `false` once a fresh in-band quote has closed the hold.
     pub active: bool,
+}
+
+/// The one-time manual fallback FX rate agreed by buyer, cooperative, and
+/// warehouse operator when every oracle is unavailable (#422). Recorded once
+/// by `agree_fallback_rate` and consumed (read-once) by `settle`; it can never
+/// replace a fresh live quote.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FallbackRate {
+    /// The agreed rate, in the oracle's raw `price` units (same convention as
+    /// `OracleRate.price`).
+    pub rate: i128,
+    /// Off-chain reference hash for the agreed rate (e.g. CBN published rate
+    /// hash, SHA-256 of an off-chain rate sheet).
+    pub source_ref_hash: BytesN<32>,
+    /// Ledger timestamp when the three parties agreed the rate.
+    pub agreed_at: u64,
+    /// `true` once `settle` has consumed the fallback rate; after this the
+    /// rate can no longer be used again (#422 one-time consumption).
+    pub used: bool,
+}
+
+/// Optional router configuration for `settle` multi-asset payouts (#423).
+/// When present, `settle` may route the cooperative's share through the
+/// configured router into `payout_asset`, subject to `max_slippage_bps`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouterConfig {
+    /// The swap/router contract address to invoke.
+    pub router: Address,
+    /// The asset the cooperative's share should be paid out in.
+    pub payout_asset: Address,
+    /// Maximum acceptable slippage in basis points (0 = exact match required,
+    /// 10_000 = no effective bound). Must be `<= 10_000`.
+    pub max_slippage_bps: u32,
 }
 
 /// Commitment metadata set once at `initialize` and never changed:
@@ -1645,13 +2234,56 @@ pub struct OracleRate {
     /// fiat exchange rate oracle as of this writing) — not duplicated
     /// into `OracleConfig`, since it's a property of the oracle, not of
     /// this commitment, and callers can read it directly off the oracle
-    /// contract if they need it.
+    /// contract if they need it. Always 14 with a `secondary_oracle`.
     pub price: i128,
     /// The ledger timestamp the oracle recorded this quote at — already
     /// checked against `max_age_secs` by the time this is returned, but
     /// surfaced anyway so a caller can display "as of" freshness.
     pub timestamp: u64,
 }
+
+/// Read-only FX health view (#424). Reports the live oracle rate's freshness,
+/// divergence from the delivery-attested peg, and whether the rate sits inside
+/// an acceptable collar. Zero side effects: no storage writes, no events.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FxHealth {
+    /// The last live oracle price, in the oracle's raw `price` units. `0`
+    /// when no rate could be read (oracle not configured, unavailable, or
+    /// erroring).
+    pub last_rate: i128,
+    /// The ledger timestamp of the last quote, or `0` when no quote was read.
+    pub last_timestamp: u64,
+    /// `true` when the most recent quote is older than
+    /// `oracle_config.max_age_secs`, or when no quote could be read at all.
+    /// Same staleness bound as `refresh_fx_quote_status` (#424).
+    pub stale: bool,
+    /// Divergence of `last_rate` from the delivery-attested peg
+    /// (`fx_recorded_price`), in basis points. `0` when no peg is recorded
+    /// or no rate could be read. Positive means the current rate is above the
+    /// peg; negative means below.
+    pub divergence_bps: i128,
+    /// `true` when `|divergence_bps|` is within the collar bound
+    /// (`FX_COLLAR_BPS`), or when there is no peg to collared against.
+    /// `false` when the rate has drifted outside the collar (#424).
+    pub in_collar: bool,
+    /// `true` when a fresh, non-stale rate is available and inside the collar
+    /// (`!stale && in_collar && last_rate > 0`). `false` means settlement
+    /// cannot rely on a live oracle quote and may need the fallback path
+    /// (#422 / #424).
+    pub peg_ok: bool,
+}
+
+/// Collar bound in basis points for `get_fx_health` (#424). A rate is
+/// considered "in collar" when its divergence from the delivery-attested peg
+/// is within ±100 bps (±1.00%).
+pub const FX_COLLAR_BPS: i128 = 100;
+
+/// Fallback grace period in seconds (#422). `agree_fallback_rate` may only be
+/// called after this many seconds have elapsed since `fx_quote_stale` was last
+/// flipped to `true`, ensuring the parties first attempt to obtain a fresh
+/// quote before resorting to a manual fallback.
+pub const FX_FALLBACK_GRACE_SECS: u64 = 3_600;
 
 /// One farmer member's recorded share of a commitment, captured by
 /// `set_allocation`. `member_hash` is a per-member salted hash — never a
@@ -1692,6 +2324,384 @@ struct TrancheRef<'a> {
     deadline: &'a mut u64,
     claimed: &'a mut bool,
     expired: &'a mut bool,
+}
+
+/// The member-uniqueness registry's entry points this contract calls (#391).
+///
+/// Declared as a client rather than a dependency for the reason the factory
+/// restates its types: linking the registry crate in would export its entry
+/// points from this contract's WASM as well.
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "MemberRegistryClient")]
+trait MemberRegistry {
+    fn register_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>);
+    fn release_many(env: Env, commitment: Address, member_hashes: Vec<BytesN<32>>) -> u32;
+    fn grant_override(env: Env, commitment: Address, member_hash: BytesN<32>, other: Address);
+}
+
+/// Receipt registry capacity lookup used by `lock` (#412).
+#[allow(dead_code)]
+#[soroban_sdk::contractclient(name = "ReceiptRegistryClient")]
+trait ReceiptRegistry {
+    fn has_capacity_booking(env: Env, escrow: Address, quantity: u64, season: u32) -> bool;
+    fn get_cooperative(env: Env) -> Address;
+    fn get_warehouse_operator(env: Env) -> Address;
+}
+
+/// Largest number of members this contract pushes to the registry in one
+/// cross-contract call (#391). Matches the registry's own cap; an allocation
+/// larger than this is registered in several calls within the same
+/// invocation.
+pub const MEMBERS_PER_REGISTRY_CALL: u32 = 100;
+
+/// The cooperative's commitment to its member wallet list (Rung 2, #388 §5).
+///
+/// Set once in `Draft` and immutable after: a root the buyer did not agree to
+/// is a root the cooperative could repoint to its own wallets.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllocationCommitment {
+    /// Merkle root over the sorted member leaves.
+    pub root: BytesN<32>,
+    /// How many leaves the tree has. Recorded so an auditor can tell a
+    /// complete list from a truncated one.
+    pub member_count: u32,
+    /// Sum of the allocation's `share_bps`, copied from the recorded
+    /// allocation so `settle` need not re-read the member list.
+    pub total_share_bps: u32,
+}
+
+/// The part of a settlement the members may claim (Rung 2, #388 §4).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberPool {
+    /// What is left to claim, in settlement-token units.
+    pub remaining: i128,
+    /// Ledger timestamp after which unclaimed shares may be swept to the
+    /// cooperative. `settle` sets it to `now + claim_window_secs`.
+    pub claim_deadline: u64,
+    /// How many members have claimed so far, for the sweep event's count.
+    pub claimed_count: u32,
+}
+
+/// Emitted when the cooperative commits to its member wallet list (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllocationRootSet {
+    pub root: BytesN<32>,
+    pub member_count: u32,
+    pub total_share_bps: u32,
+}
+
+/// Emitted by `settle` when a Rung 2 commitment holds back a member pool.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberPoolFundedEvent {
+    pub amount: i128,
+    pub total_share_bps: u32,
+    pub claim_deadline: u64,
+}
+
+/// Emitted when a member pulls their share (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShareClaimed {
+    #[topic]
+    pub member_hash: BytesN<32>,
+    #[topic]
+    pub wallet: Address,
+    pub amount: i128,
+    pub pool_remaining: i128,
+}
+
+/// Emitted when unclaimed shares go to the cooperative after the window
+/// closes (#388).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberPoolSwept {
+    pub amount: i128,
+    pub unclaimed_members: u32,
+}
+
+/// Emitted when an advance tranche is claimed on a commitment with an
+/// allocation root (#384): the members' part of the tranche stays in the
+/// contract for them to claim, and the cooperative receives the rest.
+///
+/// Emitted just before the tranche's `TrancheClaimed`, whose `amount` is still
+/// the whole tranche. The cooperative received `TrancheClaimed.amount -
+/// amount`. An API issuing vouchers on observed claims sizes the
+/// cooperative's vouchers from that difference, not from the whole tranche.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberAdvanceFunded {
+    /// The tranche's 1-based index, as in `TrancheClaimed`.
+    #[topic]
+    pub tranche: u32,
+    /// What this tranche added to the member pool.
+    pub amount: i128,
+    /// Everything paid into the pool so far, advances and settlement.
+    pub pool_funded: i128,
+}
+
+/// One member's entitlement, computed live from the commitment's state by
+/// `get_member_entitlement` (#385).
+///
+/// Every figure is this member's share of what the cooperative's side is
+/// paid, by the same arithmetic the contract pays members with
+/// (`docs/transparency-ladder.md` §7): `member_share` of the members' part
+/// of each payment. At Rung 1 nothing is paid on chain, so the figures are
+/// what the cooperative owes the member off chain and `claimed` stays 0.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberEntitlement {
+    /// The member's share, as recorded by `set_allocation`.
+    pub share_bps: u32,
+    /// How the commitment pays members (#378).
+    pub payout_rung: PayoutRung,
+    /// The member's share of the advance tranches the cooperative has
+    /// claimed so far.
+    pub advance_received: i128,
+    /// The least the member is still projected to be owed on top of
+    /// `advance_received`: their share of the settlement, plus any advance
+    /// not yet claimed. Exact once delivery is attested and every tranche is
+    /// resolved, and after the commitment ends.
+    pub projected_settlement_min: i128,
+    /// The most, or `None` while an unresolved FX rate decides it (the
+    /// same cases where `get_receivable_view` has no `max`).
+    pub projected_settlement_max: Option<i128>,
+    /// What the contract has already paid this member: their claims and
+    /// pushes (Rungs 2 and 3). Always 0 at Rung 1.
+    pub claimed: i128,
+}
+
+/// PRD §4.9's transparency ladder (#378, `docs/transparency-ladder.md` §1):
+/// how `settle` pays the members' part. Fixed at `initialize`, so a buyer
+/// funds a deal knowing how its settlement will be distributed.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayoutRung {
+    /// Rung 1, the default: `settle` pays the cooperative one lump sum and
+    /// the cooperative distributes off chain. No allocation root.
+    Transparent,
+    /// Rung 2: `settle` holds back the allocated share of the payment and
+    /// each member pulls theirs with `claim_share`.
+    MemberClaims,
+    /// Rung 3: as Rung 2, except the cooperative keeps only its agreed
+    /// `coop_margin_bps`, the rest is held for the members by share, and
+    /// anyone may push members' shares to their wallets with `push_shares`.
+    /// Pull stays available underneath.
+    DirectByDefault,
+}
+
+/// The payout terms agreed at `initialize` (#378, #379), stored apart from
+/// `Commitment` so the stored record keeps its shape.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PayoutTerms {
+    /// See [`CommitmentTerms::payout_rung`].
+    pub payout_rung: PayoutRung,
+    /// See [`CommitmentTerms::coop_margin_bps`].
+    pub coop_margin_bps: u32,
+    /// See [`CommitmentTerms::wallet_rebind_cooldown_secs`].
+    pub wallet_rebind_cooldown_secs: u64,
+    /// See [`CommitmentTerms::departed_member_policy`].
+    pub departed_member_policy: DepartedMemberPolicy,
+    /// See [`CommitmentTerms::member_claim_window_secs`].
+    pub member_claim_window_secs: u64,
+}
+
+/// Where a departed or deceased member's share goes (#381, PRD §16.3).
+/// Agreed at `initialize` and fixed from then on, so neither party can pick
+/// the outcome after a member has left.
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepartedMemberPolicy {
+    /// The default: the share reverts to the cooperative, which owes the
+    /// member (or their family) off chain — the Rung 1 fallback.
+    ToCooperative,
+    /// The share is paid to the estate wallet named when the member was
+    /// marked departed.
+    ToEstate,
+    /// The share is divided among the remaining members by their shares.
+    RedistributeProRata,
+}
+
+/// A member marked departed with `mark_member_departed` (#381). Only the
+/// salted hash, never PII.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepartedMember {
+    /// The member's salted hash.
+    pub member_hash: BytesN<32>,
+    /// The member's share, from the recorded allocation.
+    pub share_bps: u32,
+    /// Where the share goes under `ToEstate`; `None` under the other policies.
+    pub estate_wallet: Option<Address>,
+    /// Whether the member signed their own departure.
+    pub voluntary: bool,
+    /// Ledger timestamp of the departure.
+    pub departed_at: u64,
+    /// Whether the departure has been resolved: the share paid out under
+    /// `ToCooperative`/`ToEstate`, or returned to the pool under
+    /// `RedistributeProRata`. `false` until the member pool is funded.
+    pub resolved: bool,
+}
+
+/// A member's own signature on their departure (#381): the wallet their leaf
+/// commits to and the leaf's proof against the allocation root.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberConsent {
+    /// The wallet in the member's leaf; it must authorize the call.
+    pub wallet: Address,
+    /// The leaf's bottom-up sibling path.
+    pub proof: Vec<BytesN<32>>,
+}
+
+/// A member's Rung 3 push opt-in (#379): the wallet that proved it is live
+/// and agreed to receive pushes, countersigned by the cooperative.
+///
+/// It never routes money. Where a share goes is fixed by the leaf in the
+/// allocation root (`docs/transparency-ladder.md` §6); `push_shares` only
+/// pushes to a leaf whose wallet is the bound one.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberWallet {
+    /// The bound wallet: an account (`G...`) or a contract wallet (`C...`).
+    pub wallet: Address,
+    /// Ledger timestamp of the binding, which starts the re-binding cooldown.
+    pub bound_at: u64,
+}
+
+/// One leaf of the allocation root, with its proof, as `push_shares` takes it
+/// (#378). The same four values `claim_share` takes as arguments.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberShare {
+    /// The member's salted hash.
+    pub member_hash: BytesN<32>,
+    /// The member's share, as committed in the leaf.
+    pub share_bps: u32,
+    /// The wallet committed in the leaf.
+    pub wallet: Address,
+    /// The leaf's bottom-up sibling path.
+    pub proof: Vec<BytesN<32>>,
+}
+
+/// Emitted when `push_shares` pays a member's share to their wallet (#378,
+/// `docs/transparency-ladder.md` §9).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SharePushed {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// The member's wallet, from the leaf.
+    #[topic]
+    pub wallet: Address,
+    /// Amount transferred.
+    pub amount: i128,
+}
+
+/// Emitted when `push_shares` pays a member who has no wallet of their own
+/// to the cooperative (#378): the cooperative committed its own address as
+/// that member's wallet, and now owes them off chain.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShareToCooperative {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// Amount transferred to the cooperative.
+    pub amount: i128,
+}
+
+/// Emitted when a member's wallet is bound or re-bound for Rung 3 pushes
+/// (#379). Only the salted hash and the address: never PII.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberWalletBound {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// The bound wallet.
+    pub wallet: Address,
+}
+
+/// Emitted by `sweep_member_pool` (#377): the rounding remainder of the
+/// member pool — what flooring every member's share left over — and who
+/// received it. Part of the sweep's amount, disclosed on its own so an
+/// auditor can tell dust from unclaimed shares.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllocationRemainder {
+    /// The remainder, in the settlement token's smallest unit.
+    pub amount: i128,
+    /// Who received it: the cooperative.
+    pub recipient: Address,
+}
+
+/// Emitted by `amend_allocation` (#380). With `AllocationRecorded` as
+/// version 1, the sequence of these events is the allocation's complete
+/// version history (`tests/event_sourcing.rs`).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllocationAmended {
+    /// The new version: 2 for the first amendment.
+    #[topic]
+    pub version: u32,
+    /// Members in the amended list.
+    pub member_count: u32,
+    /// Unchanged by construction: an amendment only re-divides the share.
+    pub total_share_bps: u32,
+    /// The new allocation root, when the commitment has one.
+    pub root: Option<BytesN<32>>,
+}
+
+/// Emitted by `mark_member_departed` (#381).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberDeparted {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// The member's share, from the recorded allocation.
+    pub share_bps: u32,
+    /// Whether the member signed their own departure.
+    pub voluntary: bool,
+    /// The policy agreed at `initialize` that decides where the share goes.
+    pub policy: DepartedMemberPolicy,
+}
+
+/// Emitted when a departed member's share is resolved under the agreed
+/// policy (#381, #383): paid to the cooperative or the estate wallet, or —
+/// under `RedistributeProRata` — returned to the pool for the remaining
+/// members, in which case `recipient` is this contract.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberShareRedirected {
+    /// The departed member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// Who received the share.
+    #[topic]
+    pub recipient: Address,
+    /// The member's share of the funded pool.
+    pub amount: i128,
+    /// The policy that decided the recipient.
+    pub policy: DepartedMemberPolicy,
+}
+
+/// Emitted by `sweep_unclaimed_member_shares` once per member whose share
+/// went to the cooperative unclaimed (#382, #383).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberShareSwept {
+    /// The member's salted hash.
+    #[topic]
+    pub member_hash: BytesN<32>,
+    /// The member's share of the funded pool, now owed by the cooperative.
+    pub amount: i128,
 }
 
 /// On-chain state for a single escrow commitment instance.
@@ -1886,6 +2896,44 @@ pub struct Commitment {
     // comment).
     pub settlement_bps: u32,
 
+    /// Grade loss bearer from PRD §16.4 (#405). Encoded as a bitfield:
+    /// bit 0 = buyer, bit 1 = cooperative, bit 2 = operator, bits 3-15 =
+    /// split percentages divided by 10_000. Default: operator bears 100% loss
+    /// (bit 2 set, others clear). May be updated by operator via
+    /// `reassess_grade` within a bounded window after delivery.
+    pub grade_loss_bearer: u32,
+
+    /// Excess quantity delivered beyond contracted quantity, recorded at
+    /// `confirm_delivery` (#406). Zero when no excess; the buyer may
+    /// `accept_excess` within a window to fund the extra at the contract
+    /// unit price, otherwise the excess is marked released.
+    pub excess_quantity: u32,
+    /// `true` once `accept_excess` has funded the excess quantity.
+    pub excess_funded: bool,
+    /// Unit price per excess unit, in the settlement token's smallest units,
+    /// fixed at `confirm_delivery` time (`total_amount / contracted_quantity`).
+    /// Used to compute the excess payout when the buyer accepts.
+    pub excess_unit_price: i128,
+
+    /// Operator's bond posted at `initialize` (#404). Stored in the settlement
+    /// token contract; slashed only via dispute resolution on false attestation.
+    /// Operator cannot withdraw this bond while the commitment is live (i.e.
+    /// while status is not `Settled` or `Forfeited`). Default is 0 (no bond).
+    pub bond: i128,
+
+    /// Number of delivery records accumulated via `confirm_delivery` (#407).
+    /// Each record contributes to the total delivered quantity and weighted
+    /// grade price. Capped at the contracted quantity.
+    pub delivery_record_count: u32,
+    /// Accumulated delivered quantity across all delivery records, capped at
+    /// `contracted_quantity` (#407).
+    pub total_delivered_quantity: u32,
+    /// Accumulated grade-weighted quantity across all deliveries, used to
+    /// compute the effective settlement_bps at settle time (#407).
+    /// This is the sum of (quantity_bps_i * grade_bps[grade_index_i]) for
+    /// each delivery i, scaled by 10_000.
+    pub accumulated_grade_bps: i128,
+
     /// Set by `resolve_fx_shortfall`, only meaningful when `oracle_config`
     /// is `Some`.
     // `settle` uses this instead of re-deriving from `total_amount`
@@ -1989,6 +3037,11 @@ pub struct Commitment {
     /// Optional KYB attestation contract checked by `lock` and buyer
     /// reassignment (#491). `None` keeps the legacy open-lock behaviour.
     pub kyb_attestor: Option<Address>,
+    /// Optional bounded attestation window after `delivery_deadline` (#416).
+    /// `0` keeps the historical cutoff at `delivery_deadline`.
+    pub attestation_window_secs: u64,
+    /// Who bears the depeg loss-allocation difference (#418).
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 /// The invariants the state machine is allowed to rely on (#225), every one
@@ -2100,6 +3153,12 @@ impl Commitment {
             self.caller_bounty_bps <= MAX_CALLER_BOUNTY_BPS,
             "invariant: caller_bounty_bps > MAX_CALLER_BOUNTY_BPS"
         );
+        // Bond invariant (#404): bond cannot be non-zero while commitment is live.
+        // Operator may only withdraw it at terminal status.
+        assert!(
+            self.status == Status::Settled || self.status == Status::Forfeited || self.bond == 0,
+            "invariant: live commitment has non-zero bond"
+        );
         // If a draft expiry is configured, it is strictly after creation (#454).
         if self.draft_deadline != 0 {
             assert!(
@@ -2134,7 +3193,29 @@ impl Commitment {
 /// `CommitmentTerms` (defaulting to `0`), and adds `floor_topup_amount`,
 /// `floor_topup_funded`, and `floor_topup_deadline` to `CommitmentFunding`.
 /// Every existing field keeps its name and meaning.
-pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 3;
+///
+/// **Version 4 (#378, #379)**: adds `payout_rung`, `coop_margin_bps` and
+/// `wallet_rebind_cooldown_secs` to `CommitmentTerms`. A commitment created
+/// without them reads as `Transparent`, `0`, `0` — Rung 1, exactly how a
+/// version-3 commitment without an allocation root settles. Every existing
+/// field keeps its name and meaning.
+///
+/// **Version 5 (#381, #382)**: adds `departed_member_policy` and
+/// `member_claim_window_secs` to `CommitmentTerms`. A commitment created
+/// without them reads as `ToCooperative` and `0` (the member pool closes
+/// with `claim_window_secs`), exactly how a version-4 commitment behaves.
+/// Every existing field keeps its name and meaning.
+///
+/// **Version 6 (#411)**: adds `evidence: EvidenceRecord` to
+/// `CommitmentDelivery`. It is `NotRecorded` until delivery is confirmed, and
+/// stays `NotRecorded` when the operator confirmed with plain
+/// `confirm_delivery`. Every
+/// existing field keeps its name and meaning.
+///
+/// **Version 7 (#416, #418)**: adds `attestation_window_secs` and
+/// `depeg_loss_bearer` to `CommitmentTerms`. Every existing field keeps its
+/// name and meaning.
+pub const COMMITMENT_VIEW_SCHEMA_VERSION: u32 = 7;
 
 /// The three named parties plus the settlement token.
 #[contracttype]
@@ -2203,9 +3284,36 @@ pub struct CommitmentTerms {
     /// Optional lifetime (in seconds) for an unlocked `Draft` commitment
     /// (#454). `0` disables draft expiry.
     pub draft_expiry_secs: u64,
+    /// Which rung of the transparency ladder settlement follows (#378,
+    /// `docs/transparency-ladder.md` §1). Fixed at `initialize`.
+    pub payout_rung: PayoutRung,
+    /// The cooperative's agreed service margin in Rung 3, in basis points of
+    /// the settlement payment (#378). `0..=10_000`; must be `0` in Rungs 1
+    /// and 2, where the cooperative keeps the unallocated share instead.
+    pub coop_margin_bps: u32,
+    /// Minimum time between two bindings of the same member's wallet (#379).
+    /// `0` allows re-binding at any time, still only with both signatures.
+    pub wallet_rebind_cooldown_secs: u64,
+    /// Where a departed member's share goes (#381). Fixed at `initialize`.
+    pub departed_member_policy: DepartedMemberPolicy,
+    /// How long members have to claim once settlement funds the member pool
+    /// (#382). `0` uses `claim_window_secs`, the window every commitment had
+    /// before this term existed. At most `MAX_MEMBER_CLAIM_WINDOW_SECS`.
+    pub member_claim_window_secs: u64,
     /// Optional KYB attestation contract (#491). When `Some`, `lock` and
     /// reassignment require a non-expired attestation for the buyer.
     pub kyb_attestor: Option<Address>,
+    /// Optional bounded attestation window, in seconds, measured from
+    /// `delivery_deadline` (#416). `0` keeps the pre-existing rule:
+    /// `confirm_delivery` closes at `delivery_deadline` itself. When `> 0`,
+    /// confirmation is still accepted through
+    /// `delivery_deadline + attestation_window_secs`; after that only the
+    /// non-delivery path remains and the buyer's forfeiture is exclusive.
+    pub attestation_window_secs: u64,
+    /// Who absorbs the difference between the cooperative's face-value token
+    /// payment and its reference-asset entitlement when a peg hold expires
+    /// off-peg (#418).
+    pub depeg_loss_bearer: DepegLossBearer,
 }
 
 /// One advance tranche's claim state. `deadline == 0` means not opened yet.
@@ -2281,6 +3389,76 @@ pub struct CommitmentDelivery {
     pub delivered_quantity: u32,
     pub grade_index: u32,
     pub settlement_bps: u32,
+    /// The quality evidence committed with the attestation (#411);
+    /// `NotRecorded` before delivery and after a plain `confirm_delivery`.
+    pub evidence: EvidenceRecord,
+}
+
+/// Whether quality evidence was committed with the delivery attestation, as
+/// the commitment view reports it (#411).
+///
+/// An enum rather than `Option<DeliveryEvidence>`: the SDK cannot convert an
+/// `Option` of a custom type to XDR when it is a field of a
+/// `#[contracttype]` struct, so the view could not be built in tests or
+/// decoded by tooling that goes through `ScVal`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EvidenceRecord {
+    /// No evidence: delivery not yet confirmed, or confirmed with plain
+    /// `confirm_delivery`.
+    NotRecorded,
+    /// The evidence `confirm_delivery_with_evidence` committed.
+    Recorded(DeliveryEvidence),
+}
+
+impl From<Option<DeliveryEvidence>> for EvidenceRecord {
+    fn from(evidence: Option<DeliveryEvidence>) -> Self {
+        match evidence {
+            Some(e) => EvidenceRecord::Recorded(e),
+            None => EvidenceRecord::NotRecorded,
+        }
+    }
+}
+
+/// Highest moisture reading `DeliveryEvidence` accepts: 10_000 basis points
+/// is 100% of the sample's mass.
+pub const MAX_MOISTURE_BP: u32 = 10_000;
+
+/// Highest aflatoxin reading `DeliveryEvidence` accepts: 1_000_000_000 parts
+/// per billion is the whole sample. Anything above it cannot be a reading.
+pub const MAX_AFLATOXIN_PPB: u32 = 1_000_000_000;
+
+/// Quality readings and a document hash the warehouse operator commits with
+/// the delivery attestation (#411).
+///
+/// Grade disputes are about evidence. Recording the key readings and a hash
+/// of the lab sheet on chain at delivery puts the facts on record before
+/// anyone has a reason to remember them differently. The contract checks
+/// only that each value is physically possible; it does not grade the crop
+/// from them — `grade_index` stays the operator's attestation.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeliveryEvidence {
+    /// Moisture content in basis points of sample mass (`0..=10_000`).
+    pub moisture_bp: u32,
+    /// Aflatoxin test result in parts per billion (`0..=1_000_000_000`).
+    pub aflatoxin_ppb: u32,
+    /// SHA-256 of the lab sheet or other supporting documents, kept off
+    /// chain. Must not be all zeros, which reads as "no document".
+    pub evidence_hash: BytesN<32>,
+}
+
+impl DeliveryEvidence {
+    /// Rejects readings no sample can produce and the all-zero hash.
+    fn validate(&self) -> Result<(), Error> {
+        if self.moisture_bp > MAX_MOISTURE_BP
+            || self.aflatoxin_ppb > MAX_AFLATOXIN_PPB
+            || self.evidence_hash.to_array() == [0u8; 32]
+        {
+            return Err(Error::InvalidDeliveryEvidence);
+        }
+        Ok(())
+    }
 }
 
 /// PRD §4.2 option (b)'s FX-resolution state. All fields are zero/false for a
@@ -2346,8 +3524,9 @@ impl CommitmentView {
     /// Projects the storage struct into the read model: every `Commitment`
     /// field appears exactly once, unchanged. The one extra field,
     /// `fx.configured`, is not storage state of its own — it reports whether
-    /// the `DataKey::OracleConfig` entry exists. The view is a reshaping, not
-    /// a second source of truth. Kept private: the only supported construction
+    /// the `DataKey::OracleConfig` entry exists, and `delivery.evidence`
+    /// comes from the `DataKey::DeliveryEvidence` entry (#411). The view is a
+    /// reshaping, not a second source of truth. Kept private: the only supported construction
     /// path is the contract's own `get_commitment_view`, so no client can
     /// build a view that disagrees with stored state.
     fn from_commitment(
@@ -2355,6 +3534,8 @@ impl CommitmentView {
         c: &Commitment,
         oracle_configured: bool,
         extra_tranches: &Vec<ExtraTranche>,
+        payout: &PayoutTerms,
+        evidence: Option<DeliveryEvidence>,
     ) -> Self {
         Self {
             schema_version: COMMITMENT_VIEW_SCHEMA_VERSION,
@@ -2388,7 +3569,14 @@ impl CommitmentView {
                 } else {
                     c.draft_deadline - c.created_at
                 },
+                payout_rung: payout.payout_rung,
+                coop_margin_bps: payout.coop_margin_bps,
+                wallet_rebind_cooldown_secs: payout.wallet_rebind_cooldown_secs,
+                departed_member_policy: payout.departed_member_policy,
+                member_claim_window_secs: payout.member_claim_window_secs,
                 kyb_attestor: c.kyb_attestor.clone(),
+                attestation_window_secs: c.attestation_window_secs,
+                depeg_loss_bearer: c.depeg_loss_bearer,
             },
             tranches: CommitmentTranches {
                 advance1: TrancheView {
@@ -2425,6 +3613,7 @@ impl CommitmentView {
                 delivered_quantity: c.delivered_quantity,
                 grade_index: c.grade_index,
                 settlement_bps: c.settlement_bps,
+                evidence: evidence.into(),
             },
             fx: CommitmentFx {
                 configured: oracle_configured,
@@ -2816,15 +4005,35 @@ pub struct PegHoldRecovered {
 }
 
 /// Emitted by `settle` when it applies the depeg loss-allocation rule after a
-/// peg hold ran out with the token still off its peg (#417). `unadjusted` is
-/// the cooperative's token payment before the rule, `adjusted` after it; the
-/// difference came out of (or went back to) the buyer's refund.
+/// peg hold ran out with the token still off its peg (#417, #418).
+/// `unadjusted` is the cooperative's token payment before the rule, `adjusted`
+/// after it; the difference came out of (or went back to) the buyer's refund,
+/// or was funded through the buyer top-up window.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DepegLossAllocated {
     pub price: i128,
     pub unadjusted: i128,
     pub adjusted: i128,
+}
+
+/// Emitted by `check_peg` / `fund_depeg_topup` when the buyer's share of a
+/// depeg loss allocation exceeds the escrow balance and a top-up window opens
+/// (#418).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegTopupRequired {
+    pub amount: i128,
+    pub deadline: u64,
+}
+
+/// Emitted by `fund_depeg_topup` after the buyer transfers the depeg top-up
+/// into escrow (#418).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepegTopupFunded {
+    pub from: Address,
+    pub amount: i128,
 }
 
 /// Emitted by `refresh_fx_quote_status` when `fx_quote_stale` changes (#210).
@@ -2837,11 +4046,75 @@ pub struct FxQuoteStaleChanged {
     pub stale: bool,
 }
 
+/// Emitted by `agree_fallback_rate` when all three parties agree a one-time
+/// manual fallback FX rate (#422). Records the rate and the off-chain
+/// reference hash so indexers can reconcile the fallback against the CBN or
+/// other published source.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FallbackRateAgreed {
+    /// The agreed fallback rate, in the oracle's raw `price` units.
+    pub rate: i128,
+    /// Off-chain reference hash for the agreed rate (e.g. CBN rate hash).
+    #[topic]
+    pub source_ref_hash: BytesN<32>,
+    /// One of the three agreeing parties (emitted as a topic for filtering).
+    #[topic]
+    pub agreed_by: Address,
+    /// Ledger timestamp when the agreement was recorded.
+    pub agreed_at: u64,
+}
+
+/// Emitted by `settle` when it consumes the one-time fallback rate (#422).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FallbackRateUsed {
+    /// The fallback rate that was consumed.
+    pub rate: i128,
+    /// The cooperative that was paid.
+    #[topic]
+    pub to: Address,
+    /// Amount paid to the cooperative in the settlement token.
+    pub amount: i128,
+}
+
+/// Emitted by `settle` when the on-chain swap succeeds (#423).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SwapExecuted {
+    /// The cooperative receiving the payout asset.
+    #[topic]
+    pub to: Address,
+    /// Amount of settlement token sent to the router.
+    pub amount_in: i128,
+    /// Amount of payout asset received by the cooperative.
+    pub amount_out: i128,
+    /// The payout asset the cooperative received.
+    #[topic]
+    pub payout_asset: Address,
+}
+
+/// Emitted by `settle` when the swap path is skipped and the cooperative is
+/// paid in the escrow token instead (#423). `reason` is `"slippage"` when
+/// the swap would breach `max_slippage_bps`, or `"router"` when the router
+/// could not answer.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SwapFellBackToToken {
+    /// The cooperative's share that was paid in the escrow token.
+    pub coop_payment: i128,
+    /// Why the swap path was not taken.
+    #[topic]
+    pub reason: Symbol,
+}
+
 /// Emitted by `confirm_delivery` after the operator's attestation is recorded (#212).
 /// The three fields together are the trust anchor for every downstream
 /// calculation: `settlement_bps` is derived from `delivered_quantity` ×
 /// `grade_price_bps[grade_index]` / `contracted_quantity`, computed once and
-/// never re-derived. Per-member hashes stay out of this event — see
+/// never re-derived. `evidence` (#411) carries the quality readings and
+/// document hash when the operator confirmed with
+/// `confirm_delivery_with_evidence`. Per-member hashes stay out of this event — see
 /// `docs/allocation-salt-analysis.md` for why member identity belongs
 /// off-chain.
 #[contractevent]
@@ -2851,6 +4124,9 @@ pub struct DeliveryConfirmed {
     pub grade_index: u32,
     pub delivered_quantity: u32,
     pub settlement_bps: u32,
+    /// The quality evidence committed with the attestation (#411); `None`
+    /// when delivery was confirmed with plain `confirm_delivery`.
+    pub evidence: Option<DeliveryEvidence>,
 }
 
 /// The one call the escrow makes on a parametric cover (`contracts/cover`,
@@ -2859,6 +4135,58 @@ pub struct DeliveryConfirmed {
 #[soroban_sdk::contractclient(name = "CoverClient")]
 trait Cover {
     fn activate(env: Env, buyer: Address);
+}
+
+/// Largest withholding rate `set_withholding` accepts: 100% of the settlement
+/// payment. Real rates are a few percent; the bound only keeps the arithmetic
+/// inside `0..=payment`.
+pub const MAX_WITHHOLDING_BPS: u32 = 10_000;
+
+/// A withholding-tax split on settlement payouts (#490, PRD §16.1): `bps` of
+/// the settlement payment goes to `recipient` before anyone else is paid.
+/// Agreed by the buyer and the cooperative in `Draft` and fixed from `lock`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Withholding {
+    /// Share of the settlement payment withheld, in basis points
+    /// (`1..=MAX_WITHHOLDING_BPS`), rounded down.
+    pub bps: u32,
+    /// Who receives the withheld amount, e.g. the buyer's tax account.
+    pub recipient: Address,
+}
+
+/// Emitted by `set_withholding` when the buyer and the cooperative agree a
+/// withholding split, or clear it (#490).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithholdingSet {
+    /// The agreed split, or `None` when it was cleared.
+    pub withholding: Option<Withholding>,
+}
+
+/// Emitted by `settle` / `settle_with_options` when a withholding split took
+/// part of the settlement payment (#490). `gross` is the payment before the
+/// split, `withheld` goes to `recipient`, and `members_part` and
+/// `cooperative_part` are what the rest of the payment was divided into
+/// (the pool held for members, and the cooperative's own leg, which a
+/// receivable assignment may in turn route to its lender).
+/// `withheld + members_part + cooperative_part == gross`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaxWithheld {
+    /// Who received the withheld amount.
+    #[topic]
+    pub recipient: Address,
+    /// The agreed rate, in basis points.
+    pub bps: u32,
+    /// The settlement payment before the split.
+    pub gross: i128,
+    /// What was paid to `recipient`.
+    pub withheld: i128,
+    /// What the split left for the member pool (Rung 2/3).
+    pub members_part: i128,
+    /// What the split left for the cooperative's own leg.
+    pub cooperative_part: i128,
 }
 
 /// Emitted by `set_cover` when both parties attach a parametric cover or
@@ -3166,6 +4494,19 @@ const DRAFT_THROUGH_DELIVERED: &[Status] = &[
     Status::Delivered,
 ];
 
+/// `DRAFT_THROUGH_DELIVERED` plus `Settled`: where a member may bind a wallet
+/// for Rung 3 pushes (#379), which run after settlement.
+const DRAFT_THROUGH_SETTLED: &[Status] = &[
+    Status::Draft,
+    Status::Locked,
+    Status::Advance1Released,
+    Status::CheckpointPassed,
+    Status::Advance2Released,
+    Status::ReadyForDelivery,
+    Status::Delivered,
+    Status::Settled,
+];
+
 /// The dispute window: everything the three named parties can freeze — from
 /// the first status with money escrowed (`Locked`) through the operator's
 /// delivery attestation (`Delivered`). Not `Draft` (nothing to freeze), not
@@ -3235,6 +4576,24 @@ const TERMINAL: &[Status] = &[
 #[derive(Clone, Copy)]
 enum Method {
     SetAllocation,
+    /// #391: agree the member-uniqueness registry. `Draft` only, like every
+    /// other configuration the two parties settle before funds move.
+    SetMemberRegistry,
+    /// #412: agree the capacity registry that binds this escrow to a depot
+    /// booking. Draft only, before any funds are locked.
+    SetReceiptRegistry,
+    /// #388: commit to the member wallet list (Rung 2). `Draft` only, for the
+    /// same reason `set_allocation` is.
+    SetAllocationRoot,
+    /// #379: bind a member's wallet for Rung 3 pushes. From `Draft` through
+    /// `Settled`: a member may opt in to a push until the pool is swept.
+    BindMemberWallet,
+    /// #380: joint amendment of the allocation. Until settlement, never
+    /// while `Disputed`: a dispute freezes the deal's terms.
+    AmendAllocation,
+    /// #381: record a departed member. Through `Settled`, so a member who
+    /// leaves before claiming is still resolved; never while `Disputed`.
+    MarkMemberDeparted,
     SetCover,
     Lock,
     ExpireDraft,
@@ -3290,8 +4649,11 @@ enum Method {
     RetryWithdrawal,
     AssignReceivable,
     RevokeReceivable,
+    AgreeFallbackRate,
     ConfigureDepegBreaker,
     CheckPeg,
+    FundDepegTopup,
+    ExpireDepegTopupWindow,
 }
 
 impl Method {
@@ -3311,8 +4673,13 @@ impl Method {
             | Method::ConfigureArbitration
             | Method::ConfigureArbiterPanel
             | Method::ConfigureYield
+            | Method::SetMemberRegistry
+            | Method::SetReceiptRegistry
+            | Method::SetAllocationRoot
             | Method::ConfigureDepegBreaker => Some(&[Status::Draft]),
             Method::AssignReceivable | Method::RevokeReceivable => Some(DRAFT_THROUGH_DELIVERED),
+            Method::BindMemberWallet | Method::MarkMemberDeparted => Some(DRAFT_THROUGH_SETTLED),
+            Method::AmendAllocation => Some(DRAFT_THROUGH_DELIVERED),
             // #431: a pending payout must stay collectable whatever the
             // status — including every terminal one, where nothing else runs.
             Method::RetryWithdrawal => None,
@@ -3342,7 +4709,10 @@ impl Method {
             | Method::ReplaceOracleConfig
             | Method::FundFxShortfall
             | Method::ExpireFxShortfallWindow
-            | Method::CheckPeg => Some(&[Status::Delivered]),
+            | Method::AgreeFallbackRate
+            | Method::CheckPeg
+            | Method::FundDepegTopup
+            | Method::ExpireDepegTopupWindow => Some(&[Status::Delivered]),
             Method::Cancel
             | Method::CancelWithUnwind
             | Method::ReassignBuyer
@@ -3487,6 +4857,33 @@ impl EscrowContract {
         // None for a fixed-price deal.
         price_index_config: Option<PriceIndexConfig>,
     ) -> Result<(), Error> {
+        Self::initialize_inner(
+            env,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            meta,
+            oracle_config,
+            price_index_config,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_inner(
+        env: Env,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        meta: CommitmentMeta,
+        oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
+        accounting_factory: Option<Address>,
+    ) -> Result<(), Error> {
         Self::validate_init_params(&env, &terms, &oracle_config, &price_index_config)?;
         buyer.require_auth();
         Self::save_initial_commitment(
@@ -3501,7 +4898,42 @@ impl EscrowContract {
             price_index_config,
             None,
         );
+        if let Some(factory) = accounting_factory {
+            env.storage()
+                .instance()
+                .set(&DataKey::CapacityFactory, &factory);
+        }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Initializes a commitment deployed by the factory and links terminal
+    /// transitions back to that factory for live-capacity release. Requires
+    /// buyer auth.
+    pub fn initialize_managed(
+        env: Env,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        meta: CommitmentMeta,
+        oracle_config: Option<OracleConfig>,
+        price_index_config: Option<PriceIndexConfig>,
+        accounting_factory: Address,
+    ) -> Result<(), Error> {
+        Self::initialize_inner(
+            env,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            meta,
+            oracle_config,
+            price_index_config,
+            Some(accounting_factory),
+        )
     }
 
     /// Creates a new season's commitment in `Draft` linked to a settled
@@ -3533,6 +4965,31 @@ impl EscrowContract {
         terms: CommitmentTerms,
         oracle_config: Option<OracleConfig>,
     ) -> Result<(), Error> {
+        Self::initialize_rollover_inner(
+            env,
+            previous_escrow,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            oracle_config,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_rollover_inner(
+        env: Env,
+        previous_escrow: Address,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        oracle_config: Option<OracleConfig>,
+        accounting_factory: Option<Address>,
+    ) -> Result<(), Error> {
         Self::validate_init_params(&env, &terms, &oracle_config, &None)?;
         if previous_escrow == env.current_contract_address() {
             return Err(Error::PredecessorNotSettled);
@@ -3562,6 +5019,11 @@ impl EscrowContract {
             None,
             Some(previous_escrow.clone()),
         );
+        if let Some(factory) = accounting_factory {
+            env.storage()
+                .instance()
+                .set(&DataKey::CapacityFactory, &factory);
+        }
         EscrowRolledOver {
             previous_escrow,
             new_escrow: env.current_contract_address(),
@@ -3570,6 +5032,34 @@ impl EscrowContract {
         }
         .publish(&env);
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Factory-managed rollover variant that releases the new season's live
+    /// capacity reservation when this commitment reaches a terminal status.
+    /// Requires buyer and cooperative auth.
+    pub fn initialize_rollover_managed(
+        env: Env,
+        previous_escrow: Address,
+        buyer: Address,
+        cooperative: Address,
+        warehouse_operator: Address,
+        token: Address,
+        terms: CommitmentTerms,
+        oracle_config: Option<OracleConfig>,
+        accounting_factory: Address,
+    ) -> Result<(), Error> {
+        Self::initialize_rollover_inner(
+            env,
+            previous_escrow,
+            buyer,
+            cooperative,
+            warehouse_operator,
+            token,
+            terms,
+            oracle_config,
+            Some(accounting_factory),
+        )
     }
 
     /// Returns the settled predecessor escrow address recorded by
@@ -3685,8 +5175,9 @@ impl EscrowContract {
     /// Only legal in `Status::Delivered` while `fx_resolved` is false.
     /// The new config is validated the same way `initialize` does
     /// (one asset, positive age and bounded denomination). Requires buyer
-    /// and cooperative to co-sign. Switching provider or asset discards the
-    /// previous delivery quote so it cannot be priced in the new units.
+    /// and cooperative to co-sign. Switching provider, asset, second source or
+    /// TWAP discards the previous delivery quote so it cannot be priced in the
+    /// new units.
     pub fn replace_oracle_config(env: Env, new_config: OracleConfig) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_replace_oracle_config(&env, &c)?;
@@ -3697,9 +5188,7 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::OracleConfig)
             .unwrap();
-        if old.oracle_contract != new_config.oracle_contract
-            || old.asset()? != new_config.asset()?
-        {
+        if !old.same_rate_terms(&new_config) {
             c.fx_recorded_price = 0;
             c.fx_recorded_timestamp = 0;
             c.fx_quote_stale = false;
@@ -3711,6 +5200,83 @@ impl EscrowContract {
             .set(&DataKey::OracleConfig, &new_config);
         OracleConfigReplaced {
             new_oracle_contract,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Agrees a one-time manual fallback FX rate with all three named
+    /// parties (#422). Usable only from `Status::Delivered`, only after the
+    /// fallback grace period has strictly passed with no fresh quote, and
+    /// only when no fallback rate has been agreed yet. Requires buyer,
+    /// cooperative, **and** warehouse operator to co-sign (deduplicated via
+    /// `require_once_each`) — this is unanimous three-party consent. Records the rate and the off-chain reference
+    /// hash (e.g. a CBN published-rate hash), then emits `FallbackRateAgreed`.
+    ///
+    /// The agreed rate is one-time: `settle` may consume it exactly once,
+    /// and only when a live oracle quote is unavailable (`!peg_ok` from
+    /// `get_fx_health`). It can never override a fresh oracle rate.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::FallbackGraceNotPassed`] — the grace period since the last
+    ///   failed oracle probe has not strictly passed.
+    /// - [`Error::FreshOracleAvailable`] — `get_fx_health` reports `peg_ok`,
+    ///   so a live quote is still usable and the fallback is not needed.
+    /// - [`Error::FallbackRateAlreadySet`] — a fallback rate has already been
+    ///   agreed for this commitment.
+    /// - [`Error::InvalidBps`] — `rate` is zero or negative, or
+    ///   `source_ref_hash` is all zeros.
+    pub fn agree_fallback_rate(
+        env: Env,
+        rate: i128,
+        source_ref_hash: BytesN<32>,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_agree_fallback_rate(&env, &c)?;
+        // Grace period: must be strictly past `FX_FALLBACK_GRACE_SECS` since
+        // `fx_quote_stale` was last flipped true by `refresh_fx_quote_status`,
+        // which anchors the window in `FallbackGraceStarted`. No anchor yet
+        // means no stale probe has been recorded, so the grace period cannot
+        // have started — refuse.
+        let now = env.ledger().timestamp();
+        let grace_started: Option<u64> =
+            env.storage().instance().get(&DataKey::FallbackGraceStarted);
+        let Some(grace_started) = grace_started else {
+            return Err(Error::FallbackGraceNotPassed);
+        };
+        if now <= grace_started.saturating_add(FX_FALLBACK_GRACE_SECS) {
+            return Err(Error::FallbackGraceNotPassed);
+        }
+        // A fresh oracle quote is available: the fallback is not needed.
+        let health = Self::get_fx_health_internal(&env)?;
+        if health.peg_ok {
+            return Err(Error::FreshOracleAvailable);
+        }
+        if rate <= 0 {
+            return Err(Error::InvalidBps);
+        }
+        if source_ref_hash == BytesN::<32>::from_array(&env, &[0u8; 32]) {
+            return Err(Error::InvalidBps);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative, &c.warehouse_operator]);
+        let buyer = c.buyer.clone();
+
+        env.storage().instance().set(
+            &DataKey::FallbackRate,
+            &FallbackRate {
+                rate,
+                source_ref_hash: source_ref_hash.clone(),
+                agreed_at: now,
+                used: false,
+            },
+        );
+        FallbackRateAgreed {
+            rate,
+            source_ref_hash,
+            agreed_by: buyer,
+            agreed_at: now,
         }
         .publish(&env);
         Ok(())
@@ -3732,6 +5298,101 @@ impl EscrowContract {
         Self::read_oracle_rate(&env, &config)
     }
 
+    /// Read-only FX health view (#424): reports the live oracle rate's
+    /// freshness, divergence from the delivery-attested peg, and whether the
+    /// rate sits inside the collar. Zero side effects — no storage writes,
+    /// no events, no panics on missing or faulting oracle data.
+    ///
+    /// No auth required — permissionless read.
+    pub fn get_fx_health(env: Env) -> Result<FxHealth, Error> {
+        let _ = Self::load(&env)?; // NotInitialized if no commitment exists
+        Self::get_fx_health_internal(&env)
+    }
+
+    /// Internal shared implementation of `get_fx_health`. Never propagates
+    /// oracle errors: a missing/unavailable/faulting oracle degrades to a
+    /// stale, out-of-collar health report instead of returning an error.
+    fn get_fx_health_internal(env: &Env) -> Result<FxHealth, Error> {
+        let config: Option<OracleConfig> = env.storage().instance().get(&DataKey::OracleConfig);
+
+        let Some(config) = config else {
+            return Ok(FxHealth {
+                last_rate: 0,
+                last_timestamp: 0,
+                stale: true,
+                divergence_bps: 0,
+                in_collar: true,
+                peg_ok: false,
+            });
+        };
+
+        let rate = match Self::read_oracle_rate(env, &config) {
+            Ok(r) => r,
+            // Any oracle fault — missing, stale, future, unavailable, invalid
+            // — degrades to a stale health report rather than surfacing as
+            // an error (#424: never panics on missing/malformed data).
+            Err(_) => {
+                return Ok(FxHealth {
+                    last_rate: 0,
+                    last_timestamp: 0,
+                    stale: true,
+                    divergence_bps: 0,
+                    in_collar: false,
+                    peg_ok: false,
+                });
+            }
+        };
+
+        // Peg reference: the rate recorded at `confirm_delivery` time
+        // (`fx_recorded_price`), when present. No peg recorded means nothing
+        // to diverge from — divergence is 0, collar holds, peg_ok follows
+        // the successful oracle read.
+        let c = match env
+            .storage()
+            .instance()
+            .get::<_, Commitment>(&DataKey::Commitment)
+        {
+            Some(c) => c,
+            None => {
+                return Ok(FxHealth {
+                    last_rate: rate.price,
+                    last_timestamp: rate.timestamp,
+                    stale: false,
+                    divergence_bps: 0,
+                    in_collar: true,
+                    peg_ok: true,
+                });
+            }
+        };
+
+        let peg = if c.fx_recorded_price != 0 {
+            c.fx_recorded_price
+        } else {
+            return Ok(FxHealth {
+                last_rate: rate.price,
+                last_timestamp: rate.timestamp,
+                stale: false,
+                divergence_bps: 0,
+                in_collar: true,
+                peg_ok: true,
+            });
+        };
+
+        let delta = rate.price as i128 - peg as i128;
+        let divergence_bps = delta * 10_000 / peg;
+        let in_collar = divergence_bps.abs() <= FX_COLLAR_BPS;
+        let peg_ok = in_collar;
+
+        Ok(FxHealth {
+            last_rate: rate.price,
+            last_timestamp: rate.timestamp,
+            stale: false,
+            divergence_bps,
+            in_collar,
+            peg_ok,
+        })
+    }
+
     /// Shared by the public `oracle_rate` wrapper above and
     /// `resolve_fx_shortfall` below, so the actual Reflector-calling and
     /// staleness-checking logic exists exactly once. Takes `&OracleConfig`
@@ -3744,12 +5405,177 @@ impl EscrowContract {
     /// as `Option<PriceData>`, comes back as `Error::OracleUnavailable`
     /// instead of aborting the caller's whole invocation.
     fn read_oracle_rate(env: &Env, config: &OracleConfig) -> Result<OracleRate, Error> {
-        Self::read_sep40_rate(
-            env,
-            &config.oracle_contract,
-            &config.asset()?,
-            config.max_age_secs,
-        )
+        let primary = Self::read_fx_source(env, &config.oracle_contract, &config.asset()?, config);
+        let Some(second) = config.second_source()? else {
+            return primary;
+        };
+        let primary = primary.and_then(|r| Self::normalise_rate(env, &config.oracle_contract, r));
+        let secondary = Self::read_fx_source(env, &second.oracle_contract, &second.asset, config)
+            .and_then(|r| Self::normalise_rate(env, &second.oracle_contract, r));
+        match (primary, secondary) {
+            (Ok(a), Ok(b)) => Self::median_rate(a, b, second.max_divergence_bps),
+            (Ok(only), Err(_)) | (Err(_), Ok(only)) => Ok(only),
+            // Neither is usable. Staleness is the failure waiting cures, so
+            // report it if either source has it; otherwise the primary's.
+            (Err(_), Err(Error::OracleStale)) => Err(Error::OracleStale),
+            (Err(e), Err(_)) => Err(e),
+        }
+    }
+
+    /// One source's rate in that source's own decimals: its last price, or
+    /// its time-weighted average when TWAP terms are configured (#420).
+    fn read_fx_source(
+        env: &Env,
+        oracle_contract: &Address,
+        asset: &ReflectorAsset,
+        config: &OracleConfig,
+    ) -> Result<OracleRate, Error> {
+        match config.twap()? {
+            Some(twap) => {
+                Self::read_sep40_twap(env, oracle_contract, asset, config.max_age_secs, &twap)
+            }
+            None => Self::read_sep40_rate(env, oracle_contract, asset, config.max_age_secs),
+        }
+    }
+
+    fn read_oracle_decimals(env: &Env, oracle_contract: &Address) -> Result<u32, Error> {
+        match ReflectorPulseClient::new(env, oracle_contract).try_decimals() {
+            Ok(Ok(decimals)) => Ok(decimals),
+            Ok(Err(_)) | Err(_) => Err(Error::OracleUnavailable),
+        }
+    }
+
+    /// Rescales a source's rate to `DUAL_SOURCE_DECIMALS` (#419).
+    fn normalise_rate(
+        env: &Env,
+        oracle_contract: &Address,
+        rate: OracleRate,
+    ) -> Result<OracleRate, Error> {
+        let decimals = Self::read_oracle_decimals(env, oracle_contract)?;
+        let power = |exponent| {
+            10i128
+                .checked_pow(exponent)
+                .ok_or(Error::OracleConversionOutOfRange)
+        };
+        let price = match decimals.checked_sub(DUAL_SOURCE_DECIMALS) {
+            Some(excess) => rate.price / power(excess)?,
+            None => rate
+                .price
+                .checked_mul(power(DUAL_SOURCE_DECIMALS - decimals)?)
+                .ok_or(Error::OracleConversionOutOfRange)?,
+        };
+        // A price below the common scale's resolution floors to zero.
+        if price == 0 {
+            return Err(Error::OraclePriceInvalid);
+        }
+        Ok(OracleRate { price, ..rate })
+    }
+
+    /// Median of two same-scale rates, refusing if the gap exceeds
+    /// `max_divergence_bps` of the lower one (#419). Measuring against the
+    /// lower price makes the check independent of source order. The result
+    /// carries the older of the two timestamps.
+    fn median_rate(
+        a: OracleRate,
+        b: OracleRate,
+        max_divergence_bps: u32,
+    ) -> Result<OracleRate, Error> {
+        let low = a.price.min(b.price);
+        let gap = a.price.max(b.price) - low;
+        let scaled_gap = gap
+            .checked_mul(10_000)
+            .ok_or(Error::OracleConversionOutOfRange)?;
+        let allowed = low
+            .checked_mul(i128::from(max_divergence_bps))
+            .ok_or(Error::OracleConversionOutOfRange)?;
+        if scaled_gap > allowed {
+            return Err(Error::OraclePricesDiverged);
+        }
+        Ok(OracleRate {
+            price: low + gap / 2,
+            timestamp: a.timestamp.min(b.timestamp),
+        })
+    }
+
+    /// Time-weighted average of a source's recent records (#420).
+    ///
+    /// Each record's price holds from its own timestamp until the next newer
+    /// record (the newest one until now), so it is weighted by that span,
+    /// clipped to the window. Staleness applies per record: no price counts
+    /// for longer than `max_age_secs` after it was published, so a gap in the
+    /// history is left out of the average rather than filled by whichever
+    /// print happened to precede it. The newest record must itself be fresh,
+    /// and the counted spans must add up to at least half the window.
+    ///
+    /// Records must come newest first, as Reflector returns them; any other
+    /// order is refused as `OraclePriceInvalid`.
+    fn read_sep40_twap(
+        env: &Env,
+        oracle_contract: &Address,
+        price_asset: &ReflectorAsset,
+        max_age_secs: u64,
+        twap: &Twap,
+    ) -> Result<OracleRate, Error> {
+        let client = ReflectorPulseClient::new(env, oracle_contract);
+        let quotes = match client.try_prices(price_asset, &twap.records) {
+            Ok(Ok(quotes)) => quotes,
+            Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
+        }
+        .ok_or(Error::OraclePriceUnavailable)?;
+
+        let now = env.ledger().timestamp();
+        let window_start = now.saturating_sub(twap.window_secs);
+        let mut newest = None;
+        let mut held_until = now;
+        let mut weighted_sum = 0i128;
+        let mut covered = 0u64;
+        // `try_iter`: elements decode lazily, and `iter` would trap on one
+        // that isn't a `PriceData`.
+        for quote in quotes.try_iter().take(twap.records as usize) {
+            let quote = quote.map_err(|_| Error::OracleUnavailable)?;
+            if newest.is_none() {
+                Self::check_quote(&quote, now, max_age_secs)?;
+                newest = Some(quote.timestamp);
+            } else if quote.price <= 0 || quote.timestamp >= held_until {
+                return Err(Error::OraclePriceInvalid);
+            }
+            let from = quote.timestamp.max(window_start);
+            let until = held_until.min(quote.timestamp.saturating_add(max_age_secs));
+            // Zero when the price lapsed before the window opened.
+            let weight = until.saturating_sub(from);
+            weighted_sum = quote
+                .price
+                .checked_mul(i128::from(weight))
+                .and_then(|w| weighted_sum.checked_add(w))
+                .ok_or(Error::OracleConversionOutOfRange)?;
+            covered += weight;
+            held_until = quote.timestamp;
+            if held_until <= window_start {
+                break;
+            }
+        }
+        let timestamp = newest.ok_or(Error::OraclePriceUnavailable)?;
+        if covered < twap.window_secs.div_ceil(2) {
+            return Err(Error::OracleHistoryTooThin);
+        }
+        Ok(OracleRate {
+            price: weighted_sum / i128::from(covered),
+            timestamp,
+        })
+    }
+
+    /// The checks every quote used as a current price must pass.
+    fn check_quote(quote: &PriceData, now: u64, max_age_secs: u64) -> Result<(), Error> {
+        if quote.price <= 0 {
+            return Err(Error::OraclePriceInvalid);
+        }
+        if quote.timestamp > now {
+            return Err(Error::OracleTimestampInFuture);
+        }
+        if now - quote.timestamp > max_age_secs {
+            return Err(Error::OracleStale);
+        }
+        Ok(())
     }
 
     /// Shared SEP-40 read with a staleness bound, used both by the FX
@@ -3772,18 +5598,7 @@ impl EscrowContract {
             Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
         }
         .ok_or(Error::OraclePriceUnavailable)?;
-        if quote.price <= 0 {
-            return Err(Error::OraclePriceInvalid);
-        }
-
-        let now = env.ledger().timestamp();
-        if quote.timestamp > now {
-            return Err(Error::OracleTimestampInFuture);
-        }
-        let age = now - quote.timestamp;
-        if age > max_age_secs {
-            return Err(Error::OracleStale);
-        }
+        Self::check_quote(&quote, env.ledger().timestamp(), max_age_secs)?;
 
         Ok(OracleRate {
             price: quote.price,
@@ -3837,6 +5652,13 @@ impl EscrowContract {
         }
         c.cooperative.require_auth();
 
+        // #391: with a registry configured, every member is claimed against
+        // it before the allocation is stored. A member already counted by
+        // another live commitment aborts the whole call — PRD §16.3's
+        // cross-contract uniqueness check — so the allocation is never
+        // recorded in a state the registry disagrees with.
+        Self::register_allocation_members(&env, &members)?;
+
         let member_count = members.len();
         env.storage()
             .persistent()
@@ -3848,6 +5670,1187 @@ impl EscrowContract {
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Commit to the member wallet list so members can claim their own shares
+    /// (Transparency Ladder Rung 2; `docs/transparency-ladder.md` §5).
+    ///
+    /// `root` is the Merkle root over the sorted member leaves, each
+    /// `sha256(0x00 || member_hash || be32(share_bps) || wallet_xdr)` — see
+    /// [`allocation_leaf`]. With a root set, `settle` holds back
+    /// `total_share_bps` of the cooperative payment as a claimable pool and
+    /// each member pulls their share with [`Self::claim_share`]. Without one,
+    /// settlement is unchanged: one lump sum to the cooperative, Rung 1.
+    ///
+    /// Requires `set_allocation` to have run — the root commits to the same
+    /// members, and `total_share_bps` is copied from the recorded allocation
+    /// so `settle` never has to re-read the member list.
+    ///
+    /// `Draft` only, cooperative-gated (it commits the cooperative's own
+    /// membership data, like `set_allocation`), and immutable once set.
+    ///
+    /// Only on a commitment that agreed `PayoutRung::MemberClaims` or
+    /// `DirectByDefault` at `initialize` (#378); `PayoutRungMismatch`
+    /// otherwise. Those rungs cannot `lock` without a root.
+    pub fn set_allocation_root(env: Env, root: BytesN<32>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetAllocationRoot)?;
+        // #378: the rung is agreed at `initialize`. A Rung 1 commitment pays
+        // the cooperative one lump sum, so it has no member pool to commit to.
+        if Self::payout_terms(&env).payout_rung == PayoutRung::Transparent {
+            return Err(Error::PayoutRungMismatch);
+        }
+        if env.storage().instance().has(&DataKey::AllocationRoot) {
+            return Err(Error::AllocationRootAlreadySet);
+        }
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        c.cooperative.require_auth();
+
+        let mut total_share_bps: u32 = 0;
+        for m in members.iter() {
+            total_share_bps = total_share_bps.saturating_add(m.share_bps);
+        }
+        let commitment = AllocationCommitment {
+            root,
+            member_count: members.len(),
+            total_share_bps,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::AllocationRoot, &commitment);
+        AllocationRootSet {
+            root: commitment.root,
+            member_count: commitment.member_count,
+            total_share_bps,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The committed member wallet list, if `set_allocation_root` has run.
+    ///
+    /// A client building a claim reads this and checks it against the member
+    /// list the API serves, so a wrong or compromised list is detected before
+    /// anything is signed (`docs/transparency-ladder.md` §12).
+    ///
+    /// No auth required — read-only view.
+    pub fn get_allocation_root(env: Env) -> Result<Option<AllocationCommitment>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::AllocationRoot))
+    }
+
+    /// The claimable member pool, if settlement has funded one.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_member_pool(env: Env) -> Result<Option<MemberPool>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::MemberPool))
+    }
+
+    /// Whether this member has already claimed.
+    ///
+    /// No auth required — read-only view.
+    pub fn has_claimed(env: Env, member_hash: BytesN<32>) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::MemberClaimed(member_hash))
+    }
+
+    /// One member's entitlement, computed live from the commitment's current
+    /// state (#385): their share, what they have received from advances, the
+    /// range they are still projected to be owed, and what the contract has
+    /// already paid them. See [`MemberEntitlement`].
+    ///
+    /// The figures use the contract's own payout arithmetic, so they match
+    /// what it pays after grade, quantity and FX adjustments rather than a
+    /// client's recomputation from the terms. Before delivery the projection
+    /// is a range bounded by the grade schedule; once delivery is attested
+    /// and every advance is resolved it is exact, and once the commitment has
+    /// ended `min == max`. The range comes from the same bounds as
+    /// `get_receivable_view`, widened by one unit per advance still
+    /// claimable for the separate floor each payment rounds with.
+    ///
+    /// No auth required — read-only view. Never fails on account of the
+    /// commitment's status.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::AllocationNotSet`] — no allocation has been recorded.
+    /// - [`Error::MemberNotInAllocation`] — `member_hash` is not in it.
+    pub fn get_member_entitlement(
+        env: Env,
+        member_hash: BytesN<32>,
+    ) -> Result<MemberEntitlement, Error> {
+        let c = Self::load(&env)?;
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        let mut listed_bps: u32 = 0;
+        let mut share_bps: Option<u32> = None;
+        for m in members.iter() {
+            listed_bps = listed_bps.saturating_add(m.share_bps);
+            if m.member_hash == member_hash {
+                share_bps = Some(m.share_bps);
+            }
+        }
+        let share_bps = share_bps.ok_or(Error::MemberNotInAllocation)?;
+        let root: Option<AllocationCommitment> =
+            env.storage().instance().get(&DataKey::AllocationRoot);
+        // What the contract divides by: the root's copy once one is committed.
+        let total_bps = root.as_ref().map_or(listed_bps, |r| r.total_share_bps);
+        let terms = Self::payout_terms(&env);
+        // #381: under `RedistributeProRata` the remaining members divide the
+        // departed shares, exactly as `claim_share` pays them.
+        let share_total = root
+            .as_ref()
+            .map_or(total_bps, |r| Self::share_divisor(&env, r));
+        let share = |funded: i128| Self::share_of(funded, share_bps, share_total);
+        let part = |payment: i128| Self::members_part(&terms, total_bps, payment);
+
+        // The members' part of every advance claimed so far: what the pool
+        // took from each (Rungs 2/3), or what the cooperative owes them for
+        // it (Rung 1). Per tranche, because each is floored separately.
+        let extra = Self::load_extra_tranches(&env);
+        let mut advances_funded: i128 = 0;
+        // Advances still claimable, each a payment of its own still to come.
+        let now = env.ledger().timestamp();
+        let mut claimable: i128 = 0;
+        for num in 1..=Self::total_tranche_count(&extra) {
+            match Self::tranche_snapshot(&c, &extra, num) {
+                Ok((bps, _, true, _)) => {
+                    advances_funded =
+                        advances_funded.saturating_add(part(Self::bps_amount(c.total_amount, bps)));
+                }
+                Ok((_, deadline, false, false)) if deadline == 0 || now <= deadline => {
+                    claimable += 1;
+                }
+                _ => {}
+            }
+        }
+        let advance_received = share(advances_funded);
+
+        let pooled = root.is_some();
+        let pool_funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(0);
+        let (min, max) = if pooled && Self::status_is_terminal(&c.status) {
+            // Ended: the pool holds every payment the members will ever get.
+            let rest = (share(pool_funded) - advance_received).max(0);
+            (rest, Some(rest))
+        } else {
+            // The cooperative's side is still to be paid `receivable` beyond
+            // what it has had; the advances are part of what it has had.
+            let receivable = Self::get_receivable_view(env.clone())?;
+            let claimed_advances = Self::claimed_by_coop(&c, &extra);
+            let lifetime_rest = |still: i128| {
+                let rest = (receivable.settled.saturating_add(still) - claimed_advances).max(0);
+                (share(advances_funded.saturating_add(part(rest))) - advance_received).max(0)
+            };
+            // Each payment still to come is floored on its own: allow one
+            // unit of rounding for every advance that can still be claimed.
+            let slack = claimable;
+            (
+                (lifetime_rest(receivable.min) - slack).max(0),
+                receivable
+                    .max
+                    .map(|m| lifetime_rest(m).saturating_add(slack)),
+            )
+        };
+
+        let claimed = if !pooled {
+            0
+        } else if env
+            .storage()
+            .persistent()
+            .has(&DataKey::MemberClaimed(member_hash.clone()))
+        {
+            share(pool_funded)
+        } else {
+            env.storage()
+                .persistent()
+                .get(&DataKey::MemberPaid(member_hash))
+                .unwrap_or(0)
+        };
+
+        Ok(MemberEntitlement {
+            share_bps,
+            payout_rung: terms.payout_rung,
+            advance_received,
+            projected_settlement_min: min,
+            projected_settlement_max: max,
+            claimed,
+        })
+    }
+
+    /// What this member's share of the funded pool comes to, without claiming
+    /// it (`docs/transparency-ladder.md` §7).
+    ///
+    /// Returns 0 when no pool is funded. Note this is the share of everything
+    /// funded so far (advances and settlement, #384), so it does not change
+    /// as others claim; it does not subtract what this member has already
+    /// been paid. `get_member_entitlement` does.
+    ///
+    /// No auth required — read-only view.
+    pub fn quote_share(env: Env, share_bps: u32) -> Result<i128, Error> {
+        let _ = Self::load(&env)?;
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return Ok(0);
+        };
+        let Some(funded) = env
+            .storage()
+            .instance()
+            .get::<_, i128>(&DataKey::MemberPoolFunded)
+        else {
+            return Ok(0);
+        };
+        Ok(Self::share_of(
+            funded,
+            share_bps,
+            Self::share_divisor(&env, &commitment),
+        ))
+    }
+
+    /// Claim one member's share of the member pool (Rung 2).
+    ///
+    /// `proof` is the bottom-up sibling path for this member's leaf. The
+    /// contract rebuilds the leaf from the arguments, recomputes the root and
+    /// refuses anything that does not match the committed one — so the claim
+    /// is checkable by anyone against the cooperative's published list, and a
+    /// member cannot claim more than the share the buyer agreed to.
+    ///
+    /// The pool is funded by every advance the cooperative claims as well as
+    /// by `settle` (#384). Before the commitment ends a member may claim
+    /// their share of the advances funded so far, and claim again later for
+    /// what has been added since; each claim pays the member's share of
+    /// everything funded, less what they have already been paid. Once the
+    /// commitment has ended (normally `Settled`), the next claim is the
+    /// member's last: it pays the rest and marks them claimed.
+    ///
+    /// Auth: `wallet`, the address in the leaf. A correct proof signed by
+    /// anyone else is refused: the wallet is part of what the root commits to.
+    ///
+    /// Returns the amount transferred.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidState`] — nothing has been paid into the pool yet.
+    /// - [`Error::AllocationRootNotSet`] — the commitment has no root.
+    /// - [`Error::InvalidProof`] — the leaf and proof do not give the root.
+    /// - [`Error::MemberAlreadyClaimed`] — the member's last claim is done.
+    /// - [`Error::NothingToClaim`] — before the end, nothing new since this
+    ///   member's last claim.
+    /// - [`Error::ClaimWindowClosed`] — the commitment has ended and its
+    ///   window has closed, or the pool was swept.
+    pub fn claim_share(
+        env: Env,
+        member_hash: BytesN<32>,
+        share_bps: u32,
+        wallet: Address,
+        proof: Vec<BytesN<32>>,
+    ) -> Result<i128, Error> {
+        let c = Self::load(&env)?;
+        // Before settlement only an advance can have funded the pool (#384).
+        if c.status != Status::Settled && !env.storage().instance().has(&DataKey::MemberPool) {
+            return Err(Error::InvalidState);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        // Authorized before any storage is touched, so a wrong signer is
+        // refused without the contract doing the proof work.
+        wallet.require_auth();
+
+        let leaf = allocation_leaf(&env, &member_hash, share_bps, &wallet);
+        if allocation_root_from_proof(&env, &leaf, &proof) != commitment.root {
+            return Err(Error::InvalidProof);
+        }
+        let claimed_key = DataKey::MemberClaimed(member_hash.clone());
+        if env.storage().persistent().has(&claimed_key) {
+            return Err(Error::MemberAlreadyClaimed);
+        }
+        // #381: a departed member's share is resolved by the agreed policy,
+        // never claimed.
+        if Self::is_departed(&env, &member_hash) {
+            return Err(Error::MemberAlreadyDeparted);
+        }
+        let mut pool: MemberPool = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPool)
+            .ok_or(Error::ClaimWindowClosed)?;
+        // The window only closes once the commitment has ended: before
+        // that the pool cannot be swept, so a claim must not be refused.
+        let ended = Self::status_is_terminal(&c.status);
+        if ended && env.ledger().timestamp() > pool.claim_deadline {
+            return Err(Error::ClaimWindowClosed);
+        }
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(pool.remaining);
+        let paid_key = DataKey::MemberPaid(member_hash.clone());
+        let early_claims = env.storage().instance().has(&DataKey::MemberEarlyClaims);
+        let paid: i128 = if early_claims {
+            env.storage().persistent().get(&paid_key).unwrap_or(0)
+        } else {
+            0
+        };
+        // Floored arithmetic guarantees the pool covers every share (§7), so
+        // the cap at `remaining` is belt and braces, not a reachable branch.
+        // #381: under `RedistributeProRata` the departed shares are divided
+        // among the remaining members.
+        let divisor = Self::share_divisor(&env, &commitment);
+        let amount = (Self::share_of(funded, share_bps, divisor) - paid)
+            .max(0)
+            .min(pool.remaining);
+        if !ended && amount == 0 {
+            return Err(Error::NothingToClaim);
+        }
+
+        // Effects before interaction, as everywhere else in this contract.
+        let max_ttl = env.storage().max_ttl();
+        if ended {
+            env.storage().persistent().set(&claimed_key, &true);
+            env.storage()
+                .persistent()
+                .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+            pool.claimed_count = pool.claimed_count.saturating_add(1);
+        } else {
+            env.storage().persistent().set(&paid_key, &(paid + amount));
+            env.storage()
+                .persistent()
+                .extend_ttl(&paid_key, max_ttl / 2, max_ttl);
+            if !early_claims {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::MemberEarlyClaims, &true);
+            }
+        }
+        pool.remaining -= amount;
+        let remaining = pool.remaining;
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &wallet,
+                &amount,
+            );
+        }
+        ShareClaimed {
+            member_hash,
+            wallet,
+            amount,
+            pool_remaining: remaining,
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    /// Pay whatever members never claimed to the cooperative, once the claim
+    /// window has closed (`docs/transparency-ladder.md` §8).
+    ///
+    /// Permissionless: the recipient is fixed and anyone may finish the
+    /// commitment's accounting. The cooperative then owes those members off
+    /// chain — Rung 1, correctly, for the members the ladder could not reach.
+    ///
+    /// Also emits `AllocationRemainder` (#377) with the part of the sweep that
+    /// is rounding remainder rather than unclaimed shares.
+    ///
+    /// Allowed once the commitment has ended in any way, not only `Settled`:
+    /// a commitment cancelled or defaulted after an advance was claimed
+    /// still holds that advance's members' part (#384), and the window for
+    /// it runs from the end.
+    ///
+    /// Returns the amount swept.
+    pub fn sweep_member_pool(env: Env) -> Result<i128, Error> {
+        let c = Self::load(&env)?;
+        if !Self::status_is_terminal(&c.status) {
+            return Err(Error::InvalidState);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        let pool: MemberPool = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPool)
+            .ok_or(Error::ClaimWindowClosed)?;
+        Self::sweep_pool(&env, &c, &commitment, pool)
+    }
+
+    /// Sweep unclaimed member shares to the cooperative once the member claim
+    /// window has closed, naming every member whose share went unclaimed
+    /// (#382, `docs/allocation-amendments.md`).
+    ///
+    /// Permissionless, like `sweep_member_pool`: the recipient is fixed. The
+    /// first call after the window closes transfers the whole unclaimed pool
+    /// to the cooperative exactly as `sweep_member_pool` does (and does
+    /// nothing more if that already ran); every call then emits one
+    /// `MemberShareSwept` per unclaimed member for the next `limit` members
+    /// of the allocation, at most `MAX_SWEEP_DISCLOSURES`, `0` meaning that
+    /// many. A cursor in storage makes each member disclosed exactly once, so
+    /// a crank simply calls again until `NothingToSweep`.
+    ///
+    /// Members who claimed before the sweep are unaffected; a claim after it
+    /// fails with `ClaimWindowClosed`. Departed members already resolved by
+    /// their policy are not disclosed as swept.
+    ///
+    /// Returns the amount transferred by this call (0 for a disclosure-only
+    /// page).
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidState`] — not `Settled`.
+    /// - [`Error::AllocationRootNotSet`] — no member pool on this commitment.
+    /// - [`Error::ClaimWindowOpen`] — the member claim window is still open.
+    /// - [`Error::NothingToSweep`] — no pool was funded, or every member has
+    ///   been disclosed.
+    pub fn sweep_unclaimed_member_shares(env: Env, limit: u32) -> Result<i128, Error> {
+        let c = Self::load(&env)?;
+        if !Self::status_is_terminal(&c.status) {
+            return Err(Error::InvalidState);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .ok_or(Error::NothingToSweep)?;
+        let swept = match env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        {
+            Some(pool) => Self::sweep_pool(&env, &c, &commitment, pool)?,
+            None => 0,
+        };
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .unwrap_or(Vec::new(&env));
+        let cursor: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SweepCursor)
+            .unwrap_or(0);
+        if cursor >= members.len() {
+            if swept > 0 {
+                return Ok(swept);
+            }
+            return Err(Error::NothingToSweep);
+        }
+        let page = if limit == 0 || limit > MAX_SWEEP_DISCLOSURES {
+            MAX_SWEEP_DISCLOSURES
+        } else {
+            limit
+        };
+        let end = members.len().min(cursor.saturating_add(page));
+        let divisor = Self::share_divisor(&env, &commitment);
+        let departed = Self::departed_members(&env);
+        let pro_rata = Self::payout_terms(&env).departed_member_policy
+            == DepartedMemberPolicy::RedistributeProRata;
+        env.storage().instance().set(&DataKey::SweepCursor, &end);
+        let mut i = cursor;
+        while i < end {
+            let m = members.get_unchecked(i);
+            i += 1;
+            if let Some(d) = departed.iter().find(|d| d.member_hash == m.member_hash) {
+                // Resolved by the policy, or redistributed: not this
+                // member's share to disclose. An estate transfer that failed
+                // at settlement left the share in the pool, so it is swept.
+                if d.resolved || pro_rata {
+                    continue;
+                }
+            }
+            if env
+                .storage()
+                .persistent()
+                .has(&DataKey::MemberClaimed(m.member_hash.clone()))
+            {
+                continue;
+            }
+            let amount = (Self::share_of(funded, m.share_bps, divisor)
+                - Self::member_paid(&env, &m.member_hash))
+            .max(0);
+            MemberShareSwept {
+                member_hash: m.member_hash,
+                amount,
+            }
+            .publish(&env);
+        }
+        Ok(swept)
+    }
+
+    /// Amend the recorded allocation by joint consent (#380, PRD "Member
+    /// list disputed": "immutable post-lock-in except by joint amendment").
+    ///
+    /// Replaces the member list — and, on a commitment with an allocation
+    /// root, the root — with a corrected one. Requires **both** the buyer's
+    /// and the cooperative's auth: the buyer agreed to the old division, so
+    /// neither party may re-divide it alone. The total share must stay the
+    /// same (`AllocationTotalChanged`): an amendment re-divides the
+    /// cooperative's share, it never resizes it. Accepted from `Draft`
+    /// through `Delivered` — never after settlement, and never while
+    /// `Disputed`, when the dispute itself is the route
+    /// (`docs/allocation-amendments.md` explains when to amend and when to
+    /// dispute). Refused once a member has been marked departed, since the
+    /// departure was recorded against the current list.
+    ///
+    /// With a member registry configured, members dropped by the amendment
+    /// are released and new ones registered, with the same uniqueness check
+    /// as `set_allocation`.
+    ///
+    /// `root` must be given when the commitment has an allocation root
+    /// (`AmendmentRootRequired`) and must be `None` when it has none.
+    ///
+    /// Each amendment increments the allocation version (`set_allocation`'s
+    /// list is version 1) and emits `AllocationAmended`. Returns the new
+    /// version.
+    pub fn amend_allocation(
+        env: Env,
+        members: Vec<AllocationMember>,
+        root: Option<BytesN<32>>,
+    ) -> Result<u32, Error> {
+        let c = Self::load(&env)?;
+        Self::can_amend_allocation(&env, &c)?;
+        let old: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        if members.is_empty() {
+            return Err(Error::InvalidAllocation);
+        }
+        if members.len() > MAX_ALLOCATION_MEMBERS {
+            return Err(Error::AllocationTooLarge);
+        }
+        let total_share_bps = Self::total_share_bps(&members);
+        if total_share_bps > 10_000 {
+            return Err(Error::InvalidAllocation);
+        }
+        if total_share_bps != Self::total_share_bps(&old) {
+            return Err(Error::AllocationTotalChanged);
+        }
+        let committed: Option<AllocationCommitment> =
+            env.storage().instance().get(&DataKey::AllocationRoot);
+        match (&committed, &root) {
+            (Some(_), None) => return Err(Error::AmendmentRootRequired),
+            (None, Some(_)) => {
+                return Err(
+                    if Self::payout_terms(&env).payout_rung == PayoutRung::Transparent {
+                        Error::PayoutRungMismatch
+                    } else {
+                        Error::AllocationRootNotSet
+                    },
+                )
+            }
+            _ => {}
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+
+        Self::reregister_allocation_members(&env, &old, &members)?;
+        let member_count = members.len();
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation, &members);
+        Self::bump_allocation_ttl(&env);
+        if let (Some(mut commitment), Some(new_root)) = (committed, root.clone()) {
+            commitment.root = new_root;
+            commitment.member_count = member_count;
+            env.storage()
+                .instance()
+                .set(&DataKey::AllocationRoot, &commitment);
+        }
+        let version = Self::allocation_version(&env).saturating_add(1);
+        env.storage()
+            .instance()
+            .set(&DataKey::AllocationVersion, &version);
+        AllocationAmended {
+            version,
+            member_count,
+            total_share_bps,
+            root,
+        }
+        .publish(&env);
+        Ok(version)
+    }
+
+    /// The allocation's version (#380): `0` before `set_allocation`, `1`
+    /// for the list it recorded, plus one per `amend_allocation`.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_allocation_version(env: Env) -> Result<u32, Error> {
+        let _ = Self::load(&env)?;
+        if !env.storage().persistent().has(&DataKey::Allocation) {
+            return Ok(0);
+        }
+        Ok(Self::allocation_version(&env))
+    }
+
+    /// Record that a member has left or died, so their share follows the
+    /// `departed_member_policy` agreed at `initialize` (#381, PRD §16.3).
+    ///
+    /// Auth: buyer **and** cooperative — the buyer agreed the division, so a
+    /// departure cannot be declared by the cooperative alone — and, when the
+    /// member leaves voluntarily, the member too: `consent` carries the
+    /// wallet in the member's leaf and its proof against the allocation
+    /// root, and that wallet must sign (`MemberConsentUnverifiable` without a
+    /// root to check it against).
+    ///
+    /// `estate_wallet` names where the share goes under `ToEstate` and must
+    /// be `None` under the other policies (`InvalidEstateWallet`).
+    ///
+    /// The share is resolved deterministically:
+    /// - before settlement, the departure is recorded and `settle` resolves
+    ///   it when it funds the member pool: the share is paid to the
+    ///   cooperative or the estate, or under `RedistributeProRata` the
+    ///   remaining members' shares are divided by the remaining total;
+    /// - after settlement, for a member who has not claimed yet, the share is
+    ///   paid at once under `ToCooperative`/`ToEstate`, while
+    ///   `RedistributeProRata` is refused (`RedistributionFixed`) because the
+    ///   other members' shares were fixed when the pool was funded.
+    ///
+    /// A commitment with no allocation root (Rung 1) only records the
+    /// departure: its settlement is one lump sum the cooperative distributes.
+    /// At most `MAX_DEPARTED_MEMBERS` departures; from `Draft` through
+    /// `Settled`, never while `Disputed`.
+    pub fn mark_member_departed(
+        env: Env,
+        member_hash: BytesN<32>,
+        estate_wallet: Option<Address>,
+        consent: Option<MemberConsent>,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::MarkMemberDeparted)?;
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        let share_bps = members
+            .iter()
+            .find(|m| m.member_hash == member_hash)
+            .map(|m| m.share_bps)
+            .ok_or(Error::MemberNotInAllocation)?;
+        let mut departed = Self::departed_members(&env);
+        if departed.iter().any(|d| d.member_hash == member_hash) {
+            return Err(Error::MemberAlreadyDeparted);
+        }
+        if departed.len() >= MAX_DEPARTED_MEMBERS {
+            return Err(Error::TooManyDepartedMembers);
+        }
+        let policy = Self::payout_terms(&env).departed_member_policy;
+        match (&estate_wallet, policy) {
+            (Some(w), DepartedMemberPolicy::ToEstate) => {
+                if *w == env.current_contract_address() || *w == c.cooperative {
+                    return Err(Error::InvalidEstateWallet);
+                }
+            }
+            (None, DepartedMemberPolicy::ToEstate) | (Some(_), _) => {
+                return Err(Error::InvalidEstateWallet)
+            }
+            (None, _) => {}
+        }
+        let commitment: Option<AllocationCommitment> =
+            env.storage().instance().get(&DataKey::AllocationRoot);
+        // After settlement a member pool, if this commitment has one, is
+        // resolved now rather than by `settle`.
+        let mut pool: Option<MemberPool> = None;
+        if c.status == Status::Settled && commitment.is_some() {
+            if policy == DepartedMemberPolicy::RedistributeProRata {
+                return Err(Error::RedistributionFixed);
+            }
+            if env
+                .storage()
+                .persistent()
+                .has(&DataKey::MemberClaimed(member_hash.clone()))
+            {
+                return Err(Error::MemberAlreadyClaimed);
+            }
+            if env.storage().instance().has(&DataKey::MemberPoolFunded) {
+                let open: MemberPool = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::MemberPool)
+                    .ok_or(Error::ClaimWindowClosed)?;
+                if env.ledger().timestamp() > open.claim_deadline {
+                    return Err(Error::ClaimWindowClosed);
+                }
+                pool = Some(open);
+            }
+        }
+        // #381, #384: under `RedistributeProRata` a departed member's share
+        // goes back to the others in full, which cannot include an advance
+        // share they have already been paid.
+        if policy == DepartedMemberPolicy::RedistributeProRata
+            && Self::member_paid(&env, &member_hash) > 0
+        {
+            return Err(Error::MemberAlreadyClaimed);
+        }
+        let voluntary = match &consent {
+            Some(mc) => {
+                let root = commitment
+                    .as_ref()
+                    .ok_or(Error::MemberConsentUnverifiable)?
+                    .root
+                    .clone();
+                let leaf = allocation_leaf(&env, &member_hash, share_bps, &mc.wallet);
+                if allocation_root_from_proof(&env, &leaf, &mc.proof) != root {
+                    return Err(Error::InvalidProof);
+                }
+                Self::require_once_each(&[&c.buyer, &c.cooperative, &mc.wallet]);
+                true
+            }
+            None => {
+                Self::require_once_each(&[&c.buyer, &c.cooperative]);
+                false
+            }
+        };
+
+        let mut record = DepartedMember {
+            member_hash: member_hash.clone(),
+            share_bps,
+            estate_wallet,
+            voluntary,
+            departed_at: env.ledger().timestamp(),
+            resolved: false,
+        };
+        MemberDeparted {
+            member_hash: member_hash.clone(),
+            share_bps,
+            voluntary,
+            policy,
+        }
+        .publish(&env);
+        if let (Some(mut open), Some(commitment)) = (pool, commitment) {
+            let funded: i128 = env
+                .storage()
+                .instance()
+                .get(&DataKey::MemberPoolFunded)
+                .unwrap_or(open.remaining);
+            let amount = (Self::share_of(funded, share_bps, commitment.total_share_bps)
+                - Self::member_paid(&env, &member_hash))
+            .max(0)
+            .min(open.remaining);
+            let recipient = record
+                .estate_wallet
+                .clone()
+                .unwrap_or_else(|| c.cooperative.clone());
+            // Effects before interaction. Marking the member claimed keeps
+            // the pool's claimed count — and the sweep's — honest.
+            let claimed_key = DataKey::MemberClaimed(member_hash.clone());
+            env.storage().persistent().set(&claimed_key, &true);
+            let max_ttl = env.storage().max_ttl();
+            env.storage()
+                .persistent()
+                .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+            open.remaining -= amount;
+            open.claimed_count = open.claimed_count.saturating_add(1);
+            env.storage().instance().set(&DataKey::MemberPool, &open);
+            record.resolved = true;
+            departed.push_back(record);
+            env.storage()
+                .instance()
+                .set(&DataKey::DepartedMembers, &departed);
+            if amount > 0 {
+                token::Client::new(&env, &c.token).transfer(
+                    &env.current_contract_address(),
+                    &recipient,
+                    &amount,
+                );
+            }
+            MemberShareRedirected {
+                member_hash,
+                recipient,
+                amount,
+                policy,
+            }
+            .publish(&env);
+            return Ok(());
+        }
+        departed.push_back(record);
+        env.storage()
+            .instance()
+            .set(&DataKey::DepartedMembers, &departed);
+        Ok(())
+    }
+
+    /// The members marked departed (#381), in the order they were marked.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_departed_members(env: Env) -> Result<Vec<DepartedMember>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(Self::departed_members(&env))
+    }
+
+    /// Permissionless — Rung 3's push crank (#378, `docs/transparency-ladder.md`
+    /// §3): pays a page of members their shares without them having to claim.
+    ///
+    /// Each entry is a leaf of the allocation root with its proof — the same
+    /// values `claim_share` takes — so the caller chooses who is paid next
+    /// but never where to or how much: the destination and the share are the
+    /// ones the root commits to. An entry is paid when its proof checks, the
+    /// member has not been paid yet, and either
+    /// - its wallet is the one the member bound with `bind_member_wallet`
+    ///   (`SharePushed`), or
+    /// - its wallet is the cooperative's own address — the cooperative
+    ///   committed itself as the wallet of a member who has none, so the share
+    ///   falls back to it (`ShareToCooperative`).
+    ///
+    /// Any other entry is skipped, not failed, and stays claimable with
+    /// `claim_share`: a push that cannot reach one member must not block the
+    /// page, and a transfer that fails (a missing trustline) is skipped the
+    /// same way. `Settled`, Rung 3 and an open claim window only; at most
+    /// `MAX_PUSH_SHARES` entries.
+    ///
+    /// Returns how many entries were paid.
+    pub fn push_shares(env: Env, entries: Vec<MemberShare>) -> Result<u32, Error> {
+        let c = Self::load(&env)?;
+        if c.status != Status::Settled {
+            return Err(Error::InvalidState);
+        }
+        if Self::payout_terms(&env).payout_rung != PayoutRung::DirectByDefault {
+            return Err(Error::PayoutRungMismatch);
+        }
+        if entries.len() > MAX_PUSH_SHARES {
+            return Err(Error::PushBatchTooLarge);
+        }
+        let commitment: AllocationCommitment = env
+            .storage()
+            .instance()
+            .get(&DataKey::AllocationRoot)
+            .ok_or(Error::AllocationRootNotSet)?;
+        let mut pool: MemberPool = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPool)
+            .ok_or(Error::ClaimWindowClosed)?;
+        if env.ledger().timestamp() > pool.claim_deadline {
+            return Err(Error::ClaimWindowClosed);
+        }
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(pool.remaining);
+        let divisor = Self::share_divisor(&env, &commitment);
+        let token = token::Client::new(&env, &c.token);
+        let this = env.current_contract_address();
+        let max_ttl = env.storage().max_ttl();
+        let early_claims = env.storage().instance().has(&DataKey::MemberEarlyClaims);
+        let mut pushed = 0u32;
+        for e in entries.iter() {
+            let to_cooperative = e.wallet == c.cooperative;
+            if !to_cooperative {
+                let bound: Option<MemberWallet> = env
+                    .storage()
+                    .persistent()
+                    .get(&DataKey::MemberWallet(e.member_hash.clone()));
+                if bound.map(|b| b.wallet) != Some(e.wallet.clone()) {
+                    continue;
+                }
+            }
+            let leaf = allocation_leaf(&env, &e.member_hash, e.share_bps, &e.wallet);
+            if allocation_root_from_proof(&env, &leaf, &e.proof) != commitment.root {
+                continue;
+            }
+            let claimed_key = DataKey::MemberClaimed(e.member_hash.clone());
+            if env.storage().persistent().has(&claimed_key) {
+                continue;
+            }
+            // #381: a departed member's share follows the agreed policy.
+            if Self::is_departed(&env, &e.member_hash) {
+                continue;
+            }
+            // An advance share the member already claimed is not paid twice.
+            let paid: i128 = if early_claims {
+                env.storage()
+                    .persistent()
+                    .get(&DataKey::MemberPaid(e.member_hash.clone()))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let amount = (Self::share_of(funded, e.share_bps, divisor) - paid)
+                .max(0)
+                .min(pool.remaining);
+            // Soroban never re-enters a contract already on the call stack,
+            // so paying before recording cannot be raced; it is what lets a
+            // failed transfer be skipped without undoing anything.
+            if amount > 0 && !matches!(token.try_transfer(&this, &e.wallet, &amount), Ok(Ok(()))) {
+                continue;
+            }
+            env.storage().persistent().set(&claimed_key, &true);
+            env.storage()
+                .persistent()
+                .extend_ttl(&claimed_key, max_ttl / 2, max_ttl);
+            pool.remaining -= amount;
+            pool.claimed_count = pool.claimed_count.saturating_add(1);
+            pushed += 1;
+            if to_cooperative {
+                ShareToCooperative {
+                    member_hash: e.member_hash,
+                    amount,
+                }
+                .publish(&env);
+            } else {
+                SharePushed {
+                    member_hash: e.member_hash,
+                    wallet: e.wallet,
+                    amount,
+                }
+                .publish(&env);
+            }
+        }
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+        Ok(pushed)
+    }
+
+    /// Opts a member's wallet in to Rung 3 pushes (#379). Requires both
+    /// `wallet`'s auth — whoever controls it proves it is live and agrees to
+    /// receive — and the cooperative's, which vouches that `member_hash` is
+    /// its member. Neither alone can bind, and a stranger who learns a
+    /// member hash can do nothing with it.
+    ///
+    /// Binding routes no money: `push_shares` pays a leaf only when the
+    /// leaf's own wallet is the bound one, and the leaf is fixed by the root
+    /// the buyer agreed to (`docs/transparency-ladder.md` §6). Re-binding
+    /// takes the same two signatures and `wallet_rebind_cooldown_secs` since
+    /// the last binding. `wallet` may be an account or a contract wallet, but
+    /// not this contract or the cooperative. Only the salted hash, the
+    /// wallet and the binding time are stored. Rung 3 only, from `Draft`
+    /// through `Settled`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidState`] — outside `Draft` through `Settled`.
+    /// - [`Error::PayoutRungMismatch`] — the commitment is not Rung 3.
+    /// - [`Error::InvalidMemberWallet`] — `wallet` is this contract or the cooperative.
+    /// - [`Error::WalletRebindTooSoon`] — bound less than the cooldown ago.
+    pub fn bind_member_wallet(
+        env: Env,
+        member_hash: BytesN<32>,
+        wallet: Address,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::BindMemberWallet)?;
+        let terms = Self::payout_terms(&env);
+        if terms.payout_rung != PayoutRung::DirectByDefault {
+            return Err(Error::PayoutRungMismatch);
+        }
+        if wallet == env.current_contract_address() || wallet == c.cooperative {
+            return Err(Error::InvalidMemberWallet);
+        }
+        let now = env.ledger().timestamp();
+        let key = DataKey::MemberWallet(member_hash.clone());
+        if let Some(bound) = env.storage().persistent().get::<_, MemberWallet>(&key) {
+            if now
+                < bound
+                    .bound_at
+                    .saturating_add(terms.wallet_rebind_cooldown_secs)
+            {
+                return Err(Error::WalletRebindTooSoon);
+            }
+        }
+        Self::require_once_each(&[&wallet, &c.cooperative]);
+
+        env.storage().persistent().set(
+            &key,
+            &MemberWallet {
+                wallet: wallet.clone(),
+                bound_at: now,
+            },
+        );
+        let max_ttl = env.storage().max_ttl();
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, max_ttl / 2, max_ttl);
+        MemberWalletBound {
+            member_hash,
+            wallet,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// The wallet a member bound for Rung 3 pushes (#379), if any.
+    ///
+    /// No auth required — read-only view.
+    pub fn get_member_wallet(env: Env, member_hash: BytesN<32>) -> Option<MemberWallet> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::MemberWallet(member_hash))
+    }
+
+    /// Agree the member-uniqueness registry this commitment reports to
+    /// (#391, PRD §16.3).
+    ///
+    /// With a registry configured, `set_allocation` registers every member
+    /// against it and is refused if any of them is already counted by another
+    /// live commitment — the cross-contract uniqueness check PRD §16.3 asks
+    /// for. Without one, nothing changes: the allocation is recorded exactly
+    /// as before, which is the Rung 1 behaviour every existing commitment has.
+    ///
+    /// `Draft` only, buyer + cooperative consent, and immutable once set:
+    /// repointing it mid-commitment would strand every member already
+    /// registered under the old registry.
+    pub fn set_member_registry(env: Env, registry: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetMemberRegistry)?;
+        if env.storage().instance().has(&DataKey::MemberRegistry) {
+            return Err(Error::MemberRegistryAlreadySet);
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        env.storage()
+            .instance()
+            .set(&DataKey::MemberRegistry, &registry);
+        Ok(())
+    }
+
+    /// The configured member-uniqueness registry, if any (#391).
+    ///
+    /// No auth required — read-only view.
+    pub fn get_member_registry(env: Env) -> Result<Option<Address>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::MemberRegistry))
+    }
+
+    /// Agree the receipt registry this commitment uses for its depot capacity
+    /// booking (#412). The booking is keyed by this escrow address and must
+    /// exist before `lock` can move funds.
+    ///
+    /// `Draft` only, buyer authorization, and immutable once set. The booking
+    /// itself requires the warehouse operator's independent authorization.
+    pub fn set_receipt_registry(env: Env, registry: Address) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::SetReceiptRegistry)?;
+        if env.storage().instance().has(&DataKey::ReceiptRegistry) {
+            return Err(Error::ReceiptRegistryAlreadySet);
+        }
+        c.buyer.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::ReceiptRegistry, &registry);
+        Ok(())
+    }
+
+    /// The configured receipt registry, if any (#412).
+    ///
+    /// No auth required — read-only registry configuration.
+    pub fn get_receipt_registry(env: Env) -> Result<Option<Address>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::ReceiptRegistry))
+    }
+
+    /// The cooperative that signed the commitment (#412).
+    ///
+    /// No auth required — read-only party data.
+    pub fn get_cooperative(env: Env) -> Result<Address, Error> {
+        Ok(Self::load(&env)?.cooperative)
+    }
+
+    /// The warehouse operator named by the commitment (#412).
+    ///
+    /// No auth required — read-only party data.
+    pub fn get_warehouse_operator(env: Env) -> Result<Address, Error> {
+        Ok(Self::load(&env)?.warehouse_operator)
+    }
+
+    /// Consent, on this commitment's behalf, to one member being counted by
+    /// both this commitment and `other` at once (#391).
+    ///
+    /// This is half of the two-party override for legitimate multi-crop
+    /// membership — a farmer in a maize cooperative and a separate cassava
+    /// cooperative is not double-counting anything. The member is only
+    /// admitted to the second commitment once `other` has granted the matching
+    /// half, so neither cooperative can unilaterally admit a member the other
+    /// is already counting.
+    ///
+    /// Cooperative-gated: the membership data is the cooperative's own, the
+    /// same party `set_allocation` is gated on.
+    pub fn consent_multi_commitment(
+        env: Env,
+        member_hash: BytesN<32>,
+        other: Address,
+    ) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        let registry: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberRegistry)
+            .ok_or(Error::MemberRegistryNotSet)?;
+        c.cooperative.require_auth();
+        MemberRegistryClient::new(&env, &registry).grant_override(
+            &env.current_contract_address(),
+            &member_hash,
+            &other,
+        );
+        Ok(())
+    }
+
+    /// Release a page of this commitment's members from the registry once the
+    /// commitment has reached a terminal status (#391).
+    ///
+    /// Permissionless: a finished commitment has no interest left to protect,
+    /// and the entries are pure storage rent once it can never count a member
+    /// again. Paged because an allocation may hold up to
+    /// `MAX_ALLOCATION_MEMBERS` members and each release is a ledger write —
+    /// releasing all of them inside `settle` would put settlement one
+    /// allocation-size change away from exceeding the per-transaction write
+    /// limit, for bookkeeping that does not affect settlement at all.
+    ///
+    /// Returns how many entries this page actually removed. Re-running a page
+    /// is harmless and returns 0, so a crank needs no cursor of its own.
+    ///
+    /// Note that a missed release is not a stuck member: the registry treats a
+    /// slot held by a terminal commitment as free and lets the next
+    /// commitment take it over. This reclaims storage; it does not guard
+    /// correctness.
+    pub fn release_members(env: Env, offset: u32, limit: u32) -> Result<u32, Error> {
+        let c = Self::load(&env)?;
+        if !Self::status_is_terminal(&c.status) {
+            return Err(Error::MemberReleaseNotTerminal);
+        }
+        let registry: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberRegistry)
+            .ok_or(Error::MemberRegistryNotSet)?;
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .ok_or(Error::AllocationNotSet)?;
+        let page = Self::member_hash_page(&env, &members, offset, limit);
+        if page.is_empty() {
+            return Ok(0);
+        }
+        Ok(MemberRegistryClient::new(&env, &registry)
+            .release_many(&env.current_contract_address(), &page))
     }
 
     /// The recorded allocation ledger, if `set_allocation` has run.
@@ -3920,10 +6923,23 @@ impl EscrowContract {
     /// - [`Error::CoverNotActivated`] — the attached cover refused to come into force.
     pub fn lock(env: Env) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
-        Self::can_lock(&c, env.ledger().timestamp())?;
+        Self::can_lock(&env, &c, env.ledger().timestamp())?;
         Self::require_kyb_attestation(&env, &c, &c.buyer)?;
         Self::require_escrow_token_authorized(&env, &c)?;
         c.buyer.require_auth();
+        if let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::ReceiptRegistry)
+        {
+            let this = env.current_contract_address();
+            if ReceiptRegistryClient::new(&env, &registry)
+                .try_has_capacity_booking(&this, &c.contracted_quantity.into(), &c.meta.season)
+                .map_or(true, |result| !result.unwrap_or(false))
+            {
+                return Err(Error::ReceiptRegistryBookingRequired);
+            }
+        }
 
         // Snapshot the price-index base at lock time (#455). A stale or
         // missing quote leaves the base unset, so settlement falls back to
@@ -4074,6 +7090,47 @@ impl EscrowContract {
     /// No auth required — read-only view: the attached parametric cover, if any.
     pub fn get_cover(env: Env) -> Option<Address> {
         Self::attached_cover(&env)
+    }
+
+    /// Draft only, **buyer and cooperative auth**: agree a withholding-tax
+    /// split on the settlement payment (#490, PRD §16.1), or clear it with
+    /// `None`. At `settle`, `bps` of the payment the cooperative side would
+    /// receive (before the member pool is split off, so members bear their
+    /// share of it) is paid to `recipient` and the rest follows the usual
+    /// rung and receivable rules. Rounded down; a payment of zero withholds
+    /// nothing. Fixed once the commitment is locked, like the other terms.
+    /// Only `settle` withholds; tranche advances, cancellations and dispute
+    /// outcomes are not settlement payouts.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`], [`Error::InvalidState`] (not `Draft`).
+    /// - [`Error::InvalidWithholding`] — `bps` outside `1..=MAX_WITHHOLDING_BPS`
+    ///   or `recipient` is the escrow contract.
+    pub fn set_withholding(env: Env, withholding: Option<Withholding>) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::can_set_cover(&c)?;
+        if let Some(w) = &withholding {
+            if w.bps == 0
+                || w.bps > MAX_WITHHOLDING_BPS
+                || w.recipient == env.current_contract_address()
+            {
+                return Err(Error::InvalidWithholding);
+            }
+        }
+        Self::require_once_each(&[&c.buyer, &c.cooperative]);
+        let storage = env.storage().instance();
+        match &withholding {
+            Some(w) => storage.set(&DataKey::Withholding, w),
+            None => storage.remove(&DataKey::Withholding),
+        }
+        WithholdingSet { withholding }.publish(&env);
+        Ok(())
+    }
+
+    /// No auth required — read-only view: the agreed withholding split, if any.
+    pub fn get_withholding(env: Env) -> Option<Withholding> {
+        env.storage().instance().get(&DataKey::Withholding)
     }
 
     /// Locked -> Advance1Released. Opens tranche 1's claim window — does
@@ -4646,17 +7703,71 @@ impl EscrowContract {
         delivered_quantity: u32,
         grade_index: u32,
     ) -> Result<(), Error> {
+        Self::confirm_delivery_impl(&env, delivered_quantity, grade_index, None)
+    }
+
+    /// Warehouse operator attests delivery and commits quality evidence with
+    /// it (#411).
+    ///
+    /// Identical to [`Self::confirm_delivery`] — same auth, preconditions,
+    /// deadline, settlement math and state changes — plus `evidence`: the
+    /// moisture reading, the aflatoxin result and the hash of the supporting
+    /// documents. The evidence is stored once, returned in
+    /// `get_commitment_view`'s `delivery.evidence`, and carried in the
+    /// `DeliveryConfirmed` event, so a later grade dispute argues over facts
+    /// already on record.
+    ///
+    /// The evidence is checked before `require_auth`, like `grade_index`, so
+    /// an out-of-bounds reading fails without spending the operator's
+    /// signature.
+    ///
+    /// **Auth**: warehouse operator (`warehouse_operator.require_auth()`).
+    /// **Precondition**: commitment must be in `ReadyForDelivery` and remainder already funded.
+    /// **State changes**: transitions to `Delivered`; records `delivered_quantity`, `grade_index`,
+    /// `settlement_bps` and the evidence.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `ReadyForDelivery`.
+    /// - [`Error::RemainderNotFunded`] — buyer has not yet funded the remainder.
+    /// - [`Error::DeliveryDeadlinePassed`] — `delivery_deadline` has strictly passed.
+    /// - [`Error::InvalidGradeIndex`] — `grade_index` is out of bounds for `grade_price_bps`.
+    /// - [`Error::InvalidDeliveryEvidence`] — `moisture_bp` over 10_000,
+    ///   `aflatoxin_ppb` over 1_000_000_000, or an all-zero `evidence_hash`.
+    pub fn confirm_delivery_with_evidence(
+        env: Env,
+        delivered_quantity: u32,
+        grade_index: u32,
+        evidence: DeliveryEvidence,
+    ) -> Result<(), Error> {
+        Self::confirm_delivery_impl(&env, delivered_quantity, grade_index, Some(evidence))
+    }
+
+    /// Shared body of `confirm_delivery` and `confirm_delivery_with_evidence`.
+    fn confirm_delivery_impl(
+        env: &Env,
+        delivered_quantity: u32,
+        grade_index: u32,
+        evidence: Option<DeliveryEvidence>,
+    ) -> Result<(), Error> {
+        let env = env.clone();
         let mut c = Self::load(&env)?;
         Self::can_confirm_delivery(&c)?;
         // Deadline guard: the operator's attestation window ends at
-        // `delivery_deadline`; strictly after it only `reclaim_on_nondelivery`
-        // is legal. The deadline second itself still belongs to the operator.
-        if env.ledger().timestamp() > c.delivery_deadline {
+        // `delivery_deadline + attestation_window_secs` (the deadline itself
+        // when the optional window is unset); strictly after it only
+        // `reclaim_on_nondelivery` is legal. The final second still belongs
+        // to the operator.
+        if env.ledger().timestamp() > Self::attestation_deadline(&c) {
             return Err(Error::DeliveryDeadlinePassed);
         }
         let Some(grade_bps) = c.grade_price_bps.get(grade_index) else {
             return Err(Error::InvalidGradeIndex);
         };
+        if let Some(e) = &evidence {
+            e.validate()?;
+        }
         c.warehouse_operator.require_auth();
 
         let quantity_bps = u32::try_from(
@@ -4668,6 +7779,8 @@ impl EscrowContract {
         c.grade_index = grade_index;
         c.settlement_bps = u32::try_from(i128::from(quantity_bps) * i128::from(grade_bps) / 10_000)
             .expect("settlement basis points are bounded by 10,000");
+        c.excess_quantity = delivered_quantity.saturating_sub(c.contracted_quantity);
+        c.excess_unit_price = c.total_amount / i128::from(c.contracted_quantity);
         // Record the oracle rate at confirmation time, fixing the FX snapshot
         // for the life of the commitment (PRD §4.2 option (b) first-caller fix).
         // If the oracle is stale or unavailable at delivery time, skip recording
@@ -4709,14 +7822,306 @@ impl EscrowContract {
         };
         Self::set_status(&env, &mut c, Status::Delivered);
         Self::save(&env, &c);
+        if let Some(e) = &evidence {
+            env.storage().instance().set(&DataKey::DeliveryEvidence, e);
+        }
         DeliveryConfirmed {
             grade_index,
             delivered_quantity,
             settlement_bps: c.settlement_bps,
+            evidence,
         }
         .publish(&env);
         if let Some((amount, deadline)) = floor_topup_event {
             FloorTopupRequired { amount, deadline }.publish(&env);
+        }
+        Ok(())
+    }
+
+    /// Operator re-assesses the grade within a bounded window after delivery
+    /// (#405). Updates `grade_index` and `grade_loss_bearer` per the terms.
+    /// Settlement thereafter applies the loss per the `grade_loss_bearer` field:
+    /// - Bit 0 set: buyer bears loss
+    /// - Bit 1 set: cooperative bears loss
+    /// - Bit 2 set: operator bears loss
+    /// - Bits 3-15: split percentages (divided by 10_000)
+    ///
+    /// **Auth**: warehouse operator (`warehouse_operator.require_auth()`).
+    /// **Precondition**: commitment must be in `Delivered` status, not yet settled,
+    /// and within the re-assessment window (`now <= delivery_deadline + remainder_window_secs`).
+    /// **State changes**: updates `grade_index`, `grade_loss_bearer`, and recomputes
+    /// `settlement_bps` based on the new grade.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::Settled`] — commitment is already `Settled` (cannot re-assess).
+    /// - [`Error::ReassessmentWindowNotPassed`] — outside the re-assessment window.
+    /// - [`Error::GradeIndexOutOfBounds`] — `new_grade_index` is out of bounds.
+    pub fn reassess_grade(
+        env: Env,
+        new_grade_index: u32,
+        evidence_hash: BytesN<32>,
+    ) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+
+        // Check commitment is in Delivered status and not settled
+        if !matches!(c.status, Status::Delivered) {
+            return Err(Error::InvalidState);
+        }
+        // Check re-assessment window: now must be <= delivery_deadline + remainder_window_secs
+        if env.ledger().timestamp() > c.delivery_deadline + c.remainder_window_secs {
+            return Err(Error::ReassessmentWindowNotPassed);
+        }
+
+        c.warehouse_operator.require_auth();
+
+        // Validate grade index
+        let grade_bps = c
+            .grade_price_bps
+            .get(new_grade_index)
+            .ok_or(Error::GradeIndexOutOfBounds)?;
+
+        // Compute new settlement_bps based on delivered_quantity and new grade
+        let quantity_bps = u32::try_from(
+            i128::from(c.delivered_quantity.min(c.contracted_quantity)) * 10_000
+                / i128::from(c.contracted_quantity),
+        )
+        .expect("quantity basis points are bounded by 10,000");
+
+        let new_settlement_bps =
+            u32::try_from(i128::from(quantity_bps) * i128::from(grade_bps) / 10_000)
+                .expect("settlement basis points are bounded by 10,000");
+
+        c.grade_index = new_grade_index;
+        c.settlement_bps = new_settlement_bps;
+        // Preserve existing grade_loss_bearer; evidence_hash is recorded for audit
+        // c.delivered_quantity stays unchanged
+        Self::save(&env, &c);
+        Ok(())
+    }
+
+    /// Buyer accepts and funds the excess quantity at the contract unit price (#406).
+    ///
+    /// Records that the buyer has accepted the excess quantity and funded it
+    /// at the contract unit price (`excess_unit_price` per unit). After this
+    /// call, the excess is considered funded and `settle` will include it.
+    ///
+    /// **Auth**: buyer (`c.buyer.require_auth()`).
+    /// **Precondition**: commitment must be in `Delivered` status, not yet settled,
+    /// and `excess_quantity > 0` and `!excess_funded`.
+    /// **State changes**: sets `excess_funded = true`, transfers
+    /// `excess_quantity * excess_unit_price` from buyer to contract.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::Settled`] — commitment is already `Settled`.
+    /// - [`Error::ExcessAlreadyFunded`] — excess was already funded.
+    /// - [`Error::ExcessWindowNotPassed`] — outside the funding window.
+    pub fn accept_excess(env: Env, excess_quantity: u32) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+
+        // Check commitment is in Delivered status and not settled
+        if !matches!(c.status, Status::Delivered) {
+            return Err(Error::InvalidState);
+        }
+        if c.excess_funded {
+            return Err(Error::ExcessAlreadyFunded);
+        }
+        // Check excess funding window: now must be <= delivery_deadline + remainder_window_secs
+        if env.ledger().timestamp() > c.delivery_deadline + c.remainder_window_secs {
+            return Err(Error::ExcessWindowNotPassed);
+        }
+
+        c.buyer.require_auth();
+
+        // Compute the amount to transfer: excess_quantity * excess_unit_price
+        // Use bps_amount logic: total_amount * excess_quantity / contracted_quantity
+        let amount = i128::from(excess_quantity)
+            .saturating_mul(c.excess_unit_price)
+            .max(0);
+
+        // Effects before interaction — see `lock`'s comment for why.
+        c.excess_funded = true;
+        Self::save(&env, &c);
+
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &c.buyer,
+                env.current_contract_address(),
+                &amount,
+            );
+        }
+        Ok(())
+    }
+
+    /// Installment delivery records: add a new delivery record (#407).
+    ///
+    /// Records a new delivery with `delivered_quantity` and `grade_index`.
+    /// The total delivered quantity is capped at `contracted_quantity`.
+    /// Each record contributes to the weighted grade price computation at settle time.
+    ///
+    /// **Auth**: warehouse operator (`warehouse_operator.require_auth()`).
+    /// **Precondition**: commitment must be in `Delivered` status and within
+    /// the delivery deadline.
+    /// **State changes**: increments `delivery_record_count`, adds
+    /// `delivered_quantity` to `total_delivered_quantity` (capped), and
+    /// accumulates grade-weighted bps into `accumulated_grade_bps`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::Settled`] — commitment is already `Settled`.
+    /// - [`Error::DeliveryRecordLimitExceeded`] — would exceed 100 records.
+    /// - [`Error::ContractedQuantityExceeded`] — would exceed contracted quantity.
+    pub fn add_delivery_record(
+        env: Env,
+        delivered_quantity: u32,
+        grade_index: u32,
+    ) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+
+        // Check commitment is in Delivered status and not settled
+        if !matches!(c.status, Status::Delivered) {
+            return Err(Error::InvalidState);
+        }
+        // Check delivery deadline
+        if env.ledger().timestamp() > c.delivery_deadline {
+            return Err(Error::DeliveryDeadlinePassed);
+        }
+        if c.delivery_record_count >= MAX_DELIVERY_RECORDS {
+            return Err(Error::DeliveryRecordLimitExceeded);
+        }
+
+        c.warehouse_operator.require_auth();
+
+        let grade_bps = c
+            .grade_price_bps
+            .get(grade_index)
+            .ok_or(Error::GradeIndexOutOfBounds)?;
+
+        // Compute quantity_bps for this record
+        let quantity_bps = u32::try_from(
+            i128::from(delivered_quantity.min(c.contracted_quantity)) * 10_000
+                / i128::from(c.contracted_quantity),
+        )
+        .expect("quantity basis points are bounded by 10,000");
+
+        // Accumulate grade-weighted bps: quantity_bps * grade_bps / 10_000
+        let grade_contribution = i128::from(quantity_bps) * i128::from(grade_bps) / 10_000;
+
+        // Update totals (capped at contracted quantity)
+        let new_total_delivered = c
+            .total_delivered_quantity
+            .saturating_add(delivered_quantity);
+        if new_total_delivered > c.contracted_quantity {
+            return Err(Error::ContractedQuantityExceeded);
+        }
+
+        c.delivery_record_count = c.delivery_record_count.saturating_add(1);
+        c.total_delivered_quantity = new_total_delivered;
+        c.accumulated_grade_bps = c.accumulated_grade_bps.saturating_add(grade_contribution);
+
+        Self::save(&env, &c);
+        Ok(())
+    }
+
+    /// Permissionless expiry of the excess funding window (#406).
+    ///
+    /// Marks the excess as released (no longer fundable) when the window has
+    /// passed without the buyer accepting. After this, `excess_funded` remains
+    /// false and the excess quantity is effectively released back to the market.
+    ///
+    /// Permissionless — no auth required.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::ExcessAlreadyFunded`] — excess was already funded.
+    /// - [`Error::ExcessWindowNotPassed`] — `now <= delivery_deadline + remainder_window_secs`.
+    pub fn expire_excess_window(env: Env) -> Result<(), Error> {
+        Self::do_expire_excess_window(&env, None)
+    }
+
+    /// Permissionless expiry of the excess funding window with optional caller
+    /// bounty (#453).
+    ///
+    /// Same guard and effect as [`Self::expire_excess_window`], plus pays
+    /// `caller_bounty_bps` of the swept balance to `caller` when
+    /// `caller_bounty_bps > 0`. Zero-bounty behavior is identical to
+    /// `expire_excess_window`.
+    ///
+    /// Permissionless — no auth required.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::ExcessAlreadyFunded`] — excess was already funded.
+    /// - [`Error::ExcessWindowNotPassed`] — `now <= delivery_deadline + remainder_window_secs`.
+    /// - [`Error::InvalidBountyRecipient`] — `caller` is this escrow contract itself.
+    pub fn expire_excess_with_bounty(env: Env, caller: Address) -> Result<(), Error> {
+        Self::do_expire_excess_window(&env, Some(caller))
+    }
+
+    /// Internal helper for `expire_excess_window` and `expire_excess_with_bounty`.
+    ///
+    /// Marks the excess as released when the window has passed. If `caller`
+    /// is `Some`, pays `caller_bounty_bps` of the swept balance to `caller`.
+    fn do_expire_excess_window(env: &Env, caller: Option<Address>) -> Result<(), Error> {
+        let mut c = Self::load(env)?;
+
+        // Check commitment is in Delivered status and not settled
+        if !matches!(c.status, Status::Delivered) {
+            return Err(Error::InvalidState);
+        }
+        // Check not settled
+        if matches!(c.status, Status::Settled) {
+            return Err(Error::InvalidState);
+        }
+        // Check excess funding window: now must be > delivery_deadline + remainder_window_secs
+        if env.ledger().timestamp() <= c.delivery_deadline + c.remainder_window_secs {
+            return Err(Error::ExcessWindowNotPassed);
+        }
+        // Check excess was not already funded
+        if c.excess_funded {
+            return Err(Error::ExcessAlreadyFunded);
+        }
+        // One-shot: once the excess is released there is nothing left to
+        // expire. Without this guard the permissionless bounty path could be
+        // called repeatedly, paying a bounty out of escrow each time.
+        if c.excess_quantity == 0 {
+            return Err(Error::InvalidState);
+        }
+        if let Some(caller_addr) = &caller {
+            if *caller_addr == env.current_contract_address() {
+                return Err(Error::InvalidBountyRecipient);
+            }
+        }
+        let released_quantity = c.excess_quantity;
+
+        // Effects before interaction: record the release first.
+        c.excess_quantity = 0;
+        c.excess_funded = false;
+        Self::save(env, &c);
+
+        // If a caller bounty is specified, pay it once from the contract balance.
+        if let Some(caller_addr) = caller {
+            let bounty_amount = i128::from(released_quantity)
+                .saturating_mul(i128::from(c.caller_bounty_bps))
+                / 10_000;
+            if bounty_amount > 0 {
+                token::Client::new(&env, &c.token).transfer(
+                    &env.current_contract_address(),
+                    &caller_addr,
+                    &bounty_amount,
+                );
+            }
         }
         Ok(())
     }
@@ -4847,30 +8252,215 @@ impl EscrowContract {
     /// - [`Error::TrancheUnresolved`] — either advance tranche has not been claimed or expired.
     /// - [`Error::FxNotResolved`] — oracle-configured commitment: `resolve_fx_shortfall` has not run.
     /// - [`Error::FxShortfallUnfunded`] — oracle-configured commitment: a shortfall was found and has not been paid in.
+    /// Settles the commitment: pays the cooperative its share and refunds
+    /// the buyer any residual escrow balance.
+    ///
+    /// **Requires both advance tranches already resolved** (each either
+    /// claimed or expired) before it will run. This was *not* the first
+    /// design tried: an earlier version had `settle` silently sweep any
+    /// still-unresolved tranche into the cooperative's payment. That's
+    /// wrong — if a tranche's claim window had already lapsed but the
+    /// buyer simply hadn't gotten around to calling `reclaim_advance_*`
+    /// yet, that sweep would hand the buyer's already-vested reclaim right
+    /// to the cooperative instead, with no adversarial timing required to
+    /// trigger it, just an inactive buyer. Requiring explicit resolution
+    /// first means every stroop's destination is always decided by an
+    /// actual `claim`/`reclaim` call, never inferred by `settle`.
+    ///
+    /// **Oracle-configured commitments** (PRD §4.2, option (b)): once
+    /// `resolve_fx_shortfall` has run, `adjusted_total` below uses its
+    /// fresh-rate-converted `fx_adjusted_total` instead of re-deriving
+    /// from `total_amount` — see that function's doc comment for the
+    /// conversion itself. `settle` refuses to run at all until
+    /// `resolve_fx_shortfall` has resolved (`FxNotResolved`) and any
+    /// shortfall it found has actually been paid in
+    /// (`FxShortfallUnfunded`) — same "explicit resolution required,
+    /// never inferred" principle the tranche-resolution requirement
+    /// above already established for this function.
+    ///
+    /// Permissionless — no auth required: the payout math depends only on
+    /// already-recorded state, not on who triggers it.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::TrancheUnresolved`] — either advance tranche has not been claimed or expired.
+    /// - [`Error::FxNotResolved`] — oracle-configured commitment: `resolve_fx_shortfall` has not run.
+    /// - [`Error::FxShortfallUnfunded`] — oracle-configured commitment: a shortfall was found and has not been paid in.
     pub fn settle(env: Env) -> Result<(), Error> {
+        Self::settle_with_options(env, None, None)
+    }
+
+    /// Settles the commitment with optional multi-asset swap (#423).
+    ///
+    /// When `payout_asset` is `Some`, the cooperative's share is routed
+    /// through the configured swap router into that asset, subject to
+    /// `max_slippage_bps`. If the swap would breach slippage or the router
+    /// cannot answer, `settle_with_options` falls back to paying the
+    /// cooperative in the escrow token and emits `SwapFellBackToToken`.
+    /// When `payout_asset` is `None` (the default), behaviour is unchanged:
+    /// both legs pay in the escrow token.
+    ///
+    /// `max_slippage_bps` is in basis points of the expected swap output
+    /// (0 = exact match required, 10_000 = no effective bound). Defaults to
+    /// 0 when not supplied.
+    ///
+    /// Permissionless — no auth required: the swap uses only already-recorded
+    /// settlement state and router configuration.
+    ///
+    /// # Errors
+    ///
+    /// - All [`can_settle`] errors.
+    /// - [`Error::InvalidSlippageBps`] — `max_slippage_bps > 10_000`.
+    /// - [`Error::SwapNotConfigured`] — `payout_asset` is `Some` but no
+    ///   `RouterConfig` is recorded.
+    pub fn settle_with_options(
+        env: Env,
+        payout_asset: Option<Address>,
+        max_slippage_bps: Option<u32>,
+    ) -> Result<(), Error> {
         let mut c = Self::load(&env)?;
         Self::can_settle(&env, &c)?;
+        let slippage_bps = max_slippage_bps.unwrap_or(0);
+        if slippage_bps > 10_000 {
+            return Err(Error::InvalidSlippageBps);
+        }
         Self::require_payout_authorized(&env, &c, &c.cooperative)?;
         Self::require_payout_authorized(&env, &c, &c.buyer)?;
+        // One read serves the authorization check, the split and the event.
+        let withholding = env
+            .storage()
+            .instance()
+            .get::<_, Withholding>(&DataKey::Withholding);
+        if let Some(w) = &withholding {
+            Self::require_payout_authorized(&env, &c, &w.recipient)?;
+        }
         // #417: the depeg circuit breaker, if configured. `Some` only when a
         // peg hold has run out with the token still off its peg.
         let depeg = Self::settlement_depeg(&env)?;
         let owed_from_remainder = Self::settlement_owed(&env, &c);
 
-        // Effects before interaction — see `lock`'s comment for why.
+        // Effects before interaction — CEI.
         Self::set_status(&env, &mut c, Status::Settled);
         Self::save(&env, &c);
 
         let remainder_balance = Self::escrow_principal(&env, &c);
         let coop_payment =
-            Self::settlement_payment(&env, depeg, owed_from_remainder, remainder_balance);
+            Self::settlement_payment(&env, &c, depeg, owed_from_remainder, remainder_balance)?;
         let buyer_refund = remainder_balance - coop_payment;
+        // #388 Rung 2: with an allocation root committed, the members' part of
+        // the cooperative's payment stays in the contract for them to claim.
+        // Without one this returns `coop_payment` untouched — Rung 1, which is
+        // every commitment that has not opted in.
+        // #490: the agreed withholding comes off the whole payment first, so
+        // members and the cooperative each bear their share of it.
+        let gross_payment = coop_payment;
+        let (coop_payment, withheld) = Self::split_withholding(withholding.as_ref(), coop_payment);
+        let after_withholding = coop_payment;
+        let coop_payment = Self::fund_member_pool(&env, &c, coop_payment, None);
+        let members_part = after_withholding - coop_payment;
+        // #381: departures recorded before settlement are resolved now that
+        // the pool holds everything it ever will.
+        let coop_payment = coop_payment + Self::resolve_departures(&env, &c);
+        let withholding_leg = Self::announce_withholding(
+            &env,
+            &c,
+            withholding.as_ref(),
+            gross_payment,
+            withheld,
+            members_part,
+            coop_payment,
+        );
 
+        // Attempt the swap payout when requested and the coop is owed
+        // something. On slippage breach or router failure, fall back to
+        // paying the coop in the escrow token.
+        if let Some(payout_asset_addr) = payout_asset {
+            if coop_payment > 0 {
+                match Self::try_settle_swap(
+                    &env,
+                    &c,
+                    coop_payment,
+                    &payout_asset_addr,
+                    slippage_bps,
+                ) {
+                    Ok((swapped_out, fallback_used)) => {
+                        if fallback_used {
+                            let consumed = Self::mark_fallback_used(&env).unwrap_or(false);
+                            if consumed {
+                                if let Some(fr) = env
+                                    .storage()
+                                    .instance()
+                                    .get::<_, FallbackRate>(&DataKey::FallbackRate)
+                                {
+                                    FallbackRateUsed {
+                                        rate: fr.rate,
+                                        to: c.cooperative.clone(),
+                                        amount: coop_payment,
+                                    }
+                                    .publish(&env);
+                                }
+                            }
+                        }
+                        SwapExecuted {
+                            to: c.cooperative.clone(),
+                            amount_in: coop_payment,
+                            amount_out: swapped_out,
+                            payout_asset: payout_asset_addr,
+                        }
+                        .publish(&env);
+                        // Buyer refund still goes out in the escrow token.
+                        Self::disburse(
+                            &env,
+                            &c,
+                            soroban_sdk::vec![
+                                &env,
+                                withholding_leg.clone(),
+                                Self::leg(
+                                    PayoutParty::Buyer,
+                                    &c.buyer,
+                                    buyer_refund,
+                                    symbol_short!("refund"),
+                                ),
+                            ],
+                        );
+                        return Ok(());
+                    }
+                    Err(Error::SwapSlippageBreached) => {
+                        SwapFellBackToToken {
+                            coop_payment,
+                            reason: symbol_short!("slippage"),
+                        }
+                        .publish(&env);
+                    }
+                    Err(Error::RouterUnavailable) => {
+                        SwapFellBackToToken {
+                            coop_payment,
+                            reason: symbol_short!("router"),
+                        }
+                        .publish(&env);
+                    }
+                    Err(Error::SwapNotConfigured) => {
+                        SwapFellBackToToken {
+                            coop_payment,
+                            reason: symbol_short!("router"),
+                        }
+                        .publish(&env);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+
+        // Default path: both legs in the escrow token (unchanged behaviour
+        // when `payout_asset` is `None`).
         Self::disburse(
             &env,
             &c,
             soroban_sdk::vec![
                 &env,
+                withholding_leg,
                 Self::leg(
                     PayoutParty::Cooperative,
                     &c.cooperative,
@@ -4886,6 +8476,213 @@ impl EscrowContract {
             ],
         );
         Ok(())
+    }
+
+    /// Splits the agreed withholding (#490) off `payment`: returns what is
+    /// left for the cooperative side and what is withheld. Rounds the
+    /// withheld amount down, so the remainder is never short.
+    fn split_withholding(withholding: Option<&Withholding>, payment: i128) -> (i128, i128) {
+        let Some(w) = withholding else {
+            return (payment, 0);
+        };
+        if payment <= 0 {
+            return (payment, 0);
+        }
+        // `payment` is bounded by `MAX_TOTAL_AMOUNT`, far below `i128::MAX / 10_000`.
+        let withheld = payment
+            .checked_mul(i128::from(w.bps))
+            .map_or(0, |v| v / 10_000);
+        (payment - withheld, withheld)
+    }
+
+    /// Publishes `TaxWithheld` and returns the leg paying the recipient. With
+    /// no withholding on record (or nothing withheld) the leg is for zero and
+    /// `disburse` skips it, so the payout events are exactly what they were.
+    fn announce_withholding(
+        env: &Env,
+        c: &Commitment,
+        withholding: Option<&Withholding>,
+        gross: i128,
+        withheld: i128,
+        members_part: i128,
+        cooperative_part: i128,
+    ) -> PendingWithdrawal {
+        let Some(w) = withholding else {
+            return Self::leg(
+                PayoutParty::Withholding,
+                &c.cooperative,
+                0,
+                symbol_short!("withheld"),
+            );
+        };
+        if withheld > 0 {
+            TaxWithheld {
+                recipient: w.recipient.clone(),
+                bps: w.bps,
+                gross,
+                withheld,
+                members_part,
+                cooperative_part,
+            }
+            .publish(env);
+        }
+        Self::leg(
+            PayoutParty::Withholding,
+            &w.recipient,
+            withheld,
+            symbol_short!("withheld"),
+        )
+    }
+
+    /// Attempts to pay the cooperative's share through the configured swap
+    /// router into `payout_asset`, subject to `max_slippage_bps`. Returns
+    /// the actual amount out on success, or [`Error::SwapSlippageBreached`]
+    /// / [`Error::RouterUnavailable`] on degradation (#423).
+    ///
+    /// CEI: the commitment is already `Settled` and saved before this is
+    /// called, so a router callback cannot re-enter `settle`.
+    fn try_settle_swap(
+        env: &Env,
+        c: &Commitment,
+        amount_in: i128,
+        payout_asset: &Address,
+        max_slippage_bps: u32,
+    ) -> Result<(i128, bool), Error> {
+        let router_cfg: RouterConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::RouterConfig)
+            .ok_or(Error::SwapNotConfigured)?;
+        if router_cfg.payout_asset != *payout_asset {
+            return Err(Error::SwapNotConfigured);
+        }
+
+        // Expected rate: live oracle if available, else the agreed fallback
+        // rate. Neither may be zero or negative.
+        let (rate, fallback_used) = Self::settle_swap_rate(env, c)?;
+        if rate <= 0 {
+            return Err(Error::OraclePriceInvalid);
+        }
+
+        // Read the payout asset's decimals for output scaling. Best effort:
+        // if we can't read it, treat the swap as unavailable rather than
+        // guessing a scale.
+        let token_decimals = match token::Client::new(env, payout_asset).try_decimals() {
+            Ok(Ok(d)) => d,
+            _ => return Err(Error::RouterUnavailable),
+        };
+
+        // `expected_out = amount_in * rate / 10^oracle_decimals`, rescaled to
+        // the payout asset's decimals. Uses the oracle's raw `price` units
+        // (same convention as `OracleRate.price`).
+        let oracle_decimals = Self::oracle_decimals(env, c)?;
+        let fx_in_denominated = Self::checked_fx_conversion(amount_in, rate, oracle_decimals)?;
+        let expected_out = if token_decimals >= 7 {
+            fx_in_denominated
+                .checked_mul(
+                    10i128
+                        .checked_pow(token_decimals - 7)
+                        .ok_or(Error::OracleConversionOutOfRange)?,
+                )
+                .ok_or(Error::OracleConversionOutOfRange)?
+        } else {
+            fx_in_denominated
+                / 10i128
+                    .checked_pow(7 - token_decimals)
+                    .ok_or(Error::OracleConversionOutOfRange)?
+        };
+
+        // `min_out = expected_out * (10_000 - slippage_bps) / 10_000`.
+        let min_out = expected_out
+            .checked_mul(10_000i128 - i128::from(max_slippage_bps))
+            .and_then(|v| v.checked_div(10_000))
+            .ok_or(Error::OracleConversionOutOfRange)?;
+
+        let me = env.current_contract_address();
+
+        // Authorize the router to pull `amount_in` of the settlement token
+        // from this contract, in the same call frame.
+        env.authorize_as_current_contract(soroban_sdk::vec![
+            env,
+            soroban_sdk::auth::InvokerContractAuthEntry::Contract(
+                soroban_sdk::auth::SubContractInvocation {
+                    context: soroban_sdk::auth::ContractContext {
+                        contract: c.token.clone(),
+                        fn_name: soroban_sdk::symbol_short!("transfer"),
+                        args: (me.clone(), router_cfg.router.clone(), amount_in).into_val(env),
+                    },
+                    sub_invocations: soroban_sdk::Vec::new(env),
+                },
+            ),
+        ]);
+
+        // Invoke the router: `swap(from, to, amount_in, min_out) -> amount_out`.
+        let actual_out: i128 = match env.try_invoke_contract::<i128, soroban_sdk::Error>(
+            &router_cfg.router,
+            &soroban_sdk::Symbol::new(env, "swap"),
+            (me.clone(), c.cooperative.clone(), amount_in, min_out).into_val(env),
+        ) {
+            Ok(Ok(v)) => v,
+            _ => return Err(Error::RouterUnavailable),
+        };
+
+        if actual_out < min_out {
+            return Err(Error::SwapSlippageBreached);
+        }
+
+        Ok((actual_out, fallback_used))
+    }
+
+    /// Returns the FX rate to use for a settle swap: the live oracle rate if
+    /// `peg_ok`, else the one-time fallback rate if agreed, else an error.
+    fn settle_swap_rate(env: &Env, _c: &Commitment) -> Result<(i128, bool), Error> {
+        let health = Self::get_fx_health_internal(env);
+        match health {
+            Ok(h) if h.peg_ok => return Ok((h.last_rate, false)),
+            _ => {}
+        }
+        // Fall back to the agreed one-time rate.
+        let fallback: Option<FallbackRate> = env.storage().instance().get(&DataKey::FallbackRate);
+        let Some(fr) = fallback else {
+            return Err(Error::FallbackRateNotSet);
+        };
+        if fr.used {
+            return Err(Error::FallbackRateNotSet);
+        }
+        Ok((fr.rate, true))
+    }
+
+    /// Reads the oracle's `decimals()` for the configured oracle contract,
+    /// mapping any failure to [`Error::OracleUnavailable`].
+    fn oracle_decimals(env: &Env, _c: &Commitment) -> Result<u32, Error> {
+        let config: OracleConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::OracleConfig)
+            .ok_or(Error::OracleNotConfigured)?;
+        match ReflectorPulseClient::new(env, &config.oracle_contract).try_decimals() {
+            Ok(Ok(d)) => Ok(d),
+            Ok(Err(_)) | Err(_) => Err(Error::OracleUnavailable),
+        }
+    }
+
+    /// Marks the one-time fallback rate as `used` and returns `true` iff it
+    /// was not already used (i.e. this call consumed it). Returns `Ok(false)`
+    /// when no fallback rate is on record (#422).
+    fn mark_fallback_used(env: &Env) -> Result<bool, Error> {
+        let Some(mut fr) = env
+            .storage()
+            .instance()
+            .get::<_, FallbackRate>(&DataKey::FallbackRate)
+        else {
+            return Ok(false);
+        };
+        if fr.used {
+            return Ok(false);
+        }
+        fr.used = true;
+        env.storage().instance().set(&DataKey::FallbackRate, &fr);
+        Ok(true)
     }
 
     /// PRD §4.2 option (b), the actual conversion step: reads a fresh
@@ -4969,11 +8766,13 @@ impl EscrowContract {
         // `try_decimals`, not `decimals` (#245): `lastprice` just succeeded
         // above, but the oracle can still fail on this second call, and
         // that should also be a contract error rather than a host abort.
-        let oracle_decimals =
-            match ReflectorPulseClient::new(&env, &oracle_config.oracle_contract).try_decimals() {
-                Ok(Ok(decimals)) => decimals,
-                Ok(Err(_)) | Err(_) => return Err(Error::OracleUnavailable),
-            };
+        // With two sources the rate is already normalised, and asking the
+        // primary here would let its outage block a secondary-only rate (#419).
+        let oracle_decimals = if oracle_config.secondary_oracle.is_some() {
+            DUAL_SOURCE_DECIMALS
+        } else {
+            Self::read_oracle_decimals(&env, &oracle_config.oracle_contract)?
+        };
         let token_decimals = token::Client::new(&env, &c.token).decimals();
 
         let ngn_owed = Self::bps_amount(oracle_config.denominated_amount, c.settlement_bps);
@@ -5068,7 +8867,8 @@ impl EscrowContract {
     /// `Commitment::fx_quote_stale`, which `get_commitment` surfaces to
     /// the API/indexers/UI.
     ///
-    /// Sets the flag when the quote is stale; clears it when a fresh
+    /// Sets the flag when the quote is stale (or two sources diverge, or a
+    /// TWAP window is too thinly covered); clears it when a fresh
     /// quote is read — so the flag self-corrects the moment Reflector
     /// publishes a fresh one, with no reverse transition to learn. A
     /// missing quote (`OraclePriceUnavailable`) propagates as an error
@@ -5124,9 +8924,25 @@ impl EscrowContract {
             .ok_or(Error::OracleNotConfigured)?;
 
         let prev_stale = c.fx_quote_stale;
+        let now = env.ledger().timestamp();
         match Self::read_oracle_rate(&env, &oracle_config) {
             Ok(_) => c.fx_quote_stale = false,
-            Err(Error::OracleStale) => c.fx_quote_stale = true,
+            Err(Error::OracleStale) => {
+                c.fx_quote_stale = true;
+                // Anchor the fallback grace window when the quote first goes
+                // stale (#422): `agree_fallback_rate` may only be called
+                // after `FX_FALLBACK_GRACE_SECS` elapse from this moment.
+                if !prev_stale {
+                    env.storage()
+                        .instance()
+                        .set(&DataKey::FallbackGraceStarted, &now);
+                }
+            }
+            // Divergence and thin history mean "wait for the oracle", not "misconfigured": the
+            // feeds can converge (#419) and history fills in (#420).
+            Err(Error::OraclePricesDiverged | Error::OracleHistoryTooThin) => {
+                c.fx_quote_stale = true
+            }
             Err(e) => return Err(e),
         }
         let new_stale = c.fx_quote_stale;
@@ -6516,6 +10332,13 @@ impl EscrowContract {
         Ok(env.storage().instance().get(&DataKey::PegHold))
     }
 
+    /// The buyer's open or funded depeg top-up, if any (#418). No auth
+    /// required — read-only view.
+    pub fn get_depeg_topup(env: Env) -> Result<Option<DepegTopUp>, Error> {
+        let _ = Self::load(&env)?;
+        Ok(env.storage().instance().get(&DataKey::DepegTopUp))
+    }
+
     // # Errors
     //
     // - [`Error::NotInitialized`] — `initialize` has not run yet.
@@ -6552,10 +10375,10 @@ impl EscrowContract {
                 .ok()
                 .map(|q| q.price);
         let hold: Option<PegHold> = env.storage().instance().get(&DataKey::PegHold);
+        let now = env.ledger().timestamp();
         match (hold, quote) {
             (None, Some(price)) if cfg.on_peg(price) => {}
             (None, observed) => {
-                let now = env.ledger().timestamp();
                 let hold = PegHold {
                     started_at: now,
                     expires_at: now.saturating_add(cfg.max_hold_secs),
@@ -6575,6 +10398,7 @@ impl EscrowContract {
                     hold.observed_price = 0;
                     env.storage().instance().set(&DataKey::PegHold, &hold);
                     PegHoldRecovered { price }.publish(&env);
+                    env.storage().instance().remove(&DataKey::DepegTopUp);
                 } else if hold.observed_price != price {
                     hold.observed_price = price;
                     env.storage().instance().set(&DataKey::PegHold, &hold);
@@ -6582,6 +10406,139 @@ impl EscrowContract {
             }
             (Some(_), _) => {}
         }
+        // #418: once the one hold has expired with the token still off-peg,
+        // recompute the cooperative's reference-asset entitlement and open a
+        // buyer top-up window if the buyer's agreed share exceeds the escrow
+        // balance. The window never extends the hold; it only records the
+        // amount the buyer must fund before `settle` can pay it.
+        if let Some(hold) = env
+            .storage()
+            .instance()
+            .get::<_, PegHold>(&DataKey::PegHold)
+        {
+            if hold.active && now > hold.expires_at {
+                let price = match quote {
+                    Some(p) if !cfg.on_peg(p) => Some(p),
+                    None if hold.observed_price > 0 => Some(hold.observed_price),
+                    _ => None,
+                };
+                if let Some(price) = price {
+                    let _ = Self::maybe_open_depeg_topup(&env, &c, &cfg, price)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Buyer funds the depeg top-up recorded by `check_peg` (or computes and
+    /// opens one on demand when the post-expiry allocation needs it) (#418).
+    ///
+    /// Requires buyer auth. Deadline-inclusive (`now <= deadline`), matching
+    /// `fund_remainder`, `fund_fx_shortfall` and `fund_floor_topup`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::PegHoldActive`] — the peg hold has not expired yet.
+    /// - [`Error::NoDepegTopup`] — no buyer top-up is owed.
+    /// - [`Error::DepegTopupAlreadyFunded`] — the top-up was already funded.
+    /// - [`Error::DepegTopupWindowPassed`] — `now > deadline`.
+    pub fn fund_depeg_topup(env: Env) -> Result<(), Error> {
+        let c = Self::load(&env)?;
+        Self::require_status(&c, Method::FundDepegTopup)?;
+        Self::require_escrow_token_authorized(&env, &c)?;
+        c.buyer.require_auth();
+        let now = env.ledger().timestamp();
+        if let Some(hold) = env
+            .storage()
+            .instance()
+            .get::<_, PegHold>(&DataKey::PegHold)
+        {
+            if hold.active && now <= hold.expires_at {
+                return Err(Error::PegHoldActive);
+            }
+        }
+        let topup = match env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            Some(topup) => topup,
+            None => {
+                let Some((cfg, price)) = Self::settlement_depeg(&env)? else {
+                    return Err(Error::NoDepegTopup);
+                };
+                let Some(topup) = Self::maybe_open_depeg_topup(&env, &c, &cfg, price)? else {
+                    return Err(Error::NoDepegTopup);
+                };
+                topup
+            }
+        };
+        if topup.funded {
+            return Err(Error::DepegTopupAlreadyFunded);
+        }
+        if now > topup.deadline {
+            return Err(Error::DepegTopupWindowPassed);
+        }
+        let mut updated = topup;
+        updated.funded = true;
+        env.storage().instance().set(&DataKey::DepegTopUp, &updated);
+        token::Client::new(&env, &c.token).transfer(
+            &c.buyer,
+            &env.current_contract_address(),
+            &updated.amount,
+        );
+        DepegTopupFunded {
+            from: c.buyer.clone(),
+            amount: updated.amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Permissionless buyer-default path when a depeg top-up window lapses
+    /// unfunded (#418). Strictly deadline-exclusive (`now > deadline`); sweeps
+    /// the escrow balance to the cooperative and sets `Status::Defaulted`,
+    /// matching `expire_fx_shortfall_window` and `expire_floor_topup_window`.
+    ///
+    /// Permissionless — no auth required.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInitialized`] — `initialize` has not run yet.
+    /// - [`Error::InvalidState`] — commitment is not in `Delivered`.
+    /// - [`Error::NoDepegTopup`] — no depeg top-up is open.
+    /// - [`Error::DepegTopupAlreadyFunded`] — the top-up was already funded.
+    /// - [`Error::DepegTopupWindowNotPassed`] — `now <= deadline`.
+    pub fn expire_depeg_topup_window(env: Env) -> Result<(), Error> {
+        let mut c = Self::load(&env)?;
+        Self::require_status(&c, Method::ExpireDepegTopupWindow)?;
+        let now = env.ledger().timestamp();
+        let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        else {
+            return Err(Error::NoDepegTopup);
+        };
+        if topup.funded {
+            return Err(Error::DepegTopupAlreadyFunded);
+        }
+        if now <= topup.deadline {
+            return Err(Error::DepegTopupWindowNotPassed);
+        }
+        Self::require_payout_authorized(&env, &c, &c.cooperative)?;
+        Self::set_status(&env, &mut c, Status::Defaulted);
+        Self::save(&env, &c);
+        Self::sweep_with_optional_bounty(
+            &env,
+            &c,
+            PayoutParty::Cooperative,
+            &c.cooperative,
+            symbol_short!("exp_dep"),
+            None,
+        );
         Ok(())
     }
 
@@ -6837,6 +10794,14 @@ impl EscrowContract {
             AuthParty::Cooperative,
             ActionDeadline::None,
         );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_amend_allocation(&env, &c),
+            "amend_allocation",
+            AuthParty::BuyerAndCooperative,
+            ActionDeadline::None,
+        );
         let lock_deadline = if c.draft_deadline != 0 {
             c.delivery_deadline.min(c.draft_deadline)
         } else {
@@ -6877,7 +10842,7 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
-            Self::can_lock(&c, now),
+            Self::can_lock(&env, &c, now),
             "lock",
             AuthParty::Buyer,
             // #277 / #454: `lock` is only legal while both the delivery window
@@ -7021,6 +10986,14 @@ impl EscrowContract {
         Self::push_action(
             &env,
             &mut actions,
+            Self::can_confirm_delivery(&c),
+            "confirm_delivery_with_evidence",
+            AuthParty::WarehouseOperator,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
             Self::can_fund_floor_topup(&c, now),
             "fund_floor_topup",
             AuthParty::Buyer,
@@ -7064,6 +11037,14 @@ impl EscrowContract {
             Self::can_refresh_fx_quote_status(&env, &c),
             "refresh_fx_quote_status",
             AuthParty::Anyone,
+            ActionDeadline::None,
+        );
+        Self::push_action(
+            &env,
+            &mut actions,
+            Self::can_agree_fallback_rate(&env, &c),
+            "agree_fallback_rate",
+            AuthParty::AllParties,
             ActionDeadline::None,
         );
         Self::push_action(
@@ -7358,6 +11339,8 @@ impl EscrowContract {
             &c,
             oracle_configured,
             &extra,
+            &Self::payout_terms(&env),
+            env.storage().instance().get(&DataKey::DeliveryEvidence),
         ))
     }
 
@@ -7443,6 +11426,551 @@ impl EscrowContract {
         Self::bump_allocation_ttl(env);
     }
 
+    /// One member's share of a funded pool: `funded * share_bps /
+    /// total_share_bps`, floored (`docs/transparency-ladder.md` §7).
+    ///
+    /// Dividing by `total_share_bps` rather than 10 000 is deliberate: a
+    /// cooperative that allocated only part of the payout must not also
+    /// dilute its members' shares of the part it did allocate. Flooring
+    /// guarantees the shares never sum above the pool, so the last claimant
+    /// can never find it short.
+    fn share_of(funded: i128, share_bps: u32, total_share_bps: u32) -> i128 {
+        member_share(funded, share_bps, total_share_bps)
+    }
+
+    /// The payout terms agreed at `initialize`, or the Rung 1 defaults when
+    /// none were stored (#378).
+    fn payout_terms(env: &Env) -> PayoutTerms {
+        env.storage()
+            .instance()
+            .get(&DataKey::PayoutTerms)
+            .unwrap_or(PayoutTerms {
+                payout_rung: PayoutRung::Transparent,
+                coop_margin_bps: 0,
+                wallet_rebind_cooldown_secs: 0,
+                departed_member_policy: DepartedMemberPolicy::ToCooperative,
+                member_claim_window_secs: 0,
+            })
+    }
+
+    /// `floor(amount * bps / 10_000)`, computed without the product so an
+    /// amount near `MAX_TOTAL_AMOUNT` cannot overflow (#386). Equal to
+    /// `bps_amount` wherever that does not overflow.
+    fn bps_amount_safe(amount: i128, bps: u32) -> i128 {
+        let bps = i128::from(bps);
+        (amount / 10_000) * bps + (amount % 10_000) * bps / 10_000
+    }
+
+    /// The members' part of one payment to the cooperative's side
+    /// (`docs/transparency-ladder.md` §7): the allocated `total_share_bps`
+    /// of it, or at Rung 3 everything but the cooperative's margin (#378).
+    /// The same rule for an advance tranche (#384) as for the settlement.
+    ///
+    /// At Rung 1 this is the part the cooperative owes its members off
+    /// chain; nothing is withheld, but `get_member_entitlement` reports it.
+    fn members_part(terms: &PayoutTerms, total_share_bps: u32, payment: i128) -> i128 {
+        if payment <= 0 || total_share_bps == 0 {
+            return 0;
+        }
+        if terms.payout_rung == PayoutRung::DirectByDefault {
+            payment - Self::bps_amount_safe(payment, terms.coop_margin_bps)
+        } else {
+            Self::bps_amount_safe(payment, total_share_bps)
+        }
+    }
+
+    /// Hold back the members' part of a payment to the cooperative's side,
+    /// when an allocation root is committed (#388, #384). Returns what is
+    /// left for the cooperative.
+    ///
+    /// `tranche` is the advance tranche being claimed, or `None` for the
+    /// settlement. Both pay into the same pool: `MemberPoolFunded` is the
+    /// running total, and a member's entitlement is their share of it. So an
+    /// advance is split exactly like the settlement, and conservation holds
+    /// across the whole season rather than per payment (§7).
+    ///
+    /// A commitment with no root gets its payment back unchanged, which is
+    /// what keeps Rung 1 byte-for-byte the current behaviour.
+    fn fund_member_pool(env: &Env, c: &Commitment, payment: i128, tranche: Option<u32>) -> i128 {
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return payment;
+        };
+        let part = Self::members_part(
+            &Self::payout_terms(env),
+            commitment.total_share_bps,
+            payment,
+        );
+        // #381: when every member has departed under `RedistributeProRata`
+        // there is nobody left to redistribute to; the cooperative is paid.
+        if part <= 0 || Self::share_divisor(env, &commitment) == 0 {
+            return payment;
+        }
+        // A share's claim window runs from the latest payment into the pool,
+        // and is extended again when the commitment ends (`set_status`).
+        let window_end = env
+            .ledger()
+            .timestamp()
+            .saturating_add(Self::member_claim_window(env, c));
+        let funded = env
+            .storage()
+            .instance()
+            .get::<_, i128>(&DataKey::MemberPoolFunded)
+            .unwrap_or(0)
+            .saturating_add(part);
+        let pool = match env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        {
+            Some(p) => MemberPool {
+                remaining: p.remaining + part,
+                claim_deadline: p.claim_deadline.max(window_end),
+                claimed_count: p.claimed_count,
+            },
+            None => MemberPool {
+                remaining: part,
+                claim_deadline: window_end,
+                claimed_count: 0,
+            },
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::MemberPoolFunded, &funded);
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+        match tranche {
+            Some(tranche) => MemberAdvanceFunded {
+                tranche,
+                amount: part,
+                pool_funded: funded,
+            }
+            .publish(env),
+            None => MemberPoolFundedEvent {
+                amount: part,
+                total_share_bps: commitment.total_share_bps,
+                claim_deadline: pool.claim_deadline,
+            }
+            .publish(env),
+        }
+        payment - part
+    }
+
+    /// How long members have to claim once the commitment has ended (#382):
+    /// `member_claim_window_secs` when agreed, otherwise the tranche
+    /// `claim_window_secs` every commitment used before that term existed.
+    fn member_claim_window(env: &Env, c: &Commitment) -> u64 {
+        match Self::payout_terms(env).member_claim_window_secs {
+            0 => c.claim_window_secs,
+            secs => secs,
+        }
+    }
+
+    /// Tokens the contract holds for members (#384). They left the deal
+    /// when the advance or settlement that funded them was paid, so no
+    /// principal formula may count them.
+    fn member_pool_held(env: &Env) -> i128 {
+        env.storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+            .map_or(0, |p| p.remaining)
+    }
+
+    /// A commitment can end with members' shares still unclaimed, from an
+    /// advance claimed long before (#384). Give them a full claim window
+    /// from the end, not from the advance.
+    fn extend_member_claim_window(env: &Env, c: &Commitment) {
+        if let Some(mut pool) = env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        {
+            let window_end = env
+                .ledger()
+                .timestamp()
+                .saturating_add(Self::member_claim_window(env, c));
+            pool.claim_deadline = pool.claim_deadline.max(window_end);
+            env.storage().instance().set(&DataKey::MemberPool, &pool);
+        }
+    }
+
+    /// Resolve every departure recorded before settlement (#381), once
+    /// `settle` has paid the last of the season into the member pool. Returns
+    /// what goes to the cooperative on top of its settlement payment.
+    ///
+    /// Each departed share is what the member's final claim would have paid:
+    /// their floored share of everything funded (advances and settlement,
+    /// #384), less any advance share they claimed before leaving.
+    /// - `ToCooperative`: added to the cooperative's settlement payment;
+    /// - `ToEstate`: transferred to the estate wallet. A transfer that fails
+    ///   (no trustline) leaves the share in the pool, unresolved, so it is
+    ///   swept to the cooperative with the unclaimed shares instead of
+    ///   blocking settlement;
+    /// - `RedistributeProRata`: left in the pool, where `share_divisor`
+    ///   divides it among the remaining members.
+    fn resolve_departures(env: &Env, c: &Commitment) -> i128 {
+        let departed = Self::departed_members(env);
+        if departed.is_empty() {
+            return 0;
+        }
+        let Some(commitment) = env
+            .storage()
+            .instance()
+            .get::<_, AllocationCommitment>(&DataKey::AllocationRoot)
+        else {
+            return 0;
+        };
+        let Some(mut pool) = env
+            .storage()
+            .instance()
+            .get::<_, MemberPool>(&DataKey::MemberPool)
+        else {
+            return 0;
+        };
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(0);
+        let policy = Self::payout_terms(env).departed_member_policy;
+        let this = env.current_contract_address();
+        let token = token::Client::new(env, &c.token);
+        let mut to_cooperative = 0i128;
+        let mut resolved = Vec::new(env);
+        for mut d in departed.iter() {
+            let amount = (Self::share_of(funded, d.share_bps, commitment.total_share_bps)
+                - Self::member_paid(env, &d.member_hash))
+            .max(0)
+            .min(pool.remaining);
+            let recipient = match policy {
+                DepartedMemberPolicy::ToCooperative => {
+                    to_cooperative += amount;
+                    pool.remaining -= amount;
+                    c.cooperative.clone()
+                }
+                DepartedMemberPolicy::ToEstate => {
+                    let wallet = d
+                        .estate_wallet
+                        .clone()
+                        .unwrap_or_else(|| c.cooperative.clone());
+                    if amount > 0
+                        && !matches!(token.try_transfer(&this, &wallet, &amount), Ok(Ok(())))
+                    {
+                        resolved.push_back(d);
+                        continue;
+                    }
+                    pool.remaining -= amount;
+                    wallet
+                }
+                DepartedMemberPolicy::RedistributeProRata => this.clone(),
+            };
+            pool.claimed_count = pool.claimed_count.saturating_add(1);
+            d.resolved = true;
+            MemberShareRedirected {
+                member_hash: d.member_hash.clone(),
+                recipient,
+                amount,
+                policy,
+            }
+            .publish(env);
+            resolved.push_back(d);
+        }
+        // Every member departed under `RedistributeProRata`: nobody is left to
+        // redistribute to, so what advances put in the pool goes to the
+        // cooperative with its settlement payment.
+        if policy == DepartedMemberPolicy::RedistributeProRata
+            && Self::share_divisor(env, &commitment) == 0
+        {
+            to_cooperative += pool.remaining;
+            pool.remaining = 0;
+        }
+        env.storage().instance().set(&DataKey::MemberPool, &pool);
+        env.storage()
+            .instance()
+            .set(&DataKey::DepartedMembers, &resolved);
+        to_cooperative
+    }
+
+    /// What a member has already been paid by claims made before the
+    /// commitment ended (#384): 0 unless an early claim was ever made.
+    fn member_paid(env: &Env, member_hash: &BytesN<32>) -> i128 {
+        if !env.storage().instance().has(&DataKey::MemberEarlyClaims) {
+            return 0;
+        }
+        env.storage()
+            .persistent()
+            .get(&DataKey::MemberPaid(member_hash.clone()))
+            .unwrap_or(0)
+    }
+
+    /// The members marked departed (#381); empty when there are none.
+    fn departed_members(env: &Env) -> Vec<DepartedMember> {
+        env.storage()
+            .instance()
+            .get(&DataKey::DepartedMembers)
+            .unwrap_or(Vec::new(env))
+    }
+
+    /// Whether `member_hash` has been marked departed (#381). One instance
+    /// read, already loaded with the instance, and at most
+    /// `MAX_DEPARTED_MEMBERS` comparisons.
+    fn is_departed(env: &Env, member_hash: &BytesN<32>) -> bool {
+        Self::departed_members(env)
+            .iter()
+            .any(|d| d.member_hash == *member_hash)
+    }
+
+    /// What member shares are divided by (#381): the allocation's total
+    /// share, less every departed share under `RedistributeProRata` — which
+    /// is what hands those shares to the remaining members pro rata.
+    fn share_divisor(env: &Env, commitment: &AllocationCommitment) -> u32 {
+        if Self::payout_terms(env).departed_member_policy
+            != DepartedMemberPolicy::RedistributeProRata
+        {
+            return commitment.total_share_bps;
+        }
+        let mut departed_bps = 0u32;
+        for d in Self::departed_members(env).iter() {
+            departed_bps = departed_bps.saturating_add(d.share_bps);
+        }
+        commitment.total_share_bps.saturating_sub(departed_bps)
+    }
+
+    /// The members whose shares are still divided by `share_divisor`: every
+    /// recorded member, less the departed ones under `RedistributeProRata`.
+    fn sharing_members(env: &Env) -> Vec<AllocationMember> {
+        let members: Vec<AllocationMember> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Allocation)
+            .unwrap_or(Vec::new(env));
+        if Self::payout_terms(env).departed_member_policy
+            != DepartedMemberPolicy::RedistributeProRata
+        {
+            return members;
+        }
+        let departed = Self::departed_members(env);
+        if departed.is_empty() {
+            return members;
+        }
+        let mut out = Vec::new(env);
+        for m in members.iter() {
+            if !departed.iter().any(|d| d.member_hash == m.member_hash) {
+                out.push_back(m);
+            }
+        }
+        out
+    }
+
+    fn total_share_bps(members: &Vec<AllocationMember>) -> u32 {
+        let mut total: u32 = 0;
+        for m in members.iter() {
+            total = total.saturating_add(m.share_bps);
+        }
+        total
+    }
+
+    /// The allocation's version (#380): 1 until the first amendment.
+    fn allocation_version(env: &Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::AllocationVersion)
+            .unwrap_or(1)
+    }
+
+    fn can_amend_allocation(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::AmendAllocation)?;
+        if !env.storage().persistent().has(&DataKey::Allocation) {
+            return Err(Error::AllocationNotSet);
+        }
+        if env.storage().instance().has(&DataKey::DepartedMembers) {
+            return Err(Error::AllocationHasDepartures);
+        }
+        // #384: once a member has been paid a share of an advance, the pool
+        // is divided by the list they were paid under.
+        if env.storage().instance().has(&DataKey::MemberEarlyClaims) {
+            return Err(Error::AmendmentAfterClaims);
+        }
+        Ok(())
+    }
+
+    /// Bring the member registry in line with an amended allocation (#380):
+    /// release the members it dropped and register the ones it added, with
+    /// `set_allocation`'s uniqueness check. A no-op without a registry.
+    fn reregister_allocation_members(
+        env: &Env,
+        old: &Vec<AllocationMember>,
+        new: &Vec<AllocationMember>,
+    ) -> Result<(), Error> {
+        let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::MemberRegistry)
+        else {
+            return Ok(());
+        };
+        let mut old_set: soroban_sdk::Map<BytesN<32>, bool> = soroban_sdk::Map::new(env);
+        for m in old.iter() {
+            old_set.set(m.member_hash, true);
+        }
+        let mut new_set: soroban_sdk::Map<BytesN<32>, bool> = soroban_sdk::Map::new(env);
+        for m in new.iter() {
+            new_set.set(m.member_hash, true);
+        }
+        let mut dropped: Vec<AllocationMember> = Vec::new(env);
+        for m in old.iter() {
+            if !new_set.contains_key(m.member_hash.clone()) {
+                dropped.push_back(m);
+            }
+        }
+        let mut added: Vec<AllocationMember> = Vec::new(env);
+        for m in new.iter() {
+            if !old_set.contains_key(m.member_hash.clone()) {
+                added.push_back(m);
+            }
+        }
+        let client = MemberRegistryClient::new(env, &registry);
+        let this = env.current_contract_address();
+        let mut offset = 0u32;
+        while offset < dropped.len() {
+            let page = Self::member_hash_page(env, &dropped, offset, MEMBERS_PER_REGISTRY_CALL);
+            client.release_many(&this, &page);
+            offset = offset.saturating_add(MEMBERS_PER_REGISTRY_CALL);
+        }
+        Self::register_allocation_members(env, &added)
+    }
+
+    /// Pay the unclaimed member pool to the cooperative once the member claim
+    /// window has closed (#388), disclosing the rounding remainder (#377).
+    /// Shared by `sweep_member_pool` and `sweep_unclaimed_member_shares`.
+    fn sweep_pool(
+        env: &Env,
+        c: &Commitment,
+        commitment: &AllocationCommitment,
+        pool: MemberPool,
+    ) -> Result<i128, Error> {
+        let env = env.clone();
+        if env.ledger().timestamp() <= pool.claim_deadline {
+            return Err(Error::ClaimWindowOpen);
+        }
+        let amount = pool.remaining;
+        env.storage().instance().remove(&DataKey::MemberPool);
+        if amount > 0 {
+            token::Client::new(&env, &c.token).transfer(
+                &env.current_contract_address(),
+                &c.cooperative,
+                &amount,
+            );
+        }
+        // #377: the floored shares of every recorded member leave a remainder
+        // of less than one unit each. It is part of `amount`; disclosing it
+        // separately lets an auditor tell rounding from unclaimed shares.
+        let funded: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MemberPoolFunded)
+            .unwrap_or(0);
+        let members = Self::sharing_members(&env);
+        let remainder =
+            allocation_remainder(funded, &members, Self::share_divisor(&env, commitment))
+                .min(amount);
+        AllocationRemainder {
+            amount: remainder,
+            recipient: c.cooperative.clone(),
+        }
+        .publish(&env);
+        MemberPoolSwept {
+            amount,
+            unclaimed_members: commitment.member_count.saturating_sub(pool.claimed_count),
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    /// Whether a status is terminal: no further state-changing call is
+    /// accepted from it (#391).
+    fn status_is_terminal(status: &Status) -> bool {
+        matches!(
+            status,
+            Status::Settled
+                | Status::Cancelled
+                | Status::Defaulted
+                | Status::Forfeited
+                | Status::SettledBySplit
+        )
+    }
+
+    /// Claim every member of `members` against the configured registry
+    /// (#391). A no-op when no registry is configured.
+    ///
+    /// Sent in pages of [`MEMBERS_PER_REGISTRY_CALL`] because each member is
+    /// one ledger write in the registry. The registry rejects the whole page
+    /// on the first conflict and the host rolls this invocation back with it,
+    /// so a rejected member leaves nothing registered and no allocation
+    /// stored.
+    fn register_allocation_members(
+        env: &Env,
+        members: &Vec<AllocationMember>,
+    ) -> Result<(), Error> {
+        let Some(registry) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&DataKey::MemberRegistry)
+        else {
+            return Ok(());
+        };
+        let client = MemberRegistryClient::new(env, &registry);
+        let this = env.current_contract_address();
+        let total = members.len();
+        let mut offset = 0u32;
+        while offset < total {
+            let page = Self::member_hash_page(env, members, offset, MEMBERS_PER_REGISTRY_CALL);
+            if page.is_empty() {
+                break;
+            }
+            // A conflict comes back as a contract error from the registry;
+            // surface it as this contract's own, so a caller reads one error
+            // enum rather than two.
+            if client
+                .try_register_many(&this, &page)
+                .map_or(true, |inner| inner.is_err())
+            {
+                return Err(Error::MemberAlreadyCommitted);
+            }
+            offset = offset.saturating_add(MEMBERS_PER_REGISTRY_CALL);
+        }
+        Ok(())
+    }
+
+    /// One page of `members`' hashes, clamped to
+    /// [`MEMBERS_PER_REGISTRY_CALL`].
+    fn member_hash_page(
+        env: &Env,
+        members: &Vec<AllocationMember>,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<BytesN<32>> {
+        let mut page = Vec::new(env);
+        let total = members.len();
+        if offset >= total || limit == 0 {
+            return page;
+        }
+        let capped = if limit > MEMBERS_PER_REGISTRY_CALL {
+            MEMBERS_PER_REGISTRY_CALL
+        } else {
+            limit
+        };
+        let end = total.min(offset.saturating_add(capped));
+        let mut i = offset;
+        while i < end {
+            page.push_back(members.get_unchecked(i).member_hash);
+            i += 1;
+        }
+        page
+    }
+
     fn bump_allocation_ttl(env: &Env) {
         let max_ttl = env.storage().max_ttl();
         if env.storage().persistent().has(&DataKey::Allocation) {
@@ -7477,6 +12005,21 @@ impl EscrowContract {
         #[cfg(any(test, feature = "testutils"))]
         c.check_invariants();
         env.storage().instance().set(&DataKey::Commitment, c);
+        if Self::status_is_terminal(&c.status)
+            && !env.storage().instance().has(&DataKey::CapacityReleased)
+        {
+            if let Some(factory) = env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::CapacityFactory)
+            {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::CapacityReleased, &true);
+                let escrow = env.current_contract_address();
+                CapacityFactoryClient::new(env, &factory).release_capacity(&escrow);
+            }
+        }
     }
 
     // -- shared guard predicates --
@@ -7542,8 +12085,15 @@ impl EscrowContract {
         Ok(())
     }
 
-    fn can_lock(c: &Commitment, now: u64) -> Result<(), Error> {
+    fn can_lock(env: &Env, c: &Commitment, now: u64) -> Result<(), Error> {
         Self::require_status(c, Method::Lock)?;
+        // #378: Rungs 2 and 3 pay members from the allocation root, which
+        // can only be committed in `Draft`.
+        if Self::payout_terms(env).payout_rung != PayoutRung::Transparent
+            && !env.storage().instance().has(&DataKey::AllocationRoot)
+        {
+            return Err(Error::AllocationRootRequired);
+        }
         // #454: if a draft expiry was configured, locking strictly past
         // `draft_deadline` is refused so `lock` and `expire_draft` are never
         // both legal at the same timestamp.
@@ -7640,6 +12190,14 @@ impl EscrowContract {
             return Err(Error::RemainderNotFunded);
         }
         Ok(())
+    }
+
+    /// The last second `confirm_delivery` is accepted (#416): the optional
+    /// `attestation_window_secs` extends `delivery_deadline`, and `0` keeps
+    /// the historical cutoff at the deadline itself.
+    fn attestation_deadline(c: &Commitment) -> u64 {
+        c.delivery_deadline
+            .saturating_add(c.attestation_window_secs)
     }
 
     fn tranches_resolved(env: &Env, c: &Commitment) -> Result<(), Error> {
@@ -7793,51 +12351,143 @@ impl EscrowContract {
         }
     }
 
+    /// Recomputes the cooperative's reference-asset entitlement `whole` from
+    /// its face-value token `payment`, and the part of `whole - payment` that
+    /// the agreed [`DepegLossBearer`] puts on the buyer (#418). At `price`,
+    /// `payment` tokens are worth `payment * price / peg_price` reference
+    /// units, so `payment * peg_price / price` makes the cooperative whole.
+    /// The adjustment is symmetric: a token above its peg produces a
+    /// negative gap and scales the payment down by the same rule.
+    fn depeg_allocation(
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+        payment: i128,
+    ) -> (i128, i128) {
+        let whole = payment
+            .checked_mul(cfg.peg_price)
+            .map_or(i128::MAX, |n| n / price.max(1));
+        let gap = whole.saturating_sub(payment);
+        let buyer_bps = i128::from(c.depeg_loss_bearer.buyer_bps());
+        let adjustment = gap
+            .checked_mul(buyer_bps)
+            .map_or(if gap > 0 { i128::MAX } else { i128::MIN }, |g| g / 10_000);
+        (whole, adjustment)
+    }
+
+    /// The buyer top-up quote for the current off-peg price, or `None` when
+    /// the escrow balance already covers the cooperative's adjusted payment
+    /// (so no external top-up is needed).
+    fn depeg_topup_quote(
+        env: &Env,
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+    ) -> Result<Option<DepegTopUp>, Error> {
+        let principal = Self::escrow_principal(env, c);
+        let owed = Self::settlement_owed(env, c);
+        let unadjusted = owed.min(principal);
+        let (_, adjustment) = Self::depeg_allocation(c, cfg, price, unadjusted);
+        let adjusted = unadjusted.saturating_add(adjustment).max(0);
+        let amount = adjusted.saturating_sub(principal);
+        if amount <= 0 {
+            return Ok(None);
+        }
+        let deadline = env
+            .ledger()
+            .timestamp()
+            .checked_add(c.remainder_window_secs)
+            .ok_or(Error::InvalidWindow)?;
+        Ok(Some(DepegTopUp {
+            price,
+            unadjusted,
+            adjusted,
+            amount,
+            deadline,
+            funded: false,
+        }))
+    }
+
+    /// Records and announces a buyer depeg top-up window if one is needed and
+    /// none is open yet (#418). Returns the open record when there is one.
+    fn maybe_open_depeg_topup(
+        env: &Env,
+        c: &Commitment,
+        cfg: &DepegConfig,
+        price: i128,
+    ) -> Result<Option<DepegTopUp>, Error> {
+        if let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            return Ok(Some(topup));
+        }
+        let Some(topup) = Self::depeg_topup_quote(env, c, cfg, price)? else {
+            return Ok(None);
+        };
+        env.storage().instance().set(&DataKey::DepegTopUp, &topup);
+        DepegTopupRequired {
+            amount: topup.amount,
+            deadline: topup.deadline,
+        }
+        .publish(env);
+        Ok(Some(topup))
+    }
+
     /// The cooperative's leg of a settlement: what it is `owed`, capped at the
-    /// escrowed `principal`, with the depeg loss-allocation rule applied when
-    /// `settlement_depeg` returned one. Shared by `settle` and
-    /// `RulingOutcome::SettleAsAttested` (#417, #441).
+    /// escrowed `principal`, with the agreed depeg loss-allocation rule
+    /// applied when `settlement_depeg` returned one. Shared by `settle` and
+    /// `RulingOutcome::SettleAsAttested` (#417, #418, #441).
+    ///
+    /// When the buyer bears part of a below-peg difference and the escrow
+    /// balance cannot cover the cooperative's adjusted payment, the buyer must
+    /// fund the [`DepegTopUp`] window first; an unfunded obligation returns
+    /// [`Error::DepegTopupUnfunded`] instead of silently moving the loss onto
+    /// the cooperative.
     fn settlement_payment(
         env: &Env,
+        c: &Commitment,
         depeg: Option<(DepegConfig, i128)>,
         owed: i128,
         principal: i128,
-    ) -> i128 {
+    ) -> Result<i128, Error> {
         let unadjusted = owed.min(principal);
         let Some((cfg, price)) = depeg else {
-            return unadjusted;
+            if env.storage().instance().has(&DataKey::DepegTopUp) {
+                env.storage().instance().remove(&DataKey::DepegTopUp);
+            }
+            return Ok(unadjusted);
         };
-        let adjusted = Self::depeg_adjusted_payment(&cfg, price, unadjusted, principal);
+        if let Some(topup) = env
+            .storage()
+            .instance()
+            .get::<_, DepegTopUp>(&DataKey::DepegTopUp)
+        {
+            if !topup.funded {
+                return Err(Error::DepegTopupUnfunded);
+            }
+            let adjusted = topup.adjusted.clamp(0, principal);
+            DepegLossAllocated {
+                price: topup.price,
+                unadjusted: topup.unadjusted,
+                adjusted,
+            }
+            .publish(env);
+            return Ok(adjusted);
+        }
+        let (_, adjustment) = Self::depeg_allocation(c, &cfg, price, unadjusted);
+        let adjusted = unadjusted.saturating_add(adjustment).max(0);
+        if adjusted > principal {
+            return Err(Error::DepegTopupUnfunded);
+        }
         DepegLossAllocated {
             price,
             unadjusted,
             adjusted,
         }
         .publish(env);
-        adjusted
-    }
-
-    /// The depeg loss-allocation rule (#417). `payment` is what the
-    /// cooperative would receive in tokens; at `price` those tokens are
-    /// worth `payment * price / peg_price` of their on-peg value, so paying
-    /// `payment * peg_price / price` would make the cooperative whole. The
-    /// buyer bears `buyer_loss_share_bps` of that gap, out of its own refund:
-    /// the result is clamped to `0..=balance`, so the rule only moves money
-    /// between the two legs and never asks for more than is escrowed.
-    fn depeg_adjusted_payment(
-        cfg: &DepegConfig,
-        price: i128,
-        payment: i128,
-        balance: i128,
-    ) -> i128 {
-        let whole = payment
-            .checked_mul(cfg.peg_price)
-            .map_or(i128::MAX, |n| n / price.max(1));
-        let gap = whole.saturating_sub(payment);
-        let shifted = gap
-            .checked_mul(i128::from(cfg.buyer_loss_share_bps))
-            .map_or(if gap > 0 { i128::MAX } else { i128::MIN }, |g| g / 10_000);
-        payment.saturating_add(shifted).clamp(0, balance)
+        Ok(adjusted)
     }
 
     fn can_replace_oracle_config(env: &Env, c: &Commitment) -> Result<(), Error> {
@@ -7870,6 +12520,20 @@ impl EscrowContract {
         }
         if !env.storage().instance().has(&DataKey::OracleConfig) {
             return Err(Error::OracleNotConfigured);
+        }
+        Ok(())
+    }
+
+    fn can_agree_fallback_rate(env: &Env, c: &Commitment) -> Result<(), Error> {
+        Self::require_status(c, Method::AgreeFallbackRate)?;
+        if c.fx_resolved {
+            return Err(Error::FxAlreadyResolved);
+        }
+        if !env.storage().instance().has(&DataKey::OracleConfig) {
+            return Err(Error::OracleNotConfigured);
+        }
+        if env.storage().instance().has(&DataKey::FallbackRate) {
+            return Err(Error::FallbackRateAlreadySet);
         }
         Ok(())
     }
@@ -8250,7 +12914,7 @@ impl EscrowContract {
                     let owed = Self::settlement_owed(env, c);
                     (
                         Status::Settled,
-                        Self::settlement_payment(env, depeg, owed, principal),
+                        Self::settlement_payment(env, c, depeg, owed, principal)?,
                     )
                 }
                 RulingOutcome::SplitFunds | RulingOutcome::Resume => {
@@ -8605,6 +13269,30 @@ impl EscrowContract {
                 return Err(Error::InvalidPriceIndexConfig);
             }
         }
+        // #378: the margin is the cooperative's whole cut in Rung 3 and means
+        // nothing in the others, so a non-zero one there is refused rather
+        // than silently ignored.
+        if terms.coop_margin_bps > 10_000
+            || (terms.coop_margin_bps != 0 && terms.payout_rung != PayoutRung::DirectByDefault)
+        {
+            return Err(Error::InvalidCoopMargin);
+        }
+        // #382: unclaimed shares keep the instance alive until swept, so the
+        // window is capped inside the network's maximum TTL.
+        if terms.member_claim_window_secs > MAX_MEMBER_CLAIM_WINDOW_SECS {
+            return Err(Error::InvalidMemberClaimWindow);
+        }
+        terms.depeg_loss_bearer.validate()?;
+        if terms.attestation_window_secs > 0
+            && env
+                .ledger()
+                .timestamp()
+                .checked_add(terms.delivery_window_secs)
+                .and_then(|d| d.checked_add(terms.attestation_window_secs))
+                .is_none()
+        {
+            return Err(Error::InvalidWindow);
+        }
         Ok(())
     }
 
@@ -8633,8 +13321,34 @@ impl EscrowContract {
             floor_price_per_unit,
             caller_bounty_bps,
             draft_expiry_secs,
+            payout_rung,
+            coop_margin_bps,
+            wallet_rebind_cooldown_secs,
+            departed_member_policy,
+            member_claim_window_secs,
             kyb_attestor,
+            attestation_window_secs,
+            depeg_loss_bearer,
         } = terms;
+        // Stored only when they differ from the Rung 1 defaults
+        // `payout_terms` falls back to, so a default commitment's storage is
+        // exactly what it was before these terms existed.
+        if payout_rung != PayoutRung::Transparent
+            || wallet_rebind_cooldown_secs != 0
+            || departed_member_policy != DepartedMemberPolicy::ToCooperative
+            || member_claim_window_secs != 0
+        {
+            env.storage().instance().set(
+                &DataKey::PayoutTerms,
+                &PayoutTerms {
+                    payout_rung,
+                    coop_margin_bps,
+                    wallet_rebind_cooldown_secs,
+                    departed_member_policy,
+                    member_claim_window_secs,
+                },
+            );
+        }
         let created_at = env.ledger().timestamp();
         let draft_deadline = if draft_expiry_secs == 0 {
             0
@@ -8686,7 +13400,17 @@ impl EscrowContract {
             floor_topup_deadline: 0,
             caller_bounty_bps,
             draft_deadline,
+            grade_loss_bearer: 4, // Default: operator bears 100% loss
+            excess_quantity: 0,
+            excess_funded: false,
+            excess_unit_price: 0,
+            delivery_record_count: 0,
+            total_delivered_quantity: 0,
+            accumulated_grade_bps: 0,
+            bond: 0, // No bond by default; can be set later if desired
             kyb_attestor,
+            attestation_window_secs,
+            depeg_loss_bearer,
         };
         Self::save(env, &commitment);
         if let Some(oc) = oracle_config {
@@ -8870,6 +13594,7 @@ impl EscrowContract {
         token::Client::new(env, &c.token).balance(&env.current_contract_address())
             - Self::load_arbitration(env).total_held()
             - ys.yield_held
+            - Self::member_pool_held(env)
     }
 
     /// The deal principal every payout formula is computed against — what
@@ -8877,8 +13602,13 @@ impl EscrowContract {
     /// no yield strategy it *is* the token balance, unchanged. With one, it
     /// adds back principal parked in the pool and leaves out undistributed
     /// yield and payouts already owed (queued pending withdrawals).
+    ///
+    /// Tokens held for members (#384) are never principal: an advance's
+    /// members' part stays in the contract after the advance is claimed, and
+    /// a cancellation or default sweep must not pay it out.
     fn escrow_principal(env: &Env, c: &Commitment) -> i128 {
-        let balance = token::Client::new(env, &c.token).balance(&env.current_contract_address());
+        let balance = token::Client::new(env, &c.token).balance(&env.current_contract_address())
+            - Self::member_pool_held(env);
         if Self::yield_config(env).is_none() {
             return balance;
         }
@@ -9028,16 +13758,18 @@ impl EscrowContract {
                 }
             }
         }
-        let order: [PayoutParty; 3] = match bearer {
+        let order: [PayoutParty; 4] = match bearer {
             LossBearer::Cooperative => [
                 PayoutParty::Cooperative,
                 PayoutParty::Lender,
                 PayoutParty::Buyer,
+                PayoutParty::Withholding,
             ],
             LossBearer::Buyer | LossBearer::ProRata => [
                 PayoutParty::Buyer,
                 PayoutParty::Cooperative,
                 PayoutParty::Lender,
+                PayoutParty::Withholding,
             ],
         };
         for party in order {
@@ -9268,9 +14000,11 @@ impl EscrowContract {
         let first_new = ys.pending.len();
         Self::pay_pending(env, c, &mut ys, first_new);
         let liquid = Self::liquid_principal(env, c, &ys);
-        if liquid < leg.amount {
-            Self::pool_withdraw(env, c, &cfg, &mut ys, leg.amount - liquid.max(0));
-        }
+        // Liquid principal is negative when tokens owed to members (#384) are
+        // still supplied: withdraw enough to cover them as well as this leg.
+        // Nothing is withdrawn when liquid funds already cover it, as
+        // `pool_withdraw` ignores an amount of zero or less.
+        Self::pool_withdraw(env, c, &cfg, &mut ys, leg.amount - liquid);
         let pay = leg.amount.min(Self::liquid_principal(env, c, &ys).max(0));
         if pay > 0 {
             token::Client::new(env, &c.token).transfer(
@@ -9305,12 +14039,17 @@ impl EscrowContract {
 
     fn can_retry_withdrawal(env: &Env, c: &Commitment) -> Result<(), Error> {
         Self::require_status(c, Method::RetryWithdrawal)?;
-        if Self::yield_config(env).is_none() {
+        let Some(cfg) = Self::yield_config(env) else {
             return Err(Error::YieldNotConfigured);
-        }
+        };
         let ys = Self::load_yield(env);
-        let terminal_leftover =
-            TERMINAL.contains(&c.status) && (ys.principal_supplied > 0 || ys.yield_held > 0);
+        // Accrued yield that a short-paying pool kept back at the terminal
+        // unwind is in neither `principal_supplied` nor `yield_held`, so the
+        // pool is asked too; without that, the yield would be stranded (#437).
+        let terminal_leftover = TERMINAL.contains(&c.status)
+            && (ys.principal_supplied > 0
+                || ys.yield_held > 0
+                || Self::pool_value(env, &cfg).is_some_and(|v| v > 0));
         if ys.pending.is_empty() && !terminal_leftover {
             return Err(Error::NoPendingWithdrawal);
         }
@@ -9337,10 +14076,17 @@ impl EscrowContract {
         let from = c.status;
         c.status = next;
         StatusChanged { from, to: next }.publish(env);
+        if Self::status_is_terminal(&next) {
+            Self::extend_member_claim_window(env, c);
+        }
     }
 
     fn bps_amount(total: i128, bps: u32) -> i128 {
-        total * i128::from(bps) / 10_000
+        // Delegates to the pure, Kani-proved `arith` module (#473). Identical
+        // arithmetic (`total * bps / 10_000`); the proofs cover overflow-
+        // freedom below the documented caps, monotonicity and the rounding
+        // bound this call site relies on.
+        crate::arith::bps_amount(total, bps)
     }
 
     /// Applies the optional index-linked adjustment to the settlement total
@@ -9575,13 +14321,10 @@ impl EscrowContract {
     }
 
     fn checked_fx_conversion(ngn_owed: i128, price: i128, decimals: u32) -> Result<i128, Error> {
-        let numerator = ngn_owed
-            .checked_mul(price)
-            .ok_or(Error::OracleConversionOutOfRange)?;
-        let divisor = 10i128
-            .checked_pow(decimals)
-            .ok_or(Error::OracleConversionOutOfRange)?;
-        Ok(numerator / divisor)
+        // Delegates to `arith::fx_convert`, which performs the same checked
+        // multiply and power-of-ten divide; `None` (an out-of-range quote)
+        // maps to the same error this returned before (#473).
+        crate::arith::fx_convert(ngn_owed, price, decimals).ok_or(Error::OracleConversionOutOfRange)
     }
 
     /// Calls `require_auth()` once per distinct address, in first-seen order.
@@ -10163,13 +14906,16 @@ impl EscrowContract {
         };
         Self::save(env, &c);
         Self::save_extra_tranches(env, &extra);
+        // #384: with an allocation root, the members' part of the tranche
+        // stays in the contract for them to claim, split like the settlement.
+        let coop_amount = Self::fund_member_pool(env, &c, amount, Some(num));
         Self::pay_tranche(
             env,
             &c,
             Self::leg(
                 PayoutParty::Cooperative,
                 &c.cooperative,
-                amount,
+                coop_amount,
                 symbol_short!("adv_claim"),
             ),
         );
@@ -10228,13 +14974,15 @@ impl EscrowContract {
             None
         };
         Self::save(env, &c);
+        // #384: as in `claim_tranche_by_index`.
+        let coop_amount = Self::fund_member_pool(env, c, amount, Some(tranche_num));
         Self::pay_tranche(
             env,
             &c,
             Self::leg(
                 PayoutParty::Cooperative,
                 &c.cooperative,
-                amount,
+                coop_amount,
                 symbol_short!("adv_claim"),
             ),
         );

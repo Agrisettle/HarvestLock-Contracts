@@ -114,6 +114,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "delivery_window_secs"
                       },
                       "val": {
@@ -156,9 +164,15 @@
                     },
                     {
                       "key": {
-                        "symbol": "kyb_attestor"
+                        "symbol": "payout_rung"
                       },
-                      "val": "void"
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
                     },
                     {
                       "key": {
@@ -174,6 +188,14 @@
                       },
                       "val": {
                         "i128": "10000000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -229,7 +251,7 @@
                         "symbol": "fx_cap"
                       },
                       "val": {
-                        "i128": "122271046583"
+                        "i128": "133895953451"
                       }
                     },
                     {
@@ -237,7 +259,7 @@
                         "symbol": "fx_floor"
                       },
                       "val": {
-                        "i128": "73472087767"
+                        "i128": "74545217473"
                       }
                     },
                     {
@@ -247,6 +269,12 @@
                       "val": {
                         "u64": "3600"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "max_divergence_bps"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -266,7 +294,37 @@
                     },
                     {
                       "key": {
+                        "symbol": "secondary_oracle"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "secondary_price_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "secondary_stellar_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "stellar_asset"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "twap_records"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "twap_window_secs"
                       },
                       "val": "void"
                     }
@@ -466,7 +524,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                     },
                     {
-                      "i128": "2227104658"
+                      "i128": "3389595345"
                     }
                   ]
                 }
@@ -553,7 +611,7 @@
                       "val": {
                         "vec": [
                           {
-                            "i128": "566292861554"
+                            "i128": "506194567657"
                           },
                           {
                             "u64": "0"
@@ -996,7 +1054,7 @@
                               "symbol": "fx_adjusted_total"
                             },
                             "val": {
-                              "i128": "12227104658"
+                              "i128": "13389595345"
                             }
                           },
                           {
@@ -1012,7 +1070,7 @@
                               "symbol": "fx_recorded_price"
                             },
                             "val": {
-                              "i128": "566292861554"
+                              "i128": "506194567657"
                             }
                           },
                           {
@@ -1036,7 +1094,7 @@
                               "symbol": "fx_shortfall_amount"
                             },
                             "val": {
-                              "i128": "2227104658"
+                              "i128": "3389595345"
                             }
                           },
                           {
@@ -1080,12 +1138,6 @@
                                 }
                               ]
                             }
-                          },
-                          {
-                            "key": {
-                              "symbol": "kyb_attestor"
-                            },
-                            "val": "void"
                           },
                           {
                             "key": {
@@ -1240,7 +1292,7 @@
                               "symbol": "fx_cap"
                             },
                             "val": {
-                              "i128": "122271046583"
+                              "i128": "133895953451"
                             }
                           },
                           {
@@ -1248,7 +1300,7 @@
                               "symbol": "fx_floor"
                             },
                             "val": {
-                              "i128": "73472087767"
+                              "i128": "74545217473"
                             }
                           },
                           {
@@ -1258,6 +1310,12 @@
                             "val": {
                               "u64": "3600"
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "max_divergence_bps"
+                            },
+                            "val": "void"
                           },
                           {
                             "key": {
@@ -1277,7 +1335,37 @@
                           },
                           {
                             "key": {
+                              "symbol": "secondary_oracle"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "secondary_price_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "secondary_stellar_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "stellar_asset"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "twap_records"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
+                              "symbol": "twap_window_secs"
                             },
                             "val": "void"
                           }
@@ -1318,7 +1406,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "987772895342"
+                      "i128": "986610404655"
                     }
                   },
                   {
@@ -1370,7 +1458,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "12227104658"
+                      "i128": "13389595345"
                     }
                   },
                   {

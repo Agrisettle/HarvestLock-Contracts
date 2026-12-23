@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24.x"
 
@@ -55,7 +55,7 @@ jobs:
             | tee chaos-report.md
 
       - name: Upload chaos report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: chaos-report
           path: chaos-report.md
@@ -93,7 +93,7 @@ jobs:
         run: cargo install --locked stellar-cli
 
       - name: Install Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24.x"
 

@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest>=8
+nbmake>=1.5
+ipykernel>=6
+# only to regenerate the bindings:
+stellar-contract-bindings==0.6.0b0

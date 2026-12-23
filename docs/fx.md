@@ -22,7 +22,8 @@ An oracle-configured commitment has:
 - `denominated_amount`: the deal's true value in the selected currency,
   in the 7-decimal convention.
 - optional FX collar (#421): `fx_floor` and `fx_cap`, in the oracle's raw
-  price units. `resolve_fx_shortfall` clamps the quote into
+  price units, or at 14 decimals when a second source is set, since the rate
+  is then normalised (#419). `resolve_fx_shortfall` clamps the quote into
   `[fx_floor, fx_cap]` before converting. See [FX collar](#fx-collar).
 - `total_amount`: the settlement token amount originally escrowed.
 
@@ -65,6 +66,21 @@ oracle_config configured?
 The source selector is per commitment. `price_asset` selects the fiat/CEX
 feed and `stellar_asset` selects the DEX feed. The source and asset are
 checked together; exactly one selector is accepted.
+
+The `read Reflector lastprice` step has two opt-in variants:
+
+- **Second source (#419).** With `secondary_oracle` set, the step runs for each
+  source. Both usable and within `max_divergence_bps`: their midpoint. Both
+  usable but further apart: `OraclePricesDiverged`. One unusable: the other's
+  rate. Neither usable: `OracleStale` if either is stale, otherwise the
+  primary's error. The rate is normalised to 14 decimals, so `read decimals`
+  is not repeated.
+- **Time-weighted rate (#420).** With `twap_records` and `twap_window_secs` set,
+  each source's rate is an average over `prices` instead of `lastprice`. Too
+  little history in the window is `OracleHistoryTooThin`.
+
+Both are proved in `contracts/escrow/tests/oracle_median_twap.rs`, and specified
+in [`0002-interface-spec.md`](./0002-interface-spec.md#2-get_oracle_config).
 
 ## Worked examples
 
@@ -207,8 +223,14 @@ It is opt-in and agreed once, in `Draft`, by buyer + cooperative through
   `stellar_asset`, exactly one) and its `max_age_secs`;
 - `peg_price` — e.g. `10^14` for $1.00 on a 14-decimal oracle;
 - `depeg_threshold_bps` — the deviation that still counts as on-peg;
-- `max_hold_secs` — the longest settlement may wait (at most 30 days);
-- `buyer_loss_share_bps` — the loss-allocation rule.
+- `max_hold_secs` — the longest settlement may wait (at most 30 days).
+
+The loss-allocation rule itself is agreed at lock-in in
+`CommitmentTerms::depeg_loss_bearer` (#418): `Cooperative` (the default, the
+party holding the escrowed token bears the depeg), `Buyer`, or
+`Split(bps)` where the buyer bears `bps` of the difference (`0..=10_000`);
+the cooperative bears the rest. `DepegConfig::buyer_loss_share_bps` is the
+legacy #417 field, retained for ABI compatibility and ignored at settlement.
 
 ```text
 settle (breaker agreed)
@@ -220,6 +242,9 @@ settle (breaker agreed)
 └─ hold used (closed, or expired)
    ├─ fresh quote in band  -> settle at face value
    ├─ fresh quote off-peg  -> loss-allocation rule at that price
+   │  ├─ buyer's share fits in escrow -> pay it out of the remainder
+   │  └─ buyer's share exceeds escrow -> require the funded top-up window
+   │     (DepegTopupUnfunded until fund_depeg_topup; expires to Defaulted)
    └─ feed unreadable      -> rule at the hold's last observed price
                               (face value if none was observed)
 
@@ -227,6 +252,7 @@ check_peg (permissionless, Delivered)
 ├─ no hold, off-peg or unreadable -> open hold until now + max_hold_secs
 ├─ hold open, fresh in-band quote -> close it (PegHoldRecovered)
 ├─ hold open, still off-peg       -> refresh observed_price; expiry fixed
+├─ hold expired off-peg           -> open buyer top-up window if needed
 └─ otherwise                      -> no change (one hold per commitment)
 ```
 
@@ -237,28 +263,66 @@ The hold sits beside the status rather than being a new `Status` variant, for
 the reason `refresh_fx_quote_status` gives: it gates one step of settlement,
 and the commitment stays `Delivered` throughout.
 
-**Loss-allocation rule.** The cooperative's token payment `X` is worth
-`X * price / peg_price` on-peg; paying `X * peg_price / price` would make it
-whole. The buyer bears `buyer_loss_share_bps` of that gap, out of its own
-refund, and the result is clamped to the remainder actually escrowed:
+**Loss-allocation rule (#418).** The cooperative's face token payment `X`
+is recomputed in the reference asset at `price`: `X` tokens are worth
+`X * price / peg_price` on-peg, so `whole = X * peg_price / price` is the
+token amount that would make the cooperative whole. The agreed
+`DepegLossBearer` allocates the difference `whole - X`:
 
 ```text
-whole    = X * peg_price / price
-payment  = X + (whole - X) * buyer_loss_share_bps / 10_000
-payment  = clamp(payment, 0, remainder)
+whole      = X * peg_price / price
+buyer_bps  = 10_000 for Buyer, 0 for Cooperative, bps for Split(bps)
+adjusted   = X + (whole - X) * buyer_bps / 10_000
 ```
 
-Example: 200,000 owed, token at $0.95, buyer bears half → whole = 210,526,
-payment = 205,263. `0` leaves the cooperative bearing the depeg; `10_000`
-grosses it up fully. The rule is symmetric: a token trading *above* its peg
-scales the payment down the same way. `settle` emits `DepegLossAllocated`
-with the payment before and after. A `SettleAsAttested` ruling goes through the
-same check and the same rule.
+When `adjusted` fits inside the escrow remainder, `settle` pays it out of the
+remainder and refunds the rest to the buyer. When `adjusted > remainder` (the
+buyer's share exceeds what is escrowed), `check_peg` (or `fund_depeg_topup`
+on demand) opens a `DepegTopUp` window for `amount = adjusted - remainder`
+with `deadline = now + remainder_window_secs`, emitting
+`DepegTopupRequired`. `settle` refuses with `DepegTopupUnfunded` until the
+buyer calls `fund_depeg_topup` (buyer auth, deadline-inclusive, emitting
+`DepegTopupFunded`); after the deadline, anyone may call
+`expire_depeg_topup_window` to default the buyer and sweep escrow to the
+cooperative. A fresh in-band quote (`check_peg`) clears an unfunded top-up
+and settles at face value. `settle` emits `DepegLossAllocated` with the
+payment before and after. A `SettleAsAttested` ruling goes through the same
+check and the same rule.
 
-Proved by the `depeg_*`, `prolonged_depeg_*`, `a_dead_peg_oracle_*`,
-`a_stale_peg_quote_*`, `an_oracle_that_dies_mid_hold_*` and
-`a_commitment_gets_one_peg_hold_only` tests in
-`contracts/escrow/tests/oracle_fault_injection.rs`.
+**Worked examples.** Default deal: total `1,000,000`, advances `150,000 +
+150,000` already claimed, remainder `700,000` funded, half delivery at
+`settlement_bps = 5,000`, so the cooperative's face payment is `X = 200,000`
+and the buyer's face refund is `500,000`.
+
+| price | bearer | whole = `X * peg/price` | adjusted | cooperative receives | buyer refund |
+| --- | --- | ---: | ---: | ---: | ---: |
+| $0.95 (`95_000_000_000_000`) | `Cooperative` | 210,526 | 200,000 | 200,000 | 500,000 |
+| $0.95 | `Buyer` | 210,526 | 210,526 | 210,526 | 489,474 |
+| $0.95 | `Split(5_000)` | 210,526 | 205,263 | 205,263 | 494,737 |
+| $1.05 (`105_000_000_000_000`) | `Buyer` | 190,476 | 190,476 | 190,476 | 509,524 |
+
+Each row conserves the `700,000` remainder: cooperative payment + buyer
+refund = `700,000`, and the contract ends at a zero balance.
+
+**Top-up example.** Advances covering `9,000` bps leave a `100,000` remainder;
+full delivery owes `X = 100,000`. At $0.95 with `Buyer`, `whole =
+105,263`; `adjusted = 105,263`, so `amount = 5,263` exceeds the escrow
+balance. `check_peg` after the hold expires records the window. `settle`
+refuses with `DepegTopupUnfunded`; after the buyer funds `5,263`, escrow holds
+`105,263`, and `settle` pays the cooperative `105,263` and refunds `0`.
+Conservation: initial escrow `100,000` + buyer top-up `5,263` = cooperative
+`105,263` + buyer refund `0`. If the deadline lapses unfunded,
+`expire_depeg_topup_window` transitions to `Defaulted` and sweeps the
+`100,000` to the cooperative.
+
+Proved by `worked_example_*`, `buyer_topup_window_funds_the_reference_asset_difference`,
+`fund_depeg_topup_opens_the_window_on_demand`,
+`expired_depeg_topup_defaults_the_buyer_to_the_cooperative`,
+`funding_exactly_at_the_topup_deadline_succeeds`,
+`peg_recovery_clears_an_unfunded_topup_and_settles_at_face`, and the
+conservation loop `depeg_settlement_conserves_the_remainder_for_every_bearer_and_price`
+in `contracts/escrow/tests/depeg_loss_bearer.rs`. The #417 hold tests in
+`contracts/escrow/tests/oracle_fault_injection.rs` remain covered as well.
 
 ## Fault matrix
 
@@ -267,15 +331,17 @@ The matrix below is generated from
 `contracts/escrow/tests/oracle_fault_injection.rs`. The test also checks that
 this table is present in this document.
 
-The current contract has two implemented source shapes and a freshness
-check. The peg and collar axes now drive the real contract paths: `active`
-configures a collar that caps the quote, and the test asserts the conversion
-used the capped rate; `depeg` agrees a depeg breaker whose feed is off-peg,
-and the test asserts `resolve_fx_shortfall` is unaffected while `settle`
-refuses with `DepegDetected` (the breaker gates settlement, not FX
-resolution). Neither changes the `resolve_fx_shortfall` error or event, so
-the table below is unchanged. Divergence is still a future axis, pinned as a
-no-op.
+Every axis drives a real contract path:
+
+- **Divergence** (#419): every case has a second source, quoting the same price
+  (aligned) or 10% more (divergent) against a 1% bound.
+- **Collar** (#421): `active` configures a collar that caps the quote, and the
+  test asserts the conversion used the capped rate.
+- **Peg** (#417): `depeg` agrees a depeg breaker whose feed is off-peg, and the
+  test asserts `resolve_fx_shortfall` is unaffected while `settle` refuses with
+  `DepegDetected` (the breaker gates settlement, not FX resolution).
+
+Peg and collar change neither the `resolve_fx_shortfall` error nor its event.
 
 | source | staleness | divergence | peg | collar | status | error | event |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -283,10 +349,10 @@ no-op.
 | fiat | fresh | aligned | healthy | active | Delivered | — | fx_resolved |
 | fiat | fresh | aligned | depeg | none | Delivered | — | fx_resolved |
 | fiat | fresh | aligned | depeg | active | Delivered | — | fx_resolved |
-| fiat | fresh | divergent | healthy | none | Delivered | — | fx_resolved |
-| fiat | fresh | divergent | healthy | active | Delivered | — | fx_resolved |
-| fiat | fresh | divergent | depeg | none | Delivered | — | fx_resolved |
-| fiat | fresh | divergent | depeg | active | Delivered | — | fx_resolved |
+| fiat | fresh | divergent | healthy | none | Delivered | OraclePricesDiverged | — |
+| fiat | fresh | divergent | healthy | active | Delivered | OraclePricesDiverged | — |
+| fiat | fresh | divergent | depeg | none | Delivered | OraclePricesDiverged | — |
+| fiat | fresh | divergent | depeg | active | Delivered | OraclePricesDiverged | — |
 | fiat | stale | aligned | healthy | none | Delivered | OracleStale | — |
 | fiat | stale | aligned | healthy | active | Delivered | OracleStale | — |
 | fiat | stale | aligned | depeg | none | Delivered | OracleStale | — |
@@ -299,10 +365,10 @@ no-op.
 | dex | fresh | aligned | healthy | active | Delivered | — | fx_resolved |
 | dex | fresh | aligned | depeg | none | Delivered | — | fx_resolved |
 | dex | fresh | aligned | depeg | active | Delivered | — | fx_resolved |
-| dex | fresh | divergent | healthy | none | Delivered | — | fx_resolved |
-| dex | fresh | divergent | healthy | active | Delivered | — | fx_resolved |
-| dex | fresh | divergent | depeg | none | Delivered | — | fx_resolved |
-| dex | fresh | divergent | depeg | active | Delivered | — | fx_resolved |
+| dex | fresh | divergent | healthy | none | Delivered | OraclePricesDiverged | — |
+| dex | fresh | divergent | healthy | active | Delivered | OraclePricesDiverged | — |
+| dex | fresh | divergent | depeg | none | Delivered | OraclePricesDiverged | — |
+| dex | fresh | divergent | depeg | active | Delivered | OraclePricesDiverged | — |
 | dex | stale | aligned | healthy | none | Delivered | OracleStale | — |
 | dex | stale | aligned | healthy | active | Delivered | OracleStale | — |
 | dex | stale | aligned | depeg | none | Delivered | OracleStale | — |
@@ -311,11 +377,3 @@ no-op.
 | dex | stale | divergent | healthy | active | Delivered | OracleStale | — |
 | dex | stale | divergent | depeg | none | Delivered | OracleStale | — |
 | dex | stale | divergent | depeg | active | Delivered | OracleStale | — |
-
-## Planned branches
-
-TWAP / divergence behavior is not implemented by the current contract. It is
-intentionally not described as a live guarantee. When it is added, the matrix
-above must change that axis from "no-op" to an exact status/error/event and
-the corresponding test must exercise the real contract path. The collar
-(#421) and depeg breaker (#417) are implemented; see their sections above.

@@ -89,6 +89,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "attestation_window_secs"
+                      },
+                      "val": {
+                        "u64": "0"
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "caller_bounty_bps"
                       },
                       "val": {
@@ -113,10 +121,42 @@
                     },
                     {
                       "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "delivery_window_secs"
                       },
                       "val": {
                         "u64": "10368000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "departed_member_policy"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "ToCooperative"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "depeg_loss_bearer"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Cooperative"
+                          }
+                        ]
                       }
                     },
                     {
@@ -161,6 +201,26 @@
                     },
                     {
                       "key": {
+                        "symbol": "member_claim_window_secs"
+                      },
+                      "val": {
+                        "u64": "0"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "payout_rung"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
@@ -173,6 +233,14 @@
                       },
                       "val": {
                         "i128": "1000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -596,6 +664,14 @@
                         "map": [
                           {
                             "key": {
+                              "symbol": "accumulated_grade_bps"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "advance1_bps"
                             },
                             "val": {
@@ -656,6 +732,22 @@
                             },
                             "val": {
                               "bool": false
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "attestation_window_secs"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "bond"
+                            },
+                            "val": {
+                              "i128": "0"
                             }
                           },
                           {
@@ -724,6 +816,26 @@
                           },
                           {
                             "key": {
+                              "symbol": "delivery_record_count"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "depeg_loss_bearer"
+                            },
+                            "val": {
+                              "vec": [
+                                {
+                                  "symbol": "Cooperative"
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "dispute_count"
                             },
                             "val": {
@@ -756,6 +868,30 @@
                             },
                             "val": {
                               "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "excess_funded"
+                            },
+                            "val": {
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "excess_quantity"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "excess_unit_price"
+                            },
+                            "val": {
+                              "i128": "0"
                             }
                           },
                           {
@@ -860,6 +996,14 @@
                             },
                             "val": {
                               "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "grade_loss_bearer"
+                            },
+                            "val": {
+                              "u32": 4
                             }
                           },
                           {
@@ -991,6 +1135,14 @@
                             },
                             "val": {
                               "i128": "1000000"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "total_delivered_quantity"
+                            },
+                            "val": {
+                              "u32": 0
                             }
                           },
                           {

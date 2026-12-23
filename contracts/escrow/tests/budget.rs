@@ -41,11 +41,13 @@
 //! this is a *relative* regression guard against the same build harness, not a
 //! fee quote. Absolute testnet charges stay in `docs/gas-costs.md`.
 
-use harvestlock_escrow::testutils::test_meta;
+use harvestlock_escrow::testutils::{allocation_tree, test_meta, MemberLeaf};
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
     panel_commitment, AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason,
-    EscalationConfig, EscrowContract, EscrowContractClient, LossBearer, OracleConfig, PanelConfig,
-    PanelVote, RulingOutcome, YieldConfig, YieldRecipient, MAX_PANEL_ARBITERS,
+    EscalationConfig, EscrowContract, EscrowContractClient, LossBearer, MemberShare, OracleConfig,
+    PanelConfig, PanelVote, RulingOutcome, YieldConfig, YieldRecipient, MAX_DEPARTED_MEMBERS,
+    MAX_PANEL_ARBITERS, MAX_PUSH_SHARES,
 };
 use soroban_sdk::testutils::{Address as _, EnvTestConfig, Ledger as _};
 use soroban_sdk::{token, Address, BytesN, Env, Symbol, Vec as OnChainVec};
@@ -99,6 +101,22 @@ const PUBLIC_METHODS: &[&str] = &[
     "oracle_rate",
     "set_allocation",
     "get_allocation",
+    "set_allocation_root",
+    "get_allocation_root",
+    "get_member_pool",
+    "has_claimed",
+    "get_member_entitlement",
+    "quote_share",
+    "claim_share",
+    "sweep_member_pool",
+    "bind_member_wallet",
+    "get_member_wallet",
+    "push_shares",
+    "sweep_unclaimed_member_shares",
+    "amend_allocation",
+    "get_allocation_version",
+    "mark_member_departed",
+    "get_departed_members",
     "set_cover",
     "get_cover",
     "lock",
@@ -300,6 +318,10 @@ struct Sample {
     write_entries: u64,
     read_bytes: u64,
     write_bytes: u64,
+    /// Estimated total fee in stroops from the SDK's mainnet fee snapshot.
+    /// Not part of `budget.snapshot` (whose six-metric format is fixed); it is
+    /// emitted for the cost-trend page (#480).
+    fee: i64,
 }
 
 impl Sample {
@@ -413,6 +435,12 @@ impl Scene {
             stellar_asset: None,
             max_age_secs: ORACLE_MAX_AGE,
             denominated_amount: ORACLE_DENOMINATED,
+            secondary_oracle: None,
+            secondary_price_asset: None,
+            secondary_stellar_asset: None,
+            max_divergence_bps: None,
+            twap_records: None,
+            twap_window_secs: None,
             fx_floor: None,
             fx_cap: None,
         }
@@ -440,6 +468,26 @@ fn yield_cfg(pool: &Address) -> YieldConfig {
 }
 
 fn scene(with_oracle: bool) -> Scene {
+    scene_with(with_oracle, PayoutRung::Transparent, 0)
+}
+
+/// [`scene`] on a given transparency-ladder rung (#378).
+fn scene_with(with_oracle: bool, payout_rung: PayoutRung, coop_margin_bps: u32) -> Scene {
+    scene_with_policy(
+        with_oracle,
+        payout_rung,
+        coop_margin_bps,
+        harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+    )
+}
+
+/// [`scene_with`] under a given departed-member policy (#381).
+fn scene_with_policy(
+    with_oracle: bool,
+    payout_rung: PayoutRung,
+    coop_margin_bps: u32,
+    departed_member_policy: harvestlock_escrow::DepartedMemberPolicy,
+) -> Scene {
     let env = fresh_env();
     env.mock_all_auths();
 
@@ -472,6 +520,12 @@ fn scene(with_oracle: bool) -> Scene {
         stellar_asset: None,
         max_age_secs: ORACLE_MAX_AGE,
         denominated_amount: ORACLE_DENOMINATED,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
         fx_floor: None,
         fx_cap: None,
     });
@@ -488,7 +542,14 @@ fn scene(with_oracle: bool) -> Scene {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        payout_rung,
+        coop_margin_bps,
+        wallet_rebind_cooldown_secs: 0,
+        departed_member_policy,
+        member_claim_window_secs: 0,
         kyb_attestor: None,
+        attestation_window_secs: 0,
+        depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
     };
     contract.initialize(
         &buyer,
@@ -525,6 +586,33 @@ impl Recorder {
         }
     }
 
+    /// [`Self::measure`] with no budget limit during the call, for a call whose
+    /// test-only bookkeeping would overrun the SDK's default test budget.
+    fn measure_unbounded<R>(
+        &mut self,
+        scene: &Scene,
+        method: &'static str,
+        call: impl FnOnce() -> R,
+    ) -> R {
+        scene.env.cost_estimate().budget().reset_unlimited();
+        let out = call();
+        let budget = scene.env.cost_estimate().budget();
+        let used = scene.env.cost_estimate().resources();
+        self.samples.push((
+            method,
+            Sample {
+                cpu: budget.cpu_instruction_cost(),
+                mem: budget.memory_bytes_cost(),
+                read_entries: u64::from(used.memory_read_entries),
+                write_entries: u64::from(used.write_entries),
+                read_bytes: u64::from(used.disk_read_bytes),
+                write_bytes: u64::from(used.write_bytes),
+                fee: scene.env.cost_estimate().fee().total,
+            },
+        ));
+        out
+    }
+
     /// Resets the meter, runs exactly one successful contract call, then reads
     /// the metered figures. `reset_default()` before the call is what keeps
     /// scenario setup out of the measurement; the SDK additionally resets
@@ -543,8 +631,13 @@ impl Recorder {
                 write_entries: u64::from(used.write_entries),
                 read_bytes: u64::from(used.disk_read_bytes),
                 write_bytes: u64::from(used.write_bytes),
+                fee: scene.env.cost_estimate().fee().total,
             },
         ));
+        // Lift the limit again for whatever setup follows in the same scene
+        // (building a 200-member tree, binding 20 wallets): it is not
+        // measured, and the next `measure` resets to the default first.
+        scene.env.cost_estimate().budget().reset_unlimited();
         out
     }
 }
@@ -591,7 +684,14 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         rec.measure(&scene, "initialize", || {
             scene.contract.initialize(
@@ -639,6 +739,207 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
         rec.measure(&s, "get_allocation", || s.contract.get_allocation());
     }
 
+    // --- member payouts: the allocation root, Rungs 2 and 3 (#376–#379) ----
+    // Every scene here uses the largest allocation `set_allocation` records
+    // (200 members), so these are the worst cases the `Vec` path can reach.
+    {
+        let s = scene(false);
+        let (members, _) = members_200(&s.env);
+        // Building 200 leaves (and the tree) runs host hashing outside any
+        // contract call, which no invocation resets; `measure` resets the
+        // meter to the default budget before each measured call anyway.
+        s.env.cost_estimate().budget().reset_unlimited();
+        rec.measure(&s, "set_allocation_200", || {
+            s.contract.set_allocation(&members)
+        });
+        rec.measure(&s, "get_allocation_200", || s.contract.get_allocation());
+    }
+    {
+        let s = scene_with(false, PayoutRung::MemberClaims, 0);
+        let (members, leaves) = members_200(&s.env);
+        // Building 200 leaves (and the tree) runs host hashing outside any
+        // contract call, which no invocation resets; `measure` resets the
+        // meter to the default budget before each measured call anyway.
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.contract.set_allocation(&members);
+        let (root, proofs) = allocation_tree(&s.env, &leaves);
+        rec.measure(&s, "set_allocation_root", || {
+            s.contract.set_allocation_root(&root)
+        });
+        rec.measure(&s, "get_allocation_root", || {
+            s.contract.get_allocation_root()
+        });
+        s.to_delivered();
+        rec.measure(&s, "settle_member_pool", || s.contract.settle());
+        rec.measure(&s, "get_member_pool", || s.contract.get_member_pool());
+        let first = &leaves[0];
+        rec.measure(&s, "quote_share", || {
+            s.contract.quote_share(&first.share_bps)
+        });
+        rec.measure(&s, "claim_share", || {
+            s.contract.claim_share(
+                &first.member_hash,
+                &first.share_bps,
+                &first.wallet,
+                &proofs[0],
+            )
+        });
+        rec.measure(&s, "has_claimed", || {
+            s.contract.has_claimed(&first.member_hash)
+        });
+        s.advance(WINDOW + 1);
+        rec.measure(&s, "sweep_member_pool", || s.contract.sweep_member_pool());
+    }
+    {
+        let s = scene_with(false, PayoutRung::DirectByDefault, 500);
+        let (members, leaves) = members_200(&s.env);
+        // Building 200 leaves (and the tree) runs host hashing outside any
+        // contract call, which no invocation resets; `measure` resets the
+        // meter to the default budget before each measured call anyway.
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.contract.set_allocation(&members);
+        let (root, proofs) = allocation_tree(&s.env, &leaves);
+        s.contract.set_allocation_root(&root);
+        let first = &leaves[0];
+        rec.measure(&s, "bind_member_wallet", || {
+            s.contract
+                .bind_member_wallet(&first.member_hash, &first.wallet)
+        });
+        rec.measure(&s, "get_member_wallet", || {
+            s.contract.get_member_wallet(&first.member_hash)
+        });
+        for l in leaves.iter().take(MAX_PUSH_SHARES as usize + 1).skip(1) {
+            s.contract.bind_member_wallet(&l.member_hash, &l.wallet);
+        }
+        s.to_delivered();
+        rec.measure(&s, "settle_direct", || s.contract.settle());
+        let page = |from: usize, n: usize| {
+            let mut v = OnChainVec::new(&s.env);
+            for i in from..from + n {
+                v.push_back(MemberShare {
+                    member_hash: leaves[i].member_hash.clone(),
+                    share_bps: leaves[i].share_bps,
+                    wallet: leaves[i].wallet.clone(),
+                    proof: proofs[i].clone(),
+                });
+            }
+            v
+        };
+        let one = page(0, 1);
+        rec.measure(&s, "push_shares", || s.contract.push_shares(&one));
+        let full = page(1, MAX_PUSH_SHARES as usize);
+        // A full page: the host's test-only auth recording (run after the
+        // call, on the same meter) overruns the SDK's default test budget at
+        // this size, though the call itself is far inside the network limits
+        // (`docs/gas-costs.md`). Same figures, measured with the limit lifted.
+        rec.measure_unbounded(&s, "push_shares_page", || s.contract.push_shares(&full));
+    }
+
+    // --- advances paid per member (#384) and the entitlement view (#385) -----
+    {
+        let s = scene_with(false, PayoutRung::MemberClaims, 0);
+        let (members, leaves) = members_200(&s.env);
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.contract.set_allocation(&members);
+        let (root, proofs) = allocation_tree(&s.env, &leaves);
+        s.contract.set_allocation_root(&root);
+        s.contract.lock();
+        s.contract.release_advance_1();
+        rec.measure(&s, "claim_advance_1_member_pool", || {
+            s.contract.claim_advance_1()
+        });
+        let first = &leaves[0];
+        rec.measure(&s, "claim_share_before_settlement", || {
+            s.contract.claim_share(
+                &first.member_hash,
+                &first.share_bps,
+                &first.wallet,
+                &proofs[0],
+            )
+        });
+        rec.measure(&s, "get_member_entitlement", || {
+            s.contract.get_member_entitlement(&first.member_hash)
+        });
+    }
+
+    // --- the member lifecycle (#380–#382), at 200 members -------------------
+    {
+        let s = scene_with(false, PayoutRung::MemberClaims, 0);
+        let (members, leaves) = members_200(&s.env);
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.contract.set_allocation(&members);
+        let (root, _) = allocation_tree(&s.env, &leaves);
+        s.contract.set_allocation_root(&root);
+        // The same 200 members with one basis point moved between two of
+        // them: the same total, so only the list and the root change.
+        let mut swapped = leaves.clone();
+        swapped[0].share_bps += 1;
+        swapped[1].share_bps -= 1;
+        let mut amended = OnChainVec::new(&s.env);
+        for l in &swapped {
+            amended.push_back(AllocationMember {
+                member_hash: l.member_hash.clone(),
+                share_bps: l.share_bps,
+            });
+        }
+        let (new_root, _) = allocation_tree(&s.env, &swapped);
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.to_locked();
+        let new_root = Some(new_root);
+        rec.measure(&s, "amend_allocation", || {
+            s.contract.amend_allocation(&amended, &new_root)
+        });
+        rec.measure(&s, "get_allocation_version", || {
+            s.contract.get_allocation_version()
+        });
+    }
+    {
+        // ToCooperative, after settlement: the departure pays at once, the
+        // costliest branch.
+        let s = scene_with(false, PayoutRung::MemberClaims, 0);
+        let (members, leaves) = members_200(&s.env);
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.contract.set_allocation(&members);
+        let (root, _) = allocation_tree(&s.env, &leaves);
+        s.contract.set_allocation_root(&root);
+        s.to_delivered();
+        s.contract.settle();
+        let last = &leaves[199];
+        rec.measure(&s, "mark_member_departed", || {
+            s.contract
+                .mark_member_departed(&last.member_hash, &None, &None)
+        });
+        rec.measure(&s, "get_departed_members", || {
+            s.contract.get_departed_members()
+        });
+    }
+    {
+        // RedistributeProRata with the most departures settlement resolves.
+        let s = scene_with_policy(
+            false,
+            PayoutRung::MemberClaims,
+            0,
+            harvestlock_escrow::DepartedMemberPolicy::RedistributeProRata,
+        );
+        let (members, leaves) = members_200(&s.env);
+        s.env.cost_estimate().budget().reset_unlimited();
+        s.contract.set_allocation(&members);
+        let (root, _) = allocation_tree(&s.env, &leaves);
+        s.contract.set_allocation_root(&root);
+        s.to_delivered();
+        // Departures at the end of the list, so the measured sweep page is
+        // the first 20 members, each a claimed-marker read and an event.
+        for l in leaves.iter().skip(200 - MAX_DEPARTED_MEMBERS as usize) {
+            s.contract
+                .mark_member_departed(&l.member_hash, &None, &None);
+        }
+        rec.measure(&s, "settle_with_departures", || s.contract.settle());
+        s.advance(WINDOW + 1);
+        rec.measure(&s, "sweep_unclaimed_member_shares", || {
+            s.contract.sweep_unclaimed_member_shares(&0)
+        });
+    }
+
     // --- funding and the advance tranches -----------------------------------
     {
         let s = scene(false);
@@ -668,7 +969,14 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 100,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -838,7 +1146,14 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 900,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -897,7 +1212,14 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 900,
             caller_bounty_bps: 50,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         contract.initialize(
             &buyer,
@@ -1142,7 +1464,14 @@ fn record_all() -> std::vec::Vec<(&'static str, Sample)> {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         };
         rec.measure(&s, "initialize_rollover", || {
             next.initialize_rollover(
@@ -1542,6 +1871,7 @@ fn comparison_names_the_method_that_moved_and_by_how_much() {
         write_entries: 1,
         read_bytes: 0,
         write_bytes: 100,
+        fee: 0,
     };
     let regressed = Sample { cpu: 1_100, ..base };
     let mut baseline = BTreeMap::new();
@@ -1620,4 +1950,49 @@ fn budget_baseline_covers_every_public_method() {
             "the baseline must keep its `{required}` coverage (#222)"
         );
     }
+}
+
+/// #480 — when CI sets `COST_TREND_JSON`, emit the measured samples (including
+/// the SDK's fee estimate) as JSON for `.github/scripts/cost_trend.py`. The
+/// normal test run does nothing and keeps the committed baseline check intact.
+#[test]
+fn emit_cost_trend_json_when_requested() {
+    let Ok(path) = std::env::var("COST_TREND_JSON") else {
+        return;
+    };
+    let samples = record_all();
+    let mut out = String::from("[");
+    for (i, (method, s)) in samples.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"method\":\"{method}\",\"cpu\":{},\"mem\":{},\"read_entries\":{},\"write_entries\":{},\"read_bytes\":{},\"write_bytes\":{},\"fee_stroops\":{}}}",
+            s.cpu, s.mem, s.read_entries, s.write_entries, s.read_bytes, s.write_bytes, s.fee
+        ));
+    }
+    out.push(']');
+    fs::write(&path, out).unwrap_or_else(|e| panic!("write {path}: {e}"));
+}
+
+/// The largest allocation `set_allocation` records: 200 members of 50 bps
+/// (#376), with the wallets their Rung 2/3 leaves commit to.
+fn members_200(env: &Env) -> (OnChainVec<AllocationMember>, std::vec::Vec<MemberLeaf>) {
+    let mut members = OnChainVec::new(env);
+    let mut leaves = std::vec::Vec::new();
+    for i in 0..200u32 {
+        let mut bytes = [0u8; 32];
+        bytes[..4].copy_from_slice(&i.to_be_bytes());
+        let member_hash = BytesN::from_array(env, &bytes);
+        members.push_back(AllocationMember {
+            member_hash: member_hash.clone(),
+            share_bps: 50,
+        });
+        leaves.push(MemberLeaf {
+            member_hash,
+            share_bps: 50,
+            wallet: Address::generate(env),
+        });
+    }
+    (members, leaves)
 }

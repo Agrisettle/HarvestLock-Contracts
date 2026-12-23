@@ -1,0 +1,48 @@
+{
+  "events": [
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Draft",
+        "Locked"
+      ]
+    }
+  ],
+  "expected": {
+    "delivery": {
+      "delivered_quantity": 0,
+      "grade_index": 0,
+      "settlement_bps": 0
+    },
+    "funding": {
+      "remainder_funded": false
+    },
+    "fx": {
+      "adjusted_total": "0",
+      "resolved": false,
+      "shortfall_amount": "0",
+      "shortfall_deadline": "0",
+      "shortfall_funded": false
+    },
+    "parties": {
+      "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+    },
+    "schema_version": 7,
+    "status": "Locked",
+    "tranches": {
+      "advance1": {
+        "claimed": false,
+        "expired": false
+      },
+      "advance2": {
+        "claimed": false,
+        "expired": false
+      }
+    }
+  },
+  "genesis": {
+    "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+  },
+  "name": "locked"
+}

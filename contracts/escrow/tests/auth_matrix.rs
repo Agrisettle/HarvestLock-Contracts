@@ -22,12 +22,14 @@ mod common;
 
 use common::{world, World, CONTRACTED_QUANTITY, DELIVERY_WINDOW, GRADE_PRICE_BPS, WINDOW};
 use harvestlock_escrow::testutils::test_meta;
+use harvestlock_escrow::PayoutRung;
 use harvestlock_escrow::{
-    AllocationMember, ArbiterConfig, CommitmentTerms, DisputeReason, EscrowContract,
-    EscrowContractClient, OracleConfig, RulingOutcome,
+    AllocationMember, ArbiterConfig, CommitmentTerms, DeliveryEvidence, DisputeReason,
+    EscrowContract, EscrowContractClient, LossBearer, OracleConfig, RulingOutcome, YieldConfig,
+    YieldRecipient,
 };
-use soroban_sdk::testutils::{Address as _, AuthorizedFunction};
-use soroban_sdk::{token, Address, BytesN, Env, Symbol};
+use soroban_sdk::testutils::{Address as _, AuthorizedFunction, MockAuth};
+use soroban_sdk::{token, Address, BytesN, Env, IntoVal, Symbol};
 
 // ---------------------------------------------------------------------------
 // Minimal oracle stand-in (same wire shape as src/test.rs::mock_oracle)
@@ -290,7 +292,14 @@ fn initialize_requires_exactly_buyer() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &None,
@@ -462,6 +471,28 @@ fn confirm_delivery_requires_exactly_warehouse() {
     );
 }
 
+#[test]
+fn confirm_delivery_with_evidence_requires_exactly_warehouse() {
+    let w = world(1_500, 2_000);
+    drive_to_remainder_funded(&w);
+    let _ = w.env.auths();
+    w.contract.confirm_delivery_with_evidence(
+        &CONTRACTED_QUANTITY,
+        &0,
+        &DeliveryEvidence {
+            moisture_bp: 1_300,
+            aflatoxin_ppb: 6,
+            evidence_hash: BytesN::from_array(&w.env, &[0x11u8; 32]),
+        },
+    );
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.warehouse],
+        "confirm_delivery_with_evidence",
+    );
+}
+
 // ---------------------------------------------------------------------------
 // §1 matrix — multi-party methods
 // ---------------------------------------------------------------------------
@@ -599,6 +630,12 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
         stellar_asset: None,
         max_age_secs: 3_600,
         denominated_amount: 1_500_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
         fx_floor: None,
         fx_cap: None,
     };
@@ -628,7 +665,14 @@ fn setup_with_shortfall() -> (World, mock_oracle::MockOracleClient<'static>) {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &test_meta(&env),
         &Some(oracle_config),
@@ -849,7 +893,14 @@ fn initialize_rollover_requires_exactly_buyer_and_cooperative() {
             floor_price_per_unit: 0,
             caller_bounty_bps: 0,
             draft_expiry_secs: 0,
+            payout_rung: PayoutRung::Transparent,
+            coop_margin_bps: 0,
+            wallet_rebind_cooldown_secs: 0,
+            departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+            member_claim_window_secs: 0,
             kyb_attestor: None,
+            attestation_window_secs: 0,
+            depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         },
         &None,
     );
@@ -993,4 +1044,458 @@ fn fund_floor_topup_requires_buyer_and_expire_floor_topup_window_is_permissionle
         &[],
         "expire_floor_topup_window",
     );
+}
+
+// ---------------------------------------------------------------------------
+// #481 — remaining public methods and multi-contract replay scoping
+// ---------------------------------------------------------------------------
+
+mod mock_pool {
+    use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Env};
+
+    #[contract]
+    pub struct MockPool;
+
+    #[contractimpl]
+    impl MockPool {
+        pub fn init(env: Env, token: Address) {
+            env.storage().instance().set(&symbol_short!("tok"), &token);
+        }
+
+        pub fn set_frozen(env: Env, frozen: bool) {
+            env.storage().instance().set(&symbol_short!("frz"), &frozen);
+        }
+
+        pub fn supply(env: Env, from: Address, amount: i128) {
+            from.require_auth();
+            if env
+                .storage()
+                .instance()
+                .get(&symbol_short!("frz"))
+                .unwrap_or(false)
+            {
+                panic!("frozen");
+            }
+            let t: Address = env.storage().instance().get(&symbol_short!("tok")).unwrap();
+            token::Client::new(&env, &t).transfer(&from, &env.current_contract_address(), &amount);
+            let held: i128 = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("pos"))
+                .unwrap_or(0);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("pos"), &(held + amount));
+        }
+
+        pub fn withdraw(env: Env, from: Address, to: Address, amount: i128) {
+            from.require_auth();
+            if env
+                .storage()
+                .instance()
+                .get(&symbol_short!("frz"))
+                .unwrap_or(false)
+            {
+                panic!("frozen");
+            }
+            let t: Address = env.storage().instance().get(&symbol_short!("tok")).unwrap();
+            let held: i128 = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("pos"))
+                .unwrap_or(0);
+            let send = amount.min(held);
+            token::Client::new(&env, &t).transfer(&env.current_contract_address(), &to, &send);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("pos"), &(held - send));
+        }
+
+        pub fn balance(env: Env, _id: Address) -> i128 {
+            env.storage()
+                .instance()
+                .get(&symbol_short!("pos"))
+                .unwrap_or(0)
+        }
+    }
+}
+
+fn yield_pool(w: &World) -> Address {
+    let pool_id = w.env.register(mock_pool::MockPool, ());
+    mock_pool::MockPoolClient::new(&w.env, &pool_id).init(&w.token.address);
+    pool_id
+}
+
+fn yield_config(pool: Address) -> YieldConfig {
+    YieldConfig {
+        pool,
+        max_utilisation_bps: 10_000,
+        recipient: YieldRecipient::Buyer,
+        loss_bearer: LossBearer::Buyer,
+    }
+}
+
+fn arbitration_world() -> (World, Address) {
+    let w = world(1_500, 2_000);
+    let arbiter = Address::generate(&w.env);
+    w.token_admin.mint(&w.cooperative, &100_000);
+    w.contract.configure_arbitration(&ArbiterConfig {
+        arbiter: arbiter.clone(),
+        fee_amount: 10_000,
+        buyer_fee_bps: 5_000,
+        bond_amount: 0,
+        ruling_window_secs: 3_600,
+    });
+    (w, arbiter)
+}
+
+#[test]
+fn replace_oracle_config_requires_buyer_and_cooperative() {
+    let (w, oracle) = setup_with_shortfall();
+    drive_to_delivered_oracle(&w);
+    let new_config = OracleConfig {
+        oracle_contract: oracle.address.clone(),
+        price_asset: Some(Symbol::new(&w.env, "GBP")),
+        stellar_asset: None,
+        max_age_secs: 7_200,
+        denominated_amount: 1_500_000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
+    };
+    let _ = w.env.auths();
+    w.contract.replace_oracle_config(&new_config);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "replace_oracle_config",
+    );
+}
+
+#[test]
+fn extend_delivery_deadline_requires_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    drive_to_locked(&w);
+    let deadline = w.contract.get_commitment().delivery_deadline;
+    let _ = w.env.auths();
+    w.contract.extend_delivery_deadline(&(deadline + 100));
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "extend_delivery_deadline",
+    );
+}
+
+#[test]
+fn claim_all_open_tranches_requires_exactly_cooperative() {
+    let w = world(1_500, 2_000);
+    drive_to_advance2_released(&w);
+    let _ = w.env.auths();
+    w.contract.claim_all_open_tranches();
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.cooperative],
+        "claim_all_open_tranches",
+    );
+}
+
+#[test]
+fn reassign_operator_requires_buyer_cooperative_and_incoming_operator() {
+    let w = world(1_500, 2_000);
+    drive_to_locked(&w);
+    let new_operator = Address::generate(&w.env);
+    let _ = w.env.auths();
+    w.contract.reassign_operator(&new_operator);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative, &new_operator],
+        "reassign_operator",
+    );
+}
+
+#[test]
+fn add_evidence_requires_exactly_caller() {
+    let w = world(1_500, 2_000);
+    drive_to_disputed(&w);
+    let hash = BytesN::from_array(&w.env, &[9u8; 32]);
+    let _ = w.env.auths();
+    w.contract.add_evidence(&w.buyer, &hash);
+    assert_exact_signers(&w.env, &w.contract.address, &[&w.buyer], "add_evidence");
+}
+
+#[test]
+fn resolve_dispute_split_requires_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    drive_to_disputed(&w);
+    let _ = w.env.auths();
+    w.contract.resolve_dispute_split(&5_000);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "resolve_dispute_split",
+    );
+}
+
+#[test]
+fn configure_arbitration_requires_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    let arbiter = Address::generate(&w.env);
+    let _ = w.env.auths();
+    w.contract.configure_arbitration(&ArbiterConfig {
+        arbiter,
+        fee_amount: 10_000,
+        buyer_fee_bps: 5_000,
+        bond_amount: 0,
+        ruling_window_secs: 3_600,
+    });
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "configure_arbitration",
+    );
+}
+
+#[test]
+fn fund_arbiter_fee_requires_exactly_payer() {
+    for label in ["buyer", "cooperative"] {
+        let (w, _arbiter) = arbitration_world();
+        drive_to_locked(&w);
+        w.contract.flag_dispute(&w.buyer, &None, &None);
+        let payer = if label == "buyer" {
+            w.buyer.clone()
+        } else {
+            w.cooperative.clone()
+        };
+        let _ = w.env.auths();
+        w.contract.fund_arbiter_fee(&payer);
+        assert_exact_signers(
+            &w.env,
+            &w.contract.address,
+            &[&payer],
+            &format!("fund_arbiter_fee({label})"),
+        );
+    }
+}
+
+#[test]
+fn accept_arbitration_requires_exactly_arbiter() {
+    let (w, arbiter) = arbitration_world();
+    drive_to_locked(&w);
+    w.contract.flag_dispute(&w.buyer, &None, &None);
+    w.contract.fund_arbiter_fee(&w.buyer);
+    w.contract.fund_arbiter_fee(&w.cooperative);
+    let _ = w.env.auths();
+    w.contract.accept_arbitration();
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&arbiter],
+        "accept_arbitration",
+    );
+}
+
+#[test]
+fn arbiter_rule_split_requires_exactly_arbiter() {
+    let (w, arbiter) = arbitration_world();
+    drive_to_locked(&w);
+    w.contract.flag_dispute(&w.buyer, &None, &None);
+    w.contract.fund_arbiter_fee(&w.buyer);
+    w.contract.fund_arbiter_fee(&w.cooperative);
+    w.contract.accept_arbitration();
+    let _ = w.env.auths();
+    w.contract.arbiter_rule_split(&5_000);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&arbiter],
+        "arbiter_rule_split",
+    );
+}
+
+#[test]
+fn forfeit_arbiter_bond_is_permissionless() {
+    let (w, _arbiter) = arbitration_world();
+    drive_to_locked(&w);
+    w.contract.flag_dispute(&w.buyer, &None, &None);
+    w.contract.fund_arbiter_fee(&w.buyer);
+    w.contract.fund_arbiter_fee(&w.cooperative);
+    w.contract.accept_arbitration();
+    let deadline = w.contract.get_arbitration_state().ruling_deadline;
+    w.set_time(deadline + 1);
+    let _ = w.env.auths();
+    w.contract.forfeit_arbiter_bond();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "forfeit_arbiter_bond");
+}
+
+#[test]
+fn configure_yield_requires_buyer_and_cooperative() {
+    let w = world(1_500, 2_000);
+    let pool = yield_pool(&w);
+    let _ = w.env.auths();
+    w.contract.configure_yield(&yield_config(pool));
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.buyer, &w.cooperative],
+        "configure_yield",
+    );
+}
+
+#[test]
+fn retry_withdrawal_is_permissionless() {
+    let w = world(1_500, 2_000);
+    let pool_id = yield_pool(&w);
+    let pool = mock_pool::MockPoolClient::new(&w.env, &pool_id);
+    w.contract.configure_yield(&yield_config(pool_id));
+    w.contract.lock();
+    w.contract.release_advance_1();
+    w.contract.claim_advance_1();
+    w.contract.mark_checkpoint();
+    w.contract.release_advance_2();
+    pool.set_frozen(&true);
+    w.contract.claim_advance_2();
+    assert_eq!(w.contract.get_yield_state().pending.len(), 1);
+    pool.set_frozen(&false);
+    let _ = w.env.auths();
+    w.contract.retry_withdrawal();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "retry_withdrawal");
+}
+
+#[test]
+fn assign_and_revoke_receivable_require_cooperative_and_lender() {
+    let w = world(1_500, 2_000);
+    let lender = Address::generate(&w.env);
+    let _ = w.env.auths();
+    w.contract.assign_receivable(&lender, &100_000);
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.cooperative, &lender],
+        "assign_receivable",
+    );
+    let _ = w.env.auths();
+    w.contract.revoke_receivable();
+    assert_exact_signers(
+        &w.env,
+        &w.contract.address,
+        &[&w.cooperative, &lender],
+        "revoke_receivable",
+    );
+}
+
+#[test]
+fn remaining_views_require_no_auth() {
+    let w = world(1_500, 2_000);
+    let _ = w.env.auths();
+    let _ = w.contract.get_metadata();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_metadata");
+    let _ = w.env.auths();
+    let _ = w.contract.get_price_index_config();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_price_index_config");
+    let _ = w.env.auths();
+    let _ = w.contract.get_price_index_base();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_price_index_base");
+    let _ = w.env.auths();
+    let _ = w.contract.get_commitment_view();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_commitment_view");
+    let _ = w.env.auths();
+    let _ = w.contract.available_actions();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "available_actions");
+    let _ = w.env.auths();
+    let _ = w.contract.get_dispute_evidence();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_dispute_evidence");
+    let _ = w.env.auths();
+    let _ = w.contract.get_arbiter_config();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_arbiter_config");
+    let _ = w.env.auths();
+    let _ = w.contract.get_arbitration_state();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_arbitration_state");
+    let _ = w.env.auths();
+    let _ = w.contract.get_yield_config();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_yield_config");
+    let _ = w.env.auths();
+    let _ = w.contract.get_yield_state();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_yield_state");
+    let _ = w.env.auths();
+    let _ = w.contract.get_receivable();
+    assert_exact_signers(&w.env, &w.contract.address, &[], "get_receivable");
+}
+
+/// #481 replay scoping: a cooperative + lender consent staged for one escrow
+/// must not authorize the same call on a second escrow with the same parties.
+#[test]
+fn receivable_auth_entry_for_one_escrow_cannot_authorize_another() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let buyer = Address::generate(&env);
+    let cooperative = Address::generate(&env);
+    let warehouse = Address::generate(&env);
+    let a = common::world_in_with_terms(
+        &env,
+        buyer.clone(),
+        cooperative.clone(),
+        warehouse.clone(),
+        common::Terms::default(),
+    );
+    let b = common::world_in_with_terms(
+        &env,
+        buyer,
+        cooperative,
+        warehouse,
+        common::Terms::default(),
+    );
+    let lender = Address::generate(&env);
+
+    let for_b = common::mock_invoke(
+        &b.contract.address,
+        "assign_receivable",
+        (lender.clone(), 100_000i128).into_val(&env),
+    );
+    let for_a = common::mock_invoke(
+        &a.contract.address,
+        "assign_receivable",
+        (lender.clone(), 100_000i128).into_val(&env),
+    );
+    b.env.mock_auths(&[
+        MockAuth {
+            address: &b.cooperative,
+            invoke: &for_b,
+        },
+        MockAuth {
+            address: &lender,
+            invoke: &for_a,
+        },
+    ]);
+
+    let result = b.contract.try_assign_receivable(&lender, &100_000);
+    assert!(
+        matches!(result, Err(Err(_))),
+        "an A-scoped receivable entry must not authorize B: {result:?}"
+    );
+    assert_eq!(b.contract.get_receivable(), None);
+
+    // Positive control: both entries scoped to B succeed.
+    b.env.mock_auths(&[
+        MockAuth {
+            address: &b.cooperative,
+            invoke: &for_b,
+        },
+        MockAuth {
+            address: &lender,
+            invoke: &for_b,
+        },
+    ]);
+    b.contract.assign_receivable(&lender, &100_000);
+    assert!(b.contract.get_receivable().is_some());
 }
