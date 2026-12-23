@@ -1,0 +1,13 @@
+{
+  "name": "@harvestlock/projection",
+  "version": "0.1.0",
+  "description": "Rebuilds a HarvestLock commitment's event-derivable state from its event stream, with no chain reads.",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test \"test/**/*.ts\""
+  },
+  "license": "Apache-2.0"
+}

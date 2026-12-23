@@ -1,0 +1,66 @@
+{
+  "events": [
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Draft",
+        "Locked"
+      ]
+    },
+    {
+      "data": null,
+      "name": "status_changed",
+      "topics": [
+        "Locked",
+        "Advance1Released"
+      ]
+    },
+    {
+      "data": {
+        "amount": "300000",
+        "to": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+      },
+      "name": "tranche_claimed",
+      "topics": [
+        1
+      ]
+    }
+  ],
+  "expected": {
+    "delivery": {
+      "delivered_quantity": 0,
+      "grade_index": 0,
+      "settlement_bps": 0
+    },
+    "funding": {
+      "remainder_funded": false
+    },
+    "fx": {
+      "adjusted_total": "0",
+      "resolved": false,
+      "shortfall_amount": "0",
+      "shortfall_deadline": "0",
+      "shortfall_funded": false
+    },
+    "parties": {
+      "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+    },
+    "schema_version": 8,
+    "status": "Advance1Released",
+    "tranches": {
+      "advance1": {
+        "claimed": true,
+        "expired": false
+      },
+      "advance2": {
+        "claimed": false,
+        "expired": false
+      }
+    }
+  },
+  "genesis": {
+    "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+  },
+  "name": "advance1_claimed"
+}

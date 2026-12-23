@@ -25,9 +25,13 @@ Options:
   -s, --stranger <IDENTITY>         Stranger/third-party identity (default: e2e-stranger, or $STRANGER)
   -d, --deployer <IDENTITY>         Deployer identity (default: e2e-deployer, or $DEPLOYER)
   -t, --token <CONTRACT_ID>         Token SAC address (default: issued classic asset via test-asset.sh)
+  -a, --asset-code <CODE>           Issued test asset code (default: HLUSD, or $ASSET_CODE)
+      --oracle-config <JSON>        Oracle config JSON for the commitment (default: null)
+      --wasm-hash <HASH>            Use an already-installed escrow WASM hash
+      --legacy-interface            Use the pre-terms legacy initialize interface
       --native-token                Use native XLM SAC instead of an issued asset
   -o, --output <PATH>               Transcript output file (default: transcripts/e2e-testnet-<timestamp>.json)
-      --scenario <all|happy|default|non-delivery> Scenario to run (default: all)
+      --scenario <all|happy|default|non-delivery|receipt-lifecycle> Scenario to run (default: all)
   -h, --help                        Show this help message
 USAGE
 }
@@ -38,7 +42,11 @@ COOP="${COOPERATIVE:-e2e-coop}"
 WAREHOUSE="${WAREHOUSE:-e2e-wh}"
 STRANGER="${STRANGER:-e2e-stranger}"
 DEPLOYER="${DEPLOYER:-e2e-deployer}"
+ASSET_CODE="${ASSET_CODE:-HLUSD}"
 TOKEN=""
+ORACLE_CONFIG=""
+WASM_HASH=""
+LEGACY_INTERFACE=0
 USE_NATIVE_TOKEN=0
 OUTPUT_PATH=""
 SELECTED_SCENARIO="all"
@@ -69,13 +77,30 @@ while [[ $# -gt 0 ]]; do
       DEPLOYER="$2"
       shift 2
       ;;
+    -a|--asset-code)
+      ASSET_CODE="$2"
+      shift 2
+      ;;
     -t|--token)
       TOKEN="$2"
       shift 2
       ;;
+    --oracle-config)
+      ORACLE_CONFIG="$2"
+      shift 2
+      ;;
+    --wasm-hash)
+      WASM_HASH="$2"
+      shift 2
+      ;;
+    --legacy-interface)
+      LEGACY_INTERFACE=1
+      shift
+      ;;
     --native-token)
+      # Resolved per network below: the native SAC's contract ID is derived
+      # from the network passphrase, so testnet's ID does not exist elsewhere.
       USE_NATIVE_TOKEN=1
-      TOKEN="CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
       shift
       ;;
     -o|--output)
@@ -124,6 +149,11 @@ ensure_identity() {
 }
 
 log "============================================================================="
+
+DEPLOY_INTERFACE_ARGS=()
+if [[ "$LEGACY_INTERFACE" -eq 1 ]]; then
+  DEPLOY_INTERFACE_ARGS+=(--legacy-interface)
+fi
 log "HarvestLock Escrow E2E Live Lifecycle Suite"
 log "============================================================================="
 log "Network:        $NETWORK"
@@ -149,11 +179,16 @@ STRANGER_ADDR="$(stellar keys address "$STRANGER")"
 DEPLOYER_ADDR="$(stellar keys address "$DEPLOYER")"
 
 # Setup token: use issued asset by default (exact zero-dust balances) or native XLM SAC
-if [[ -z "$TOKEN" ]]; then
-  log "==> Setting up test asset (HLUSD) with trustlines and buyer mint (300,000,000 stroops)..."
+if [[ -z "$TOKEN" && "$USE_NATIVE_TOKEN" -eq 1 ]]; then
+  # A fresh local network has no native SAC yet; on testnet/futurenet it
+  # already exists and the deploy is a harmless no-op failure.
+  stellar contract asset deploy --asset native --source-account "$DEPLOYER" --network "$NETWORK" >/dev/null 2>&1 || true
+  TOKEN="$(stellar contract id asset --asset native --network "$NETWORK")"
+elif [[ -z "$TOKEN" ]]; then
+  log "==> Setting up test asset ($ASSET_CODE) with trustlines and buyer mint (300,000,000 stroops)..."
   TOKEN="$("$SCRIPT_DIR/test-asset.sh" \
     --network "$NETWORK" \
-    --asset-code HLUSD \
+    --asset-code "$ASSET_CODE" \
     --buyer "$BUYER" \
     --cooperative "$COOP" \
     --amount 300000000 \
@@ -198,6 +233,17 @@ get_contract_status() {
   echo "Unknown"
 }
 
+get_fx_resolved() {
+  local contract_id="$1"
+  local raw
+  raw="$(stellar contract invoke --id "$contract_id" --source-account "$DEPLOYER" --network "$NETWORK" --send=no -- get_commitment 2>&1 || true)"
+  if echo "$raw" | grep -q '"fx_resolved":true'; then
+    echo "true"
+  else
+    echo "false"
+  fi
+}
+
 # Extract transaction hash from CLI output
 extract_tx_hash() {
   local output="$1"
@@ -222,14 +268,16 @@ invoke_step() {
 
   log "    [Step $step_num] $caller -> $action (${call_args[*]:-})..."
   local out=""
+  local tx_hash="unknown"
   local success=0
   for attempt in {1..3}; do
     if [[ ${#call_args[@]} -gt 0 ]]; then
-      out="$(stellar contract invoke --id "$contract_id" --source-account "$caller" --network "$NETWORK" -- "$action" "${call_args[@]}" 2>&1 || true)"
+      out="$(stellar contract invoke --id "$contract_id" --source-account "$caller" --network "$NETWORK" --send=yes -- "$action" "${call_args[@]}" 2>&1 || true)"
     else
-      out="$(stellar contract invoke --id "$contract_id" --source-account "$caller" --network "$NETWORK" -- "$action" 2>&1 || true)"
+      out="$(stellar contract invoke --id "$contract_id" --source-account "$caller" --network "$NETWORK" --send=yes -- "$action" 2>&1 || true)"
     fi
-    if echo "$out" | grep -q "Transaction submitted successfully"; then
+    tx_hash="$(extract_tx_hash "$out")"
+    if echo "$out" | grep -q "Transaction submitted successfully" && [[ "$tx_hash" != "unknown" ]]; then
       success=1
       break
     fi
@@ -237,8 +285,15 @@ invoke_step() {
     local check_st
     check_st="$(get_contract_status "$contract_id")"
     if [[ "$check_st" == "$expect_status" ]]; then
-      success=1
-      break
+      if [[ "$action" == "resolve_fx_shortfall" ]]; then
+        if [[ "$(get_fx_resolved "$contract_id")" == "true" ]]; then
+          success=1
+          break
+        fi
+      else
+        success=1
+        break
+      fi
     fi
     log "      [attempt $attempt failed: $(echo "$out" | grep -oE '(Request timeout|error:.*)' | head -n1 || echo 'retrying...'), retrying in 3s...]"
     sleep 3
@@ -250,8 +305,10 @@ invoke_step() {
     return 1
   fi
 
-  local tx_hash
-  tx_hash="$(extract_tx_hash "$out")"
+  if [[ "$tx_hash" == "unknown" ]]; then
+    echo "error: call $action returned no transaction hash" >&2
+    return 1
+  fi
   log "      tx: $tx_hash"
 
   sleep 2
@@ -309,6 +366,51 @@ invoke_step() {
     }'
 }
 
+invoke_registry_step() {
+  local step_num="$1"
+  local action="$2"
+  local caller="$3"
+  local registry_id="$4"
+  shift 4
+  local call_args=("$@")
+
+  log "    [Registry step $step_num] $caller -> $action (${call_args[*]:-})..."
+  local out
+  if ! out="$(stellar contract invoke --id "$registry_id" --source-account "$caller" --network "$NETWORK" --send=yes -- "$action" "${call_args[@]}" 2>&1)"; then
+    echo "error: receipt registry call $action failed" >&2
+    echo "$out" >&2
+    return 1
+  fi
+  local tx_hash
+  tx_hash="$(extract_tx_hash "$out")"
+  if [[ "$tx_hash" == "unknown" ]]; then
+    echo "error: receipt registry call $action returned no transaction hash" >&2
+    echo "$out" >&2
+    return 1
+  fi
+
+  local args_json="[]"
+  if [[ ${#call_args[@]} -gt 0 ]]; then
+    args_json="$(printf '%s\n' "${call_args[@]}" | jq -R . | jq -s .)"
+  fi
+  jq -n \
+    --arg step "$step_num" \
+    --arg action "$action" \
+    --arg caller "$caller" \
+    --arg registry_id "$registry_id" \
+    --arg tx_hash "$tx_hash" \
+    --argjson args "$args_json" \
+    '{
+      step: ($step | tonumber),
+      action: $action,
+      caller: $caller,
+      registry_id: $registry_id,
+      args: $args,
+      tx_hash: $tx_hash,
+      result: "ok"
+    }'
+}
+
 # =============================================================================
 # SCENARIO 1: Happy Path with Two-Phase Funding
 # =============================================================================
@@ -335,6 +437,9 @@ run_happy_path() {
     --cooperative "$COOP" \
     --warehouse-operator "$WAREHOUSE" \
     --token "$TOKEN" \
+    --oracle-config "$ORACLE_CONFIG" \
+    --wasm-hash "$WASM_HASH" \
+    "${DEPLOY_INTERFACE_ARGS[@]}" \
     --total-amount "$total_amount" \
     --advance1-bps "$adv1_bps" \
     --advance2-bps "$adv2_bps" \
@@ -435,10 +540,15 @@ run_happy_path() {
   s10="$(invoke_step 10 "confirm_delivery" "$WAREHOUSE" "$contract_id" "Delivered" 65000000 --delivered-quantity 1000 --grade-index 0)" || return 1
   steps="$(echo "$steps" | jq ". + [$s10]")"
 
-  # Step 11: settle (sweeps remaining 65,000,000 to cooperative)
+  # Step 11: resolve FX shortfall (no top-up when the quote is 1:1)
   local s11
-  s11="$(invoke_step 11 "settle" "$COOP" "$contract_id" "Settled" 0)" || return 1
+  s11="$(invoke_step 11 "resolve_fx_shortfall" "$COOP" "$contract_id" "Delivered" 65000000)" || return 1
   steps="$(echo "$steps" | jq ". + [$s11]")"
+
+  # Step 12: settle (sweeps remaining 65,000,000 to cooperative)
+  local s12
+  s12="$(invoke_step 12 "settle" "$COOP" "$contract_id" "Settled" 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s12]")"
 
   local params_json='{"total_amount":100000000,"advance1_bps":1500,"advance2_bps":2000,"claim_window_secs":300,"remainder_window_secs":300,"delivery_window_secs":600,"contracted_quantity":1000,"grade_price_bps":[10000,9000,7500]}'
 
@@ -485,6 +595,9 @@ run_buyer_default() {
     --cooperative "$COOP" \
     --warehouse-operator "$WAREHOUSE" \
     --token "$TOKEN" \
+    --oracle-config "$ORACLE_CONFIG" \
+    --wasm-hash "$WASM_HASH" \
+    "${DEPLOY_INTERFACE_ARGS[@]}" \
     --total-amount "$total_amount" \
     --advance1-bps "$adv1_bps" \
     --advance2-bps "$adv2_bps" \
@@ -615,6 +728,9 @@ run_seller_nondelivery() {
     --cooperative "$COOP" \
     --warehouse-operator "$WAREHOUSE" \
     --token "$TOKEN" \
+    --oracle-config "$ORACLE_CONFIG" \
+    --wasm-hash "$WASM_HASH" \
+    "${DEPLOY_INTERFACE_ARGS[@]}" \
     --total-amount "$total_amount" \
     --advance1-bps "$adv1_bps" \
     --advance2-bps "$adv2_bps" \
@@ -694,6 +810,150 @@ run_seller_nondelivery() {
     }'
 }
 
+# =============================================================================
+# SCENARIO 4: Receipt Registry Intake, Pledge, Delivery, and Settlement
+# =============================================================================
+run_receipt_lifecycle() {
+  log ""
+  log "============================================================================="
+  log "Scenario 4: Receipt Registry Intake -> Pledge -> Lock -> Delivery -> Settle"
+  log "============================================================================="
+
+  local depot="$WAREHOUSE_ADDR"
+  local lot_id="0000000000000000000000000000000000000000000000000000000000000415"
+  local evidence_hash="0000000000000000000000000000000000000000000000000000000000000416"
+  local registry_json registry_id registry_deploy_tx registry_wasm_hash
+  registry_json="$("$SCRIPT_DIR/deploy.sh" \
+    --network "$NETWORK" --contract receipt-registry --source "$DEPLOYER")"
+  registry_id="$(echo "$registry_json" | jq -r .contract_id)"
+  registry_deploy_tx="$(echo "$registry_json" | jq -r .deploy_tx_hash)"
+  registry_wasm_hash="$(echo "$registry_json" | jq -r .wasm_hash)"
+  log "    Receipt registry: $registry_id"
+
+  local escrow_json escrow_id escrow_deploy_tx escrow_init_tx escrow_wasm_hash
+  escrow_json="$("$SCRIPT_DIR/deploy.sh" \
+    --network "$NETWORK" \
+    --source "$BUYER" \
+    --buyer "$BUYER" \
+    --cooperative "$COOP" \
+    --warehouse-operator "$WAREHOUSE" \
+    --token "$TOKEN" \
+    --total-amount 100000000 \
+    --advance1-bps 1500 \
+    --advance2-bps 2000 \
+    --claim-window-secs 300 \
+    --remainder-window-secs 300 \
+    --delivery-window-secs 600 \
+    --contracted-quantity 1000 \
+    --season 2026 \
+    --grade-price-bps '[10000,9000,7500]')"
+  escrow_id="$(echo "$escrow_json" | jq -r .contract_id)"
+  escrow_deploy_tx="$(echo "$escrow_json" | jq -r .deploy_tx_hash)"
+  escrow_init_tx="$(echo "$escrow_json" | jq -r .init_tx_hash)"
+  escrow_wasm_hash="$(echo "$escrow_json" | jq -r .wasm_hash)"
+  sleep 2
+  [[ "$(get_contract_status "$escrow_id")" == "Draft" ]] || {
+    echo "error: receipt lifecycle escrow did not initialize in Draft" >&2
+    return 1
+  }
+
+  local steps="[]"
+  local call_json
+  call_json="$(invoke_registry_step 1 "publish_capacity" "$WAREHOUSE" "$registry_id" \
+    --operator "$WAREHOUSE_ADDR" --depot "$depot" --season 2026 --capacity 1000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  local escrow_call
+  escrow_call="$(invoke_step 2 "set_receipt_registry" "$BUYER" "$escrow_id" "Draft" 0 \
+    --registry "$registry_id")" || return 1
+  steps="$(echo "$steps" | jq ". + [$escrow_call]")"
+
+  call_json="$(invoke_registry_step 3 "book_capacity" "$WAREHOUSE" "$registry_id" \
+    --operator "$WAREHOUSE_ADDR" --escrow "$escrow_id" --depot "$depot" \
+    --season 2026 --quantity 1000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  call_json="$(invoke_registry_step 4 "issue_lot" "$WAREHOUSE" "$registry_id" \
+    --operator "$WAREHOUSE_ADDR" --lot_id "$lot_id" --depot "$depot" \
+    --season 2026 --quantity 1000 --evidence_hash "$evidence_hash")" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  call_json="$(invoke_registry_step 5 "pledge_lot" "$COOP" "$registry_id" \
+    --cooperative "$COOP_ADDR" --escrow "$escrow_id" --lot_id "$lot_id" --quantity 1000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  local s6
+  s6="$(invoke_step 6 "lock" "$BUYER" "$escrow_id" "Locked" 35000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s6]")"
+  local s7
+  s7="$(invoke_step 7 "release_advance_1" "$COOP" "$escrow_id" "Advance1Released" 35000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s7]")"
+  local s8
+  s8="$(invoke_step 8 "claim_advance_1" "$COOP" "$escrow_id" "Advance1Released" 20000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s8]")"
+  local s9
+  s9="$(invoke_step 9 "mark_checkpoint" "$WAREHOUSE" "$escrow_id" "CheckpointPassed" 20000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s9]")"
+  local s10
+  s10="$(invoke_step 10 "release_advance_2" "$COOP" "$escrow_id" "Advance2Released" 20000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s10]")"
+  local s11
+  s11="$(invoke_step 11 "claim_advance_2" "$COOP" "$escrow_id" "Advance2Released" 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s11]")"
+  local s12
+  s12="$(invoke_step 12 "ready_for_delivery" "$COOP" "$escrow_id" "ReadyForDelivery" 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s12]")"
+  local s13
+  s13="$(invoke_step 13 "fund_remainder" "$BUYER" "$escrow_id" "ReadyForDelivery" 65000000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s13]")"
+
+  call_json="$(invoke_registry_step 14 "record_delivery" "$WAREHOUSE" "$registry_id" \
+    --operator "$WAREHOUSE_ADDR" --escrow "$escrow_id" --lot_id "$lot_id" --quantity 1000)" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+  local s15
+  s15="$(invoke_step 15 "confirm_delivery" "$WAREHOUSE" "$escrow_id" "Delivered" 65000000 \
+    --delivered-quantity 1000 --grade-index 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s15]")"
+  # A plain (non-oracle) deal settles directly: `resolve_fx_shortfall` is only
+  # for oracle-configured commitments and returns OracleNotConfigured here.
+  local s16
+  s16="$(invoke_step 16 "settle" "$COOP" "$escrow_id" "Settled" 0)" || return 1
+  steps="$(echo "$steps" | jq ". + [$s16]")"
+  call_json="$(invoke_registry_step 17 "release_terminal" "$DEPLOYER" "$registry_id" \
+    --escrow "$escrow_id")" || return 1
+  steps="$(echo "$steps" | jq ". + [$call_json]")"
+
+  jq -n \
+    --arg name "receipt_registry_lifecycle" \
+    --arg registry_id "$registry_id" \
+    --arg registry_deploy_tx "$registry_deploy_tx" \
+    --arg registry_wasm_hash "$registry_wasm_hash" \
+    --arg escrow_id "$escrow_id" \
+    --arg escrow_deploy_tx "$escrow_deploy_tx" \
+    --arg escrow_init_tx "$escrow_init_tx" \
+    --arg escrow_wasm_hash "$escrow_wasm_hash" \
+    --arg lot_id "$lot_id" \
+    --arg evidence_hash "$evidence_hash" \
+    --argjson steps "$steps" \
+    '{
+      name: $name,
+      receipt_registry: {
+        contract_id: $registry_id,
+        deploy_tx_hash: $registry_deploy_tx,
+        wasm_hash: $registry_wasm_hash
+      },
+      escrow: {
+        contract_id: $escrow_id,
+        deploy_tx_hash: $escrow_deploy_tx,
+        init_tx_hash: $escrow_init_tx,
+        wasm_hash: $escrow_wasm_hash
+      },
+      lot_id: $lot_id,
+      evidence_hash: $evidence_hash,
+      steps: $steps
+    }'
+}
+
 SCENARIOS_JSON="[]"
 
 # Run chosen scenarios
@@ -712,11 +972,23 @@ if [[ "$SELECTED_SCENARIO" == "all" || "$SELECTED_SCENARIO" == "non-delivery" ]]
   SCENARIOS_JSON="$(echo "$SCENARIOS_JSON" | jq ". + [$N_JSON]")"
 fi
 
+if [[ "$SELECTED_SCENARIO" == "all" || "$SELECTED_SCENARIO" == "receipt-lifecycle" ]]; then
+  R_JSON="$(run_receipt_lifecycle)" || exit 1
+  SCENARIOS_JSON="$(echo "$SCENARIOS_JSON" | jq ". + [$R_JSON]")"
+fi
+
 # Write final JSON transcript
+ORACLE_CONFIG_JSON="null"
+if [[ -n "$ORACLE_CONFIG" ]]; then
+  ORACLE_CONFIG_JSON="$ORACLE_CONFIG"
+fi
+
 FINAL_TRANSCRIPT="$(jq -n \
   --arg network "$NETWORK" \
   --arg timestamp "$TIMESTAMP" \
   --arg token "$TOKEN" \
+  --arg asset_code "$ASSET_CODE" \
+  --argjson oracle_config "$ORACLE_CONFIG_JSON" \
   --arg buyer "$BUYER ($BUYER_ADDR)" \
   --arg coop "$COOP ($COOP_ADDR)" \
   --arg wh "$WAREHOUSE ($WAREHOUSE_ADDR)" \
@@ -727,6 +999,8 @@ FINAL_TRANSCRIPT="$(jq -n \
     network: $network,
     timestamp: $timestamp,
     token: $token,
+    asset_code: $asset_code,
+    oracle_config: $oracle_config,
     identities: {
       buyer: $buyer,
       cooperative: $coop,

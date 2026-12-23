@@ -44,6 +44,7 @@ flowchart LR
     SAC["Settlement-token SAC<br/>(SEP-41)"]
     ISS["Asset issuer G…"]
     R["Reflector oracle<br/>TB-B · untrusted data"]
+    RR["Receipt registry<br/>optional lots + capacity"]
   end
 
   subgraph OBS["TB-C · Observers: read-only, no keys"]
@@ -63,6 +64,9 @@ flowchart LR
   KEYS -->|"8 direct invoke<br/>(CLI, bypasses API)"| E
   API -.->|"9 simulated reads"| E
   R -->|"10 lastprice / decimals<br/>(max_age_secs bound)"| E
+  KEYS -->|"17 receipt intake · booking<br/>cooperative pledge"| RR
+  E -.->|"17 lock-time booking check"| RR
+  RR -.->|"17 party/status reads"| E
   E ==>|"11 transfer · balance"| SAC
   SAC ==>|"12 payouts / refunds"| KEYS
   ISS -->|"13 trustline auth,<br/>freeze, clawback"| SAC
@@ -343,6 +347,33 @@ reads persist nothing. A commitment nobody transacts on still ages out, and
 so does the shared code entry.
 → [`tools/ttl-keeper`](../tools/ttl-keeper/README.md),
 [`storage-ttl.md`](./storage-ttl.md).
+
+### 17. Optional receipt registry
+
+When the buyer configures a registry during `Draft`, `lock` reads it to
+require a same-season capacity booking and pledged lots covering the
+contracted quantity. The warehouse operator publishes capacity and issues
+lots; the cooperative pledges lot quantities to the escrow. Registry calls
+read the escrow's cooperative, warehouse operator, and status and fail closed
+if those reads fail. After a terminal status, anyone can release the booking
+and lot reservation explicitly. This prevents double-pledging only inside
+this registry; it does not prove that the physical stock exists or prevent a
+cross-system pledge.
+→ [`receipt-registry/src/lib.rs`](../contracts/receipt-registry/src/lib.rs),
+[`receipts-threat-model.md`](./receipts-threat-model.md),
+[`e2e-transcript.md`](./e2e-transcript.md).
+
+## Where the allocation ladder goes next
+
+The allocation arrow above is Transparency Ladder **Rung 1**: the member
+entitlement record is on chain and readable, and `settle` still pays the
+cooperative one lump sum. Rungs 2 and 3 — the member pulling their own share
+against a committed Merkle root, and the contract pushing to bound wallets —
+are specified in
+[`transparency-ladder.md`](./transparency-ladder.md) before any of it is built,
+because the ladder spans this contract, the API and three frontends. Read that
+document before adding anything to the allocation path; every Rung 2/3
+implementation issue references a section of it.
 
 ## Keeping this page honest
 

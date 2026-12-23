@@ -1,0 +1,32 @@
+[package]
+name = "harvestlock-coop-account"
+version = "0.1.0"
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
+# The escrow, so #462's suite can run a full commitment with this account as
+# its `cooperative`. Same pattern as contracts/member-registry.
+harvestlock-escrow = { path = "../escrow", features = ["testutils"] }
+# Test-only. All four are already in Cargo.lock through soroban-env-host (or,
+# for ed25519-dalek 3, through the escrow's own dev-dependencies), so they add
+# direct (test) edges, not new packages:
+#   p256 + sha2 — a software authenticator that signs WebAuthn assertions the
+#                 way a phone does, and moves the W3C spec's signatures to low s;
+#   base64      — encodes the challenge independently of the contract's own
+#                 encoder, so a bug in one cannot hide in the other;
+#   ed25519-dalek — the institutional (non-passkey) recovery signer.
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+sha2 = "0.11.3"
+base64 = "0.23.1"
+ed25519-dalek = "3.0.0"

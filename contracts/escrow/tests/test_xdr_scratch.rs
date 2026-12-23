@@ -64,9 +64,18 @@ fn test_generate_xdr_fixtures() {
 
     let oracle_config = OracleConfig {
         oracle_contract: oracle_contract.clone(),
-        price_asset: Symbol::new(&env, "GBP"),
+        price_asset: Some(Symbol::new(&env, "GBP")),
+        stellar_asset: None,
         max_age_secs: 300,
         denominated_amount: 500000,
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: None,
+        fx_cap: None,
     };
     let meta = CommitmentMeta {
         crop: Symbol::new(&env, "MAIZE"),
@@ -111,6 +120,14 @@ fn test_generate_xdr_fixtures() {
         floor_price_per_unit: 0,
         caller_bounty_bps: 0,
         draft_expiry_secs: 0,
+        payout_rung: harvestlock_escrow::PayoutRung::Transparent,
+        coop_margin_bps: 0,
+        wallet_rebind_cooldown_secs: 0,
+        departed_member_policy: harvestlock_escrow::DepartedMemberPolicy::ToCooperative,
+        member_claim_window_secs: 0,
+        kyb_attestor: None,
+        attestation_window_secs: 0,
+        depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         break_clause: break_clause.clone(),
     };
 
@@ -142,6 +159,20 @@ fn test_generate_xdr_fixtures() {
     write_fixture("initialize_with_oracle.json", &json_with);
 
     // ------------------------------------------------------------------
+    // A DEX config uses a Stellar address rather than a currency symbol.
+    let dex = OracleConfig {
+        oracle_contract: Address::from_str(
+            &env,
+            "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP",
+        ),
+        price_asset: None,
+        stellar_asset: Some(token.clone()),
+        ..oracle_config
+    };
+    let dex_val: Val = dex.into_val(&env);
+    let dex_xdr = to_b64(&ScVal::try_from_val(&env, &dex_val).unwrap());
+    write_fixture("dex_oracle.json", &format!(r#"{{"config":"{}"}}"#, dex_xdr));
+
     // 2. Full initialize argument vector, WITHOUT oracle_config.
     // ------------------------------------------------------------------
     let args_without: [Val; 8] = [
@@ -255,6 +286,17 @@ fn test_generate_xdr_fixtures() {
         floor_topup_deadline: 0,
         caller_bounty_bps: 0,
         draft_deadline: 0,
+        grade_loss_bearer: 4,
+        excess_quantity: 0,
+        excess_funded: false,
+        excess_unit_price: 0,
+        delivery_record_count: 0,
+        total_delivered_quantity: 0,
+        accumulated_grade_bps: 0,
+        bond: 0,
+        kyb_attestor: None,
+        attestation_window_secs: 0,
+        depeg_loss_bearer: harvestlock_escrow::DepegLossBearer::Cooperative,
         break_clause: break_clause.clone(),
     };
     let scval_commitment = ScVal::try_from_val(

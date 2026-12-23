@@ -24,11 +24,12 @@
 //! classify as a conversion error; the target does not swallow panics.
 
 use arbitrary::Unstructured;
-use harvestlock_escrow::{AllocationMember, Commitment, Error, EscrowContractClient, OracleConfig};
-use soroban_sdk::testutils::{Address as _, Ledger as _};
-use soroban_sdk::{
-    token, Address, BytesN, Env, IntoVal, Map, Symbol, Val, Vec,
+use harvestlock_escrow::{
+    AllocationMember, Commitment, CommitmentMeta, CommitmentTerms, Error, EscrowContractClient,
+    OracleConfig,
 };
+use soroban_sdk::testutils::{Address as _, Ledger as _};
+use soroban_sdk::{token, Address, BytesN, Env, IntoVal, Map, Symbol, Val, Vec};
 
 /// Every public function exported by `contracts/escrow`, in declaration
 /// order. `initialize` is included; the target gives it both a structured
@@ -159,9 +160,18 @@ fn structured_oracle_config(u: &mut Unstructured, env: &Env, pool: &Pool) -> Ora
     // and arbitrary denominators.
     OracleConfig {
         oracle_contract: pool.addresses()[rand(u, 5) as usize].clone(),
-        price_asset: Symbol::new(env, SYMBOLS[rand(u, 4) as usize]),
+        price_asset: Some(Symbol::new(env, SYMBOLS[rand(u, 4) as usize])),
+        stellar_asset: None,
         max_age_secs: [0u64, 1, 3_600, u64::MAX][rand(u, 3) as usize],
         denominated_amount: [0i128, 1, 500_000, i128::MAX][rand(u, 3) as usize],
+        secondary_oracle: None,
+        secondary_price_asset: None,
+        secondary_stellar_asset: None,
+        max_divergence_bps: None,
+        twap_records: None,
+        twap_window_secs: None,
+        fx_floor: [None, Some(0i128), Some(1), Some(i128::MAX)][rand(u, 3) as usize],
+        fx_cap: [None, Some(-1i128), Some(1), Some(i128::MAX)][rand(u, 3) as usize],
     }
 }
 
@@ -294,14 +304,26 @@ fn initialize_valid(env: &Env, pool: &Pool) {
         &pool.cooperative,
         &pool.warehouse,
         &pool.token,
-        &1_000_000i128,
-        &1_500u32,
-        &2_000u32,
-        &604_800u64,
-        &604_800u64,
-        &10_368_000u64,
-        &1_000u32,
-        &Vec::from_array(env, [10_000u32, 9_000, 7_500]),
+        &CommitmentTerms {
+            total_amount: 1_000_000,
+            advance1_bps: 1_500,
+            advance2_bps: 2_000,
+            claim_window_secs: 604_800,
+            remainder_window_secs: 604_800,
+            delivery_window_secs: 10_368_000,
+            contracted_quantity: 1_000,
+            grade_price_bps: Vec::from_array(env, [10_000u32, 9_000, 7_500]),
+            floor_price_per_unit: 0,
+            caller_bounty_bps: 0,
+            draft_expiry_secs: 0,
+        },
+        &CommitmentMeta {
+            crop: Symbol::new(env, "MAIZE"),
+            region: Symbol::new(env, "KADUNA"),
+            season: 2026,
+            agreement_hash: BytesN::from_array(env, &[7u8; 32]),
+        },
+        &None,
         &None,
     );
 }
@@ -339,7 +361,7 @@ fn advance_state(env: &Env, pool: &Pool, u: &mut Unstructured) {
                 let _ = client.try_confirm_delivery(&1_000u32, &0u32);
             }
             8 => {
-                let _ = client.try_flag_dispute(&pool.buyer);
+                let _ = client.try_flag_dispute(&pool.buyer, &None, &None);
             }
             9 => {
                 let _ = client.try_cancel();
@@ -356,7 +378,10 @@ fn advance_state(env: &Env, pool: &Pool, u: &mut Unstructured) {
 }
 
 fn classify(
-    result: Result<Result<Val, soroban_sdk::ConversionError>, Result<Error, soroban_sdk::InvokeError>>,
+    result: Result<
+        Result<Val, soroban_sdk::ConversionError>,
+        Result<Error, soroban_sdk::InvokeError>,
+    >,
 ) -> bool {
     // `true` = success. Both error arms are accepted outcomes: the outer
     // `Err(Ok(Error))` is a contract-level refusal, while the outer
@@ -401,34 +426,188 @@ pub fn run(data: &[u8]) {
     }
 }
 
+// ===========================================================================
+// #474 — structured whole-lifecycle sequence fuzzer.
+//
+// `run` (above) fuzzes one entry point's *arguments*. This fuzzes *sequences*:
+// it decodes the byte stream into a series of (time jump, method) steps and
+// drives them against a single escrow instance, checking invariants after
+// every step. The dangerous bugs live in orderings — a dispute in the middle
+// of an FX-shortfall window, a buyer reassignment after a partial claim — that
+// single-entry-point fuzzing with arbitrary args never reaches, because it
+// resets to a fresh contract every iteration.
+//
+// Invariants checked after each step:
+//   * No value created or destroyed. The asset total held across every
+//     participant plus the escrow is constant and equal to the initial mint.
+//     Every transfer the contract makes moves value between these accounts;
+//     none mints or burns, so the sum is an exact conservation law.
+//   * No impossible commitment. Whenever the commitment is still readable, the
+//     contract's own `Commitment::check_invariants` holds — status/flag/field
+//     consistency, and balance >= outstanding obligations.
+// A panic, a trap escaping the host rollback, or a violated invariant is a
+// crash for libFuzzer to minimise and commit as a regression seed.
+// ===========================================================================
+
+/// The asset holders whose balances must sum to a constant. Excludes the token
+/// contract address itself (not an asset account).
+fn total_held(token: &token::Client, pool: &Pool) -> i128 {
+    token.balance(&pool.buyer)
+        + token.balance(&pool.cooperative)
+        + token.balance(&pool.warehouse)
+        + token.balance(&pool.stranger)
+        + token.balance(&pool.escrow)
+}
+
+/// Assert the two whole-lifecycle invariants.
+fn check_lifecycle_invariants(env: &Env, pool: &Pool, token: &token::Client, conserved: i128) {
+    assert_eq!(
+        total_held(token, pool),
+        conserved,
+        "value conservation violated: a step minted or burned escrowed tokens",
+    );
+    let got = env.try_invoke_contract::<Commitment, Error>(
+        &pool.escrow,
+        &Symbol::new(env, "get_commitment"),
+        Vec::new(env),
+    );
+    if let Ok(Ok(c)) = got {
+        // Only a readable commitment is asserted on; a terminal path may have
+        // removed it, which is a legal outcome, not a broken invariant.
+        c.check_invariants();
+    }
+}
+
+/// One mutating step, chosen from the byte stream. Errors are ignored: an
+/// illegal call for the current state is a *correct* refusal, and the point is
+/// to probe whether the ones that succeed preserve the invariants. All token
+/// movement stays inside the conserved account set.
+fn lifecycle_step(env: &Env, pool: &Pool, client: &EscrowContractClient, u: &mut Unstructured) {
+    match rand(u, 24) {
+        0 => drop(client.try_lock()),
+        1 => drop(client.try_release_advance_1()),
+        2 => drop(client.try_claim_advance_1()),
+        3 => drop(client.try_reclaim_advance_1()),
+        4 => drop(client.try_mark_checkpoint()),
+        5 => drop(client.try_release_advance_2()),
+        6 => drop(client.try_claim_advance_2()),
+        7 => drop(client.try_reclaim_advance_2()),
+        8 => drop(client.try_ready_for_delivery()),
+        9 => drop(client.try_fund_remainder()),
+        10 => drop(client.try_expire_remainder_window()),
+        11 => drop(client.try_reclaim_on_nondelivery()),
+        12 => drop(client.try_expire_delivery_window()),
+        13 => {
+            let qty = [0u32, 1, 500, 1_000, u32::MAX][rand(u, 4) as usize];
+            let grade = rand(u, 4) as u32;
+            drop(client.try_confirm_delivery(&qty, &grade));
+        }
+        14 => drop(client.try_settle()),
+        15 => drop(client.try_resolve_fx_shortfall()),
+        16 => drop(client.try_refresh_fx_quote_status()),
+        17 => drop(client.try_fund_fx_shortfall()),
+        18 => drop(client.try_expire_fx_shortfall_window()),
+        19 => drop(client.try_cancel()),
+        20 => {
+            let addr = pool.addresses()[rand(u, 5) as usize].clone();
+            drop(client.try_reassign_buyer(&addr));
+        }
+        21 => {
+            let addr = pool.addresses()[rand(u, 5) as usize].clone();
+            drop(client.try_flag_dispute(&addr, &None, &None));
+        }
+        22 => drop(client.try_resolve_dispute()),
+        23 => drop(client.try_expire_dispute_window()),
+        _ => {
+            // set_allocation with a small fuzzed member set.
+            let len = rand(u, 3);
+            let mut members: Vec<AllocationMember> = Vec::new(env);
+            for _ in 0..len {
+                members.push_back(AllocationMember {
+                    member_hash: BytesN::from_array(env, &[rand(u, 255) as u8; 32]),
+                    share_bps: [0u32, 2_500, 5_000, 10_000][rand(u, 3) as usize],
+                });
+            }
+            drop(client.try_set_allocation(&members));
+        }
+    }
+}
+
+/// Decode `data` into a legal-shaped sequence and run it against one escrow
+/// instance, checking invariants after every step. See the module banner.
+pub fn run_lifecycle(data: &[u8]) {
+    let mut u = Unstructured::new(data);
+    let env = Env::default();
+    env.mock_all_auths();
+    let pool = deploy(&env);
+    initialize_valid(&env, &pool);
+
+    let token = token::Client::new(&env, &pool.token);
+    let conserved = total_held(&token, &pool);
+    let client = EscrowContractClient::new(&env, &pool.escrow);
+
+    // Invariants hold at the start too (a funded-nothing Locked-draft contract).
+    check_lifecycle_invariants(&env, &pool, &token, conserved);
+
+    let steps = 1 + rand(&mut u, 48);
+    for _ in 0..steps {
+        // A time jump before the step, so deadline-gated transitions (claim vs
+        // reclaim windows, dispute/FX windows) are reachable in sequence.
+        if coin(&mut u) {
+            let jump = [1u64, 604_801, 10_368_001, u64::MAX / 4][rand(&mut u, 3) as usize];
+            let now = env.ledger().timestamp();
+            env.ledger().set_timestamp(now.saturating_add(jump));
+        }
+        lifecycle_step(&env, &pool, &client, &mut u);
+        check_lifecycle_invariants(&env, &pool, &token, conserved);
+    }
+}
+
 #[cfg(test)]
 mod smoke {
-    use super::run;
+    use super::{run, run_lifecycle};
 
-    /// Run a deterministic byte corpus through the harness without libFuzzer.
-    /// This is setup coverage for the target itself: every iteration deploys a
-    /// contract, walks state, and invokes a function, so it catches a broken
-    /// fixture or an invariant assertion firing on ordinary paths before a
-    /// real fuzzing session would.
-    #[test]
-    fn deterministic_smoke_runs() {
-        let mut state = 0x9E37_79B9_7F4A_7C15u64;
-        for i in 0..250u32 {
+    /// A deterministic pseudorandom byte generator shared by the smoke tests,
+    /// so they run the harnesses without libFuzzer, nightly, or a sanitizer —
+    /// `cargo test --lib` on stable exercises them. Catches a broken fixture or
+    /// an invariant assertion that fires on ordinary paths before a real
+    /// fuzzing session would.
+    fn corpus(seed: u64, iters: u32, bias_ids: u32, run_one: impl Fn(&[u8])) {
+        let mut state = seed;
+        for i in 0..iters {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1_442_695_040_888_963_407);
-            let len = 2 + (state % 40) as usize;
+            let len = 2 + (state % 60) as usize;
             let mut bytes = std::vec::Vec::with_capacity(len);
-            // Bias the first byte towards every function id at least once,
-            // then let the rest be pseudorandom.
-            bytes.push(if i < 34 { i as u8 } else { (state >> 13) as u8 });
+            // Bias the first byte towards every method id at least once.
+            bytes.push(if i < bias_ids {
+                i as u8
+            } else {
+                (state >> 13) as u8
+            });
             for _ in 1..len {
                 state = state
                     .wrapping_mul(6_364_136_223_846_793_005)
                     .wrapping_add(1_442_695_040_888_963_407);
                 bytes.push((state >> 33) as u8);
             }
-            run(&bytes);
+            run_one(&bytes);
         }
+    }
+
+    #[test]
+    fn deterministic_smoke_runs() {
+        corpus(0x9E37_79B9_7F4A_7C15, 250, 34, run);
+    }
+
+    /// Setup coverage for the #474 lifecycle target: every iteration deploys,
+    /// initializes, walks a step sequence with time jumps, and checks the
+    /// conservation and commitment invariants after each step. Proves the
+    /// harness and its invariant assertions are correct on legal paths before a
+    /// real fuzzing session, and runs cross-platform on stable.
+    #[test]
+    fn deterministic_lifecycle_smoke_runs() {
+        corpus(0x2545_F491_4F6C_DD1D, 300, 25, run_lifecycle);
     }
 }

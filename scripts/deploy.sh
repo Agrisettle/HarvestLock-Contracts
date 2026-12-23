@@ -2,7 +2,7 @@
 # scripts/deploy.sh — scripted deploy for the HarvestLock escrow contract.
 #
 # Usage:
-#   ./scripts/deploy.sh --network testnet|futurenet|local [--source <account>] <terms.json>
+#   ./scripts/deploy.sh --network testnet|futurenet|local [--contract escrow|receipt-registry] [--source <account>] <terms.json>
 #   ./scripts/deploy.sh --network testnet [options...] (see --help)
 #
 # Builds the WASM artifact, uploads it to the target network only when its
@@ -30,14 +30,26 @@
 # Since #270 the eight numeric/list terms above are sent to `initialize` as
 # one named `CommitmentTerms` JSON object (`--terms`), not as positional
 # flags; the parties, the token and `oracle_config` stay separate arguments.
+#
+# `CommitmentTerms` has since grown optional policy fields. The terms JSON may
+# set any of floor_price_per_unit, caller_bounty_bps, draft_expiry_secs,
+# payout_rung, coop_margin_bps, wallet_rebind_cooldown_secs,
+# departed_member_policy, member_claim_window_secs and kyb_attestor; each
+# defaults to the plain-deal value the escrow's own tests use (0,
+# "Transparent", "ToCooperative", null). `initialize` also takes a
+# `CommitmentMeta` (#456): set `meta: {crop, region, season, agreement_hash}`
+# in the terms JSON or pass --crop/--region/--season/--agreement-hash. The
+# season defaults to the current UTC year and must match any receipt-registry
+# capacity booking the escrow relies on (#412). `price_index_config` is sent
+# as null (a fixed-price deal).
 set -eu
 
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 CRATE_DIR="$ROOT_DIR/contracts/escrow"
-WASM="$CRATE_DIR/target/wasm32v1-none/release/harvestlock_escrow.wasm"
+WASM="$ROOT_DIR/target/wasm32v1-none/release/harvestlock_escrow.wasm"
 
 usage() {
-    echo "Usage: $0 --network testnet|futurenet|local [--source <account>] <terms.json>" >&2
+    echo "Usage: $0 --network testnet|futurenet|local [--contract escrow|receipt-registry] [--source <account>] [--wasm-hash <hash>] [--legacy-interface] [<terms.json>]" >&2
     exit 2
 }
 
@@ -46,9 +58,28 @@ err() {
     exit 2
 }
 
+extract_tx_hash() {
+    grep -oE 'Signing transaction: [a-f0-9]{64}' "$1" | awk '{print $3}' | head -n1
+}
+
+run_initialize() {
+    local log_file
+    log_file=$(mktemp)
+    if ! stellar contract invoke --id "$contract_id" --source-account "$source_account" --network "$network" -- "$@" >/dev/null 2>"$log_file"; then
+        cat "$log_file" >&2
+        rm -f "$log_file"
+        return 1
+    fi
+    init_tx_hash=$(extract_tx_hash "$log_file")
+    rm -f "$log_file"
+}
+
 network=""
 source_account="buyer"
 terms_file=""
+wasm_hash_override=""
+legacy_interface=0
+contract_type="escrow"
 
 buyer_addr=""
 coop_addr=""
@@ -63,6 +94,11 @@ delivery_window_secs=""
 contracted_quantity=""
 grade_price_bps=""
 oracle_config="null"
+extra_terms="{}"
+meta_crop=""
+meta_region=""
+meta_season=""
+meta_agreement_hash=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -71,9 +107,19 @@ while [ $# -gt 0 ]; do
             network="$2"; shift 2 ;;
         --network=*)
             network="${1#--network=}"; shift ;;
+        --contract)
+            [ $# -gt 1 ] || err "--contract requires a value"
+            contract_type="$2"; shift 2 ;;
+        --contract=*)
+            contract_type="${1#--contract=}"; shift ;;
         --source|--source-account)
             [ $# -gt 1 ] || err "$1 requires a value"
             source_account="$2"; shift 2 ;;
+        --wasm-hash)
+            [ $# -gt 1 ] || err "$1 requires a value"
+            wasm_hash_override="$2"; shift 2 ;;
+        --legacy-interface)
+            legacy_interface=1; shift ;;
         --source=*|--source-account=*)
             source_account="${1#*=}"; shift ;;
         --buyer)
@@ -115,6 +161,18 @@ while [ $# -gt 0 ]; do
         --oracle-config)
             [ $# -gt 1 ] || err "$1 requires a value"
             oracle_config="$2"; shift 2 ;;
+        --crop)
+            [ $# -gt 1 ] || err "$1 requires a value"
+            meta_crop="$2"; shift 2 ;;
+        --region)
+            [ $# -gt 1 ] || err "$1 requires a value"
+            meta_region="$2"; shift 2 ;;
+        --season)
+            [ $# -gt 1 ] || err "$1 requires a value"
+            meta_season="$2"; shift 2 ;;
+        --agreement-hash)
+            [ $# -gt 1 ] || err "$1 requires a value"
+            meta_agreement_hash="$2"; shift 2 ;;
         --json)
             shift ;; # accepted for backwards-compatibility
         --help|-h) usage ;;
@@ -133,6 +191,10 @@ case "$network" in
     testnet|futurenet|local) ;;
     *) err "--network must be one of testnet, futurenet or local (got: $network)" ;;
 esac
+case "$contract_type" in
+    escrow|receipt-registry) ;;
+    *) err "--contract must be escrow or receipt-registry (got: $contract_type)" ;;
+esac
 
 command -v stellar >/dev/null 2>&1 || err "'stellar' CLI not found on PATH (install stellar-cli, see docs/dev-setup-troubleshooting.md)"
 command -v jq >/dev/null 2>&1 || err "'jq' not found on PATH (install jq to parse the terms JSON)"
@@ -141,25 +203,49 @@ command -v sha256sum >/dev/null 2>&1 || err "'sha256sum' not found on PATH (need
 # The source keystore identity signs both the deploy and the `initialize` call.
 stellar keys address "$source_account" >/dev/null 2>&1 || err "$source_account identity not found in the stellar keystore (run scripts/bootstrap-identities.sh first)"
 
-# 1. Build the WASM artifact (package lives in contracts/escrow).
-echo "==> Building WASM artifact ($network)" >&2
-( cd "$CRATE_DIR" && stellar contract build --locked )
-[ -f "$WASM" ] || err "WASM artifact not produced at $WASM"
+if [ "$contract_type" = "receipt-registry" ]; then
+    registry_crate="$ROOT_DIR/contracts/receipt-registry"
+    registry_wasm="$ROOT_DIR/target/wasm32v1-none/release/harvestlock_receipt_registry.wasm"
+    if [ -n "$wasm_hash_override" ]; then
+        wasm_hash="$wasm_hash_override"
+        echo "==> Using installed receipt registry WASM hash: $wasm_hash" >&2
+    else
+        echo "==> Building receipt registry WASM artifact ($network)" >&2
+        ( cd "$registry_crate" && stellar contract build --locked )
+        [ -f "$registry_wasm" ] || err "WASM artifact not produced at $registry_wasm"
+        echo "==> Installing receipt registry WASM on $network" >&2
+        upload_output=$(stellar contract upload --wasm "$registry_wasm" --source-account "$source_account" --network "$network")
+        wasm_hash=$(echo "$upload_output" | tail -1)
+    fi
+    echo "==> Deploying receipt registry instance" >&2
+    deploy_log=$(mktemp)
+    if ! contract_id=$(stellar contract deploy --wasm-hash "$wasm_hash" --source-account "$source_account" --network "$network" 2>"$deploy_log"); then
+        cat "$deploy_log" >&2
+        rm -f "$deploy_log"
+        exit 1
+    fi
+    deploy_tx_hash=$(extract_tx_hash "$deploy_log")
+    rm -f "$deploy_log"
+    printf '{"contract_id":"%s","deploy_tx_hash":"%s","wasm_hash":"%s","network":"%s","contract_type":"receipt-registry"}\n' \
+        "$contract_id" "$deploy_tx_hash" "$wasm_hash" "$network"
+    exit 0
+fi
 
-# 2. Compute the WASM hash, and skip the (transaction-charging) upload when
-#    this hash is already installed on the target network. A deploy
-#    simulation (`--send=no`) fails when the hash is unknown, so it doubles
-#    as an installed-wasm probe. Stellar stores each WASM once keyed by its
-#    hash, so re-running with the same WASM never stores a duplicate.
-wasm_hash=$(sha256sum "$WASM" | awk '{print $1}')
-echo "==> WASM hash: $wasm_hash" >&2
-
-if stellar contract deploy --wasm-hash "$wasm_hash" --source-account "$source_account" --network "$network" --send=no >/dev/null 2>&1; then
-    echo "==> WASM $wasm_hash already installed on $network — skipping upload" >&2
+# Build and install the escrow WASM only for escrow deployments.
+if [ -n "$wasm_hash_override" ]; then
+    wasm_hash="$wasm_hash_override"
+    echo "==> Using installed WASM hash: $wasm_hash" >&2
 else
-    echo "==> Uploading WASM to $network" >&2
-    wasm_hash=$(stellar contract upload --wasm "$WASM" --source-account "$source_account" --network "$network" | tail -1)
-    echo "==> WASM uploaded: $wasm_hash" >&2
+    echo "==> Building WASM artifact ($network)" >&2
+    ( cd "$CRATE_DIR" && stellar contract build --locked )
+    [ -f "$WASM" ] || err "WASM artifact not produced at $WASM"
+
+    wasm_hash=$(sha256sum "$WASM" | awk '{print $1}')
+    echo "==> WASM hash: $wasm_hash" >&2
+    echo "==> Installing WASM on $network" >&2
+    upload_output=$(stellar contract upload --wasm "$WASM" --source-account "$source_account" --network "$network")
+    wasm_hash=$(echo "$upload_output" | tail -1)
+    echo "==> WASM installed: $wasm_hash" >&2
 fi
 
 # 3. Read the terms from file if provided.
@@ -178,6 +264,13 @@ if [ -n "$terms_file" ]; then
     contracted_quantity=$(jq -r '.contracted_quantity' "$terms_file")
     grade_price_bps=$(jq -c '.grade_price_bps' "$terms_file")
     oracle_config=$(jq -c '.oracle_config' "$terms_file")
+    extra_terms=$(jq -c '{floor_price_per_unit, caller_bounty_bps, draft_expiry_secs, payout_rung,
+        coop_margin_bps, wallet_rebind_cooldown_secs, departed_member_policy,
+        member_claim_window_secs, kyb_attestor} | with_entries(select(.value != null))' "$terms_file")
+    [ -n "$meta_crop" ] || meta_crop=$(jq -r '.meta.crop // empty' "$terms_file")
+    [ -n "$meta_region" ] || meta_region=$(jq -r '.meta.region // empty' "$terms_file")
+    [ -n "$meta_season" ] || meta_season=$(jq -r '.meta.season // empty' "$terms_file")
+    [ -n "$meta_agreement_hash" ] || meta_agreement_hash=$(jq -r '.meta.agreement_hash // empty' "$terms_file")
 fi
 
 # If buyer was specified as a keystore name and stellar keys address knows it, resolve it.
@@ -210,7 +303,8 @@ require_field delivery_window_secs "$delivery_window_secs"
 require_field contracted_quantity "$contracted_quantity"
 require_field grade_price_bps "$grade_price_bps"
 
-# The eight agreed terms as one struct (#270).
+# The agreed terms as one struct (#270), with the later optional policy fields
+# at their plain-deal defaults unless the terms file sets them.
 terms_json=$(jq -c -n \
     --argjson total_amount "$total_amount" \
     --argjson advance1_bps "$advance1_bps" \
@@ -220,34 +314,88 @@ terms_json=$(jq -c -n \
     --argjson delivery_window_secs "$delivery_window_secs" \
     --argjson contracted_quantity "$contracted_quantity" \
     --argjson grade_price_bps "$grade_price_bps" \
-    '{total_amount: $total_amount, advance1_bps: $advance1_bps, advance2_bps: $advance2_bps, claim_window_secs: $claim_window_secs, remainder_window_secs: $remainder_window_secs, delivery_window_secs: $delivery_window_secs, contracted_quantity: $contracted_quantity, grade_price_bps: $grade_price_bps}')
+    --argjson extra "$extra_terms" \
+    '{total_amount: $total_amount, advance1_bps: $advance1_bps, advance2_bps: $advance2_bps, claim_window_secs: $claim_window_secs, remainder_window_secs: $remainder_window_secs, delivery_window_secs: $delivery_window_secs, contracted_quantity: $contracted_quantity, grade_price_bps: $grade_price_bps,
+      floor_price_per_unit: 0, caller_bounty_bps: 0, draft_expiry_secs: 0, payout_rung: "Transparent", coop_margin_bps: 0,
+      wallet_rebind_cooldown_secs: 0, departed_member_policy: "ToCooperative", member_claim_window_secs: 0, kyb_attestor: null}
+     + $extra
+     # stellar-cli reads i128 values from JSON strings, not numbers.
+     | .total_amount |= tostring | .floor_price_per_unit |= tostring')
+
+# Immutable commitment metadata (#456). The season must match any
+# receipt-registry capacity booking the escrow will rely on (#412).
+[ -n "$meta_season" ] || meta_season=$(date -u +%Y)
+echo "$meta_season" | grep -qE '^[0-9]+$' || err "--season must be a year, got: $meta_season"
+[ -n "$meta_agreement_hash" ] || meta_agreement_hash="0000000000000000000000000000000000000000000000000000000000000000"
+echo "$meta_agreement_hash" | grep -qE '^[0-9a-fA-F]{64}$' || err "--agreement-hash must be 64 hex characters"
+meta_json=$(jq -c -n \
+    --arg crop "${meta_crop:-UNSPECIFIED}" \
+    --arg region "${meta_region:-UNSPECIFIED}" \
+    --argjson season "$meta_season" \
+    --arg agreement_hash "$meta_agreement_hash" \
+    '{crop: $crop, region: $region, season: $season, agreement_hash: $agreement_hash}')
 
 # 4. Deploy a contract instance from the installed WASM.
 echo "==> Deploying contract instance" >&2
-contract_id=$(stellar contract deploy --wasm-hash "$wasm_hash" --source-account "$source_account" --network "$network")
+deploy_log=$(mktemp)
+contract_id=$(stellar contract deploy --wasm-hash "$wasm_hash" --source-account "$source_account" --network "$network" 2>"$deploy_log")
+deploy_tx_hash=$(extract_tx_hash "$deploy_log")
+rm -f "$deploy_log"
 echo "==> Contract ID: $contract_id" >&2
 
 # 5. Call `initialize` with the terms as the source identity.
 echo "==> Calling initialize" >&2
-if [ "$oracle_config" = "null" ] || [ -z "$oracle_config" ]; then
-    stellar contract invoke --id "$contract_id" --source-account "$source_account" --network "$network" -- \
+if [ "$legacy_interface" -eq 1 ]; then
+    if [ "$oracle_config" = "null" ] || [ -z "$oracle_config" ]; then
+        run_initialize \
+            initialize \
+            --buyer "$buyer_addr" --cooperative "$coop_addr" --warehouse_operator "$wh_addr" \
+            --token "$token_addr" \
+            --total_amount "$total_amount" --advance1_bps "$advance1_bps" \
+            --advance2_bps "$advance2_bps" --claim_window_secs "$claim_window_secs" \
+            --remainder_window_secs "$remainder_window_secs" \
+            --delivery_window_secs "$delivery_window_secs" \
+            --contracted_quantity "$contracted_quantity" \
+            --grade_price_bps "$grade_price_bps" \
+            --oracle_config null
+    else
+        oracle_config=$(printf '%s' "$oracle_config" | jq -c '.denominated_amount |= tostring')
+        run_initialize \
+            initialize \
+            --buyer "$buyer_addr" --cooperative "$coop_addr" --warehouse_operator "$wh_addr" \
+            --token "$token_addr" \
+            --total_amount "$total_amount" --advance1_bps "$advance1_bps" \
+            --advance2_bps "$advance2_bps" --claim_window_secs "$claim_window_secs" \
+            --remainder_window_secs "$remainder_window_secs" \
+            --delivery_window_secs "$delivery_window_secs" \
+            --contracted_quantity "$contracted_quantity" \
+            --grade_price_bps "$grade_price_bps" \
+            --oracle_config "$oracle_config"
+    fi
+elif [ "$oracle_config" = "null" ] || [ -z "$oracle_config" ]; then
+    run_initialize \
         initialize \
         --buyer "$buyer_addr" --cooperative "$coop_addr" --warehouse-operator "$wh_addr" \
         --token "$token_addr" \
         --terms "$terms_json" \
-        --oracle-config null
+        --meta "$meta_json" \
+        --oracle-config null \
+        --price-index-config null
 else
     oracle_file=$(mktemp)
     printf '%s' "$oracle_config" > "$oracle_file"
-    stellar contract invoke --id "$contract_id" --source-account "$source_account" --network "$network" -- \
+    run_initialize \
         initialize \
         --buyer "$buyer_addr" --cooperative "$coop_addr" --warehouse-operator "$wh_addr" \
         --token "$token_addr" \
         --terms "$terms_json" \
-        --oracle_config-file-path "$oracle_file"
+        --meta "$meta_json" \
+        --oracle_config-file-path "$oracle_file" \
+        --price-index-config null
     rm -f "$oracle_file"
 fi
 
 # 6. Print the deployed contract ID and WASM hash as JSON.
-printf '{"contract_id":"%s","wasm_hash":"%s","network":"%s"}\n' "$contract_id" "$wasm_hash" "$network"
+printf '{"contract_id":"%s","deploy_tx_hash":"%s","init_tx_hash":"%s","wasm_hash":"%s","network":"%s"}\n' \
+    "$contract_id" "$deploy_tx_hash" "$init_tx_hash" "$wasm_hash" "$network"
 echo "==> Deployed $contract_id (WASM $wasm_hash) on $network" >&2

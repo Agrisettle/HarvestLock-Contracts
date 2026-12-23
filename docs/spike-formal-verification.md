@@ -18,6 +18,13 @@ This spike investigates the current landscape of formal verification (FV) toolin
 **Recommendation:**
 Full formal verification using a formal prover is currently infeasible without high-effort custom modeling of the Soroban host environment. Instead, property-based testing and exhaustive state transition fuzzing (such as `proptest`) should serve as the mathematical verification bridge ahead of audit.
 
+**Update (#473):** the recommendation's one tractable slice — the *pure
+arithmetic* — has now been carried out. The settlement helpers were refactored
+into a dependency-free `no_std` module (`contracts/escrow/src/arith.rs`) and
+proved with **Kani** for all inputs in their documented ranges. See §4. This
+does not change the conclusion about the `Env`-bound state machine, which
+remains out of scope for formal proof on Soroban today.
+
 ---
 
 ## 2. Survey of Formal Verification Tooling for Soroban / Rust
@@ -50,7 +57,61 @@ If Soroban host stubs or bounded model checking tools are applied, the following
 
 ---
 
-## 4. Conclusion & Actionable Recommendation
+## 4. Kani proofs of the arithmetic helpers (#473)
+
+The spike predicted (§2) that Kani could verify the pure arithmetic in
+isolation even though the full `Env`-bound contract is out of reach. #473 does
+exactly that. The settlement arithmetic was lifted out of `lib.rs` into a
+dependency-free `no_std` module, `contracts/escrow/src/arith.rs`, so a
+bit-precise model checker can reach it with no Soroban host model at all. The
+contract's `bps_amount` and `checked_fx_conversion` now delegate to that module,
+so the proved code is the code that runs.
+
+Each harness lives behind `#[cfg(kani)]` in `arith.rs` and proves a property for
+**every** input in its documented range (not the sampled inputs proptest or the
+fuzzer reach). The same properties are mirrored by `proptest` sweeps and
+exact-boundary unit tests under `#[cfg(test)]`, so ordinary `cargo test` gates
+them too on toolchains without Kani.
+
+| Harness | Helper | Property proved |
+| :--- | :--- | :--- |
+| `bps_amount_no_overflow` | `bps_amount` | No `i128` overflow for `|total| ≤ MAX_BPS_OPERAND`, `bps ≤ 10_000`; `MAX_BPS_OPERAND` is tight. Result magnitude never exceeds the input. |
+| `bps_amount_monotonic_in_total` | `bps_amount` | Monotone non-decreasing in `total` for fixed `bps`. |
+| `bps_amount_rounding_bound` | `bps_amount` | Floor bound: `got·10_000 ≤ total·bps < (got+1)·10_000`. |
+| `settlement_bps_bounded` | `settlement_bps` | `≤ 10_000` when both inputs are, so `confirm_delivery`'s `try_from(..).expect(..)` cannot panic. |
+| `quantity_bps_bounded` | `quantity_bps` | `≤ 10_000` (over-delivery saturates), defined whenever `contracted > 0`. |
+| `fx_convert_sound` | `fx_convert` | Returns `Some` only when neither the multiply nor the `10^decimals` divisor overflows; conserves sign (no value from a zero quote). |
+| `add_window_no_wrap` | `add_window` | Deadline addition yields the exact sum or refuses — never a wrapped, earlier-than-start deadline. |
+| `member_split_conserves` | `bps_amount` × split | With shares summing to ≤ 10_000, the member payouts never exceed `total` (balance conservation, invariant §3.1). |
+
+These cover candidate invariants §3.1 (conservation) and §3.5 (no overflow) for
+the arithmetic layer.
+
+### Running
+
+```bash
+cargo install --locked kani-verifier && cargo kani setup
+cargo kani --manifest-path contracts/escrow/Cargo.toml
+```
+
+CI runs them on every push and PR via `.github/workflows/kani.yml`
+(`model-checking/kani-github-action`). The job is scoped to the escrow crate; it
+proves the `arith` harnesses and does not attempt the state machine.
+
+### Limitations
+
+- **Arithmetic only.** The harnesses prove the plain-Rust helpers, not the
+  `Env`-bound transitions — unchanged from §1's conclusion. Conservation across
+  a *whole lifecycle* is covered empirically by the sequence fuzzer (#474), not
+  by Kani.
+- **Bounded by the documented caps.** The proofs assume the same operand caps
+  `initialize` enforces (`MAX_BPS_OPERAND = i128::MAX / 10_000`); a caller that
+  bypassed those bounds is outside the proof, which is why the caps are enforced
+  on entry rather than assumed here.
+
+---
+
+## 5. Conclusion & Actionable Recommendation
 
 1. **Conclusion:** Dedicated formal verification tooling for Soroban is not yet production-ready for automated audit readiness. Attempting full-contract formal verification today would require authoring and maintaining an ad-hoc formal model of the Soroban host environment.
 2. **Actionable Roadmap:**

@@ -176,6 +176,125 @@ about 20 KB by itself. Expanding the grade schedule from the ordinary
 three-entry fixture to the allowed sixteen entries adds 104 B to the
 `Commitment`; the oracle config is comparatively small.
 
+## Factory deployment index (#390)
+
+The factory keeps its own persistent entries, separate from any escrow
+instance: for each of the three parties a `*Count(address)` holding the index
+length and one `*At(address, position)` per commitment. They are append-only —
+a commitment keeps the position it was deployed at for the life of the factory,
+which is what makes `commitments_by_*` paging stable.
+
+| Entry | Storage | Written by | Read by |
+|---|---|---|---|
+| `BuyerCount` / `CooperativeCount` / `OperatorCount` | persistent | `deploy_and_initialize`, `rollover`, `rollover_into` | `*_commitment_count`, every `commitments_by_*` |
+| `BuyerAt` / `CooperativeAt` / `OperatorAt` | persistent | the same three | `commitments_by_*` |
+
+### TTL strategy for index entries
+
+Each entry is extended to the network maximum, refreshed once it has run down
+to half — the same policy and the same `max_ttl() / 2` threshold the escrow
+applies to its allocation entry, so there is one rule to reason about rather
+than two.
+
+Extension happens on **write and on read**: appending bumps both the new entry
+and the count, and `count`/`page` bump each entry they touch. An index that is
+actively read therefore maintains itself and needs no keeper at all.
+
+The gap that needs the keeper is an index that is written once and then never
+read — a buyer who deployed a commitment and whose index nobody queries for
+six months. For those, `tools/ttl-keeper` is the answer, but note what it does
+and does not cover: it extends a **contract instance and its Wasm code entry**,
+not arbitrary persistent entries under them. Keeping a dormant index alive
+therefore needs either
+
+- a periodic read of the index, which is a plain simulation against
+  `commitments_by_buyer` and costs nothing but an RPC call — the index entries
+  are bumped by the read itself, so the keeper can be a read loop rather than a
+  signed transaction; or
+- `stellar contract extend --key` against the specific `FactoryKey` entries,
+  which is what a keeper has to do if it wants to extend without simulating a
+  contract call.
+
+Archival is not loss: an archived index entry can be restored, and the
+commitment it points at is a separate contract whose own instance TTL is
+managed independently. A stale index cannot make a commitment unreachable — it
+can only fail to list it until the entry is restored.
+
+### Archival, restore and read cost (#492, #493)
+
+Index entries outlive any one commitment, so they are tested through an
+archival, not only at write time:
+
+- `index_entries_are_extended_on_write_and_restored_after_archival` — every
+  count and entry is at `max_ttl` after the deployment that wrote it; after the
+  ledger passes that TTL they are archived, and the next read brings the whole
+  index back, in order, with the TTL re-extended. A listing or capacity check
+  that finds an archived entry must restore it first (a `RestoreFootprint`
+  preamble on the network); it must not treat the missing entry as an empty
+  history.
+- `a_read_only_extends_the_entries_it_returns` — a page read re-rents the count
+  and the entries it returned, and nothing else. An entry in a page nobody has
+  read stays on its decayed TTL, which is why a rarely-read index still needs
+  the periodic read or `stellar contract extend --key` described above.
+- `page_reads_stay_bounded_at_every_index_size_and_page_size` — at 10, 100,
+  1,000 and 5,000 entries, with requested page sizes of 10, 50 and 100, read at
+  the head and at the tail of the index. The number of entries read and written
+  is set by the page, not by the index length, and stays inside the network's
+  per-transaction limits.
+
+**Maximum page size: `MAX_INDEX_PAGE = 50`.** A request for more is clamped to
+50 rather than rejected, so a caller asking for 100 receives 50 and walks on
+with `offset + 50`. A page also extends the TTL of each entry it returns, so a
+page is a write of up to 51 ledger entries (the count plus the entries), well
+inside the 200-entry write limit. The cap is enforced in `page()`.
+
+### Measured cost of indexing one deployment
+
+From `deployment_index_cost_is_measured` in `contracts/factory/src/lib.rs`,
+against the pinned SDK:
+
+| Metric | Per deployment |
+|---|---:|
+| CPU instructions | 224,434 |
+| Memory bytes | 84,266 |
+| Write ledger entries | 6 |
+| Write bytes | 944 |
+
+Six writes is one count plus one entry for each of the three parties. That is
+the whole deploy-cost increase the index adds: the rest of
+`deploy_and_initialize` — the deployment itself and `initialize` — is
+unchanged. For scale, the per-transaction write-entry limit in the pinned
+host's configuration is 200, so the index uses 3% of it; the dominant cost of a
+deployment remains the escrow instance it creates, not the six index entries.
+The test asserts the write-entry count exactly and bounds CPU, so a later
+change that makes indexing materially more expensive fails there rather than
+on a testnet bill.
+
+## The member claim window (#382)
+
+Unclaimed member shares sit in the escrow's token balance, but the record of
+who is owed what lives in this contract's entries. If those were archived
+during the member claim window, a member could not claim and the sweep could
+not run. The strategy, entry by entry:
+
+| Entry | How it stays alive through the window |
+|---|---|
+| Instance entry (`MemberPool`, `MemberPoolFunded`, `AllocationRoot`, `PayoutTerms`, `DepartedMembers`, `SweepCursor`, `AllocationVersion`) | `settle`, like every entry point, re-rents it to the network `max_ttl` through `load()` → `bump_instance_ttl`. |
+| `DataKey::Allocation` | Re-rented with the instance by `bump_allocation_ttl` on every `load()`; the sweep reads it to name unclaimed members. |
+| `MemberClaimed(hash)` | Extended to `max_ttl` when written by a claim, a push or a post-settlement departure. A missing marker reads as "unclaimed", so a marker that was never written cannot strand anyone. |
+| `MemberWallet(hash)` | Extended to `max_ttl` when written. A wallet bound long before settlement could age out; the member then pulls with `claim_share` instead of being pushed — never nobody. |
+
+`member_claim_window_secs` is capped at `MAX_MEMBER_CLAIM_WINDOW_SECS` (90
+days) at `initialize` (`InvalidMemberClaimWindow`), well inside the network's
+maximum entry lifetime, so the extension `settle` gives the instance on its
+own outlives the claim deadline even if nobody calls the contract during the
+window. The sweep is permissionless, so the cooperative, the API or any
+keeper can close the window as soon as it lapses; until someone does,
+members who missed the deadline still cannot claim (`ClaimWindowClosed`) and
+the shares wait, recoverable, for the sweep. After the sweep the pool entry
+is removed and only the disclosure cursor remains until the last page of
+`MemberShareSwept` events has been emitted.
+
 ## Residual risk, documented instead of hidden
 
 The fix makes *any* activity keep the deal alive, but it cannot make the
@@ -244,3 +363,27 @@ Both live in `contracts/escrow/src/test.rs`; run with `cargo test
 - `docs/minimal-example.md` — the #97 walkthrough, whose step table
   notes storage lifetime as a standing obligation of *any* commitment,
   minimal or not.
+
+## Factory capacity, exposure, and programme entries (#392–395)
+
+The factory adds persistent entries for cooperative capacity and live
+contracted quantity, buyer/region/token caps and exposure, region/token
+exposure, per-escrow capacity reservations, and programme indexes. The
+immutable region-wide ceiling and trusted escrow WASM hash are in the factory
+instance entry.
+
+Every factory persistent-key read that finds a value, write, and reservation
+release extends that entry to `max_ttl` once it is below half the maximum.
+Programme and party index count/position entries use the existing `append`,
+`count`, and `page` TTL helpers. Terminal escrow transitions call `release_capacity` with escrow
+authorization; that callback updates the aggregate quantity and exposure and
+marks the reservation released exactly once. These writes are atomic with the
+terminal transition.
+
+As with the existing indexes, actively used capacity/exposure keys maintain
+their own TTL. An archived key must be restored before it can be used again;
+the application should monitor factory storage as well as escrow instances,
+and must not treat a failed/restoration-required read as zero exposure. A
+buyer-controlled cap is not replaced on chain by an administrator: a buyer
+can set or restore only their own cap, and the factory's immutable regional
+ceiling remains the upper bound.

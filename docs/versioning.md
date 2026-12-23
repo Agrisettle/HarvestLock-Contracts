@@ -114,15 +114,29 @@ storage struct `Commitment` itself, so adding a field for a storage reason is
 silently an ABI change for every indexer. `get_commitment_view` returns
 `CommitmentView` instead, with:
 
-- an explicit `schema_version` (currently `3`, mirroring
+- an explicit `schema_version` (currently `6`, mirroring
   `COMMITMENT_VIEW_SCHEMA_VERSION` in `lib.rs`). Version `2` is #270:
   `terms.delivery_deadline` became the agreed `terms.delivery_window_secs`,
   making `terms` the very same `CommitmentTerms` type `initialize` accepts;
   version-1 readers recompute the absolute deadline as
+  `created_at + terms.delivery_window_secs`. Version `3` is #440: added
+  `tranches.extra`, empty when no mid-season tranche was added; version-2
+  fields keep their meanings;
   `created_at + terms.delivery_window_secs`. No other field moved. Version
   `3` is #456: adds the top-level `meta` (`CommitmentMeta`) field, the
   immutable crop/region/season/agreement-hash descriptor. Every existing
-  field keeps its name and meaning;
+  field keeps its name and meaning. Version `4` is #378/#379: adds
+  `terms.payout_rung`, `terms.coop_margin_bps` and
+  `terms.wallet_rebind_cooldown_secs` (see
+  [commitment-schema-history.md](./commitment-schema-history.md) §15);
+  version-3 fields keep their meanings. Version `5` is #381/#382: adds
+  `terms.departed_member_policy` and `terms.member_claim_window_secs`;
+  version-4 fields keep their meanings. Version `6` is #411: adds
+  `delivery.evidence` (`EvidenceRecord`), `NotRecorded` unless the
+  operator confirmed with `confirm_delivery_with_evidence`; version-5 fields
+  keep their meanings;
+  version `7` is #416/#418: adds `terms.attestation_window_secs` and
+  `terms.depeg_loss_bearer`; version-6 fields keep their meanings;
 - semantic sub-structs — `parties`, `terms`, `tranches`, `funding`,
   `delivery`, `fx`, `dispute` — instead of storage order;
 - a documented stability promise: fields are only added, removed, renamed, or

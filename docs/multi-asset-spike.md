@@ -123,3 +123,33 @@ here.
    partially-funded token B amount?
 
 These are product decisions; the spike does not answer them.
+
+---
+
+## Implemented: Settle multi-asset swap (#423)
+
+`settle` now accepts optional `payout_asset` and `max_slippage_bps`
+parameters (via `settle_with_options`). When `payout_asset` is `Some`:
+
+1. A `RouterConfig` must be on record (set off-chain / via governance,
+   stored under `DataKey::RouterConfig`), specifying the router address,
+   the payout asset, and the max slippage in bps.
+2. The expected swap output is computed from the live oracle rate (or the
+   one-time fallback rate if the oracle is unavailable) and the slippage
+   bound yields `min_out`.
+3. The contract authorizes the router to pull exactly `amount_in` of the
+   settlement token, then invokes `router.swap(from, to, amount_in,
+   min_out)`.
+4. On success, `SwapExecuted` is emitted and the cooperative receives the
+   payout asset. On slippage breach or router failure, `SwapFellBackToToken`
+   is emitted and the cooperative is paid in the escrow token instead.
+
+When `payout_asset` is `None` (or omitted via the original `settle(env)`
+entry point), behaviour is unchanged: both legs pay in the escrow token.
+
+The fallback rate (agreed via `agree_fallback_rate`, #422) is consumed
+exactly once when used as the swap rate source and can never override a
+fresh oracle quote.
+
+CEI and re-entrancy analysis for the router call:
+`docs/spike-reentrancy-review.md` §3.4.

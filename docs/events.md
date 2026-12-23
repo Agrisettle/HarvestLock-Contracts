@@ -17,6 +17,33 @@ shape is a MINOR **BREAKING** bump**: renaming a field, reordering a `#[topic]`,
 moving a field between topic and data, or changing its type breaks decoders
 silently even though the event still decodes.
 
+## Factory deployment events
+
+The separate `harvestlock-factory` contract publishes one
+`commitment_deployed` event for each successful factory deployment:
+`deploy_and_initialize`, each entry in `deploy_programme`, and `rollover`.
+`rollover_into` links an escrow deployed separately, so it emits the distinct
+`escrow_rolled_over` event instead.
+
+| Topic | Value |
+|---|---|
+| 0 | `commitment_deployed` |
+| 1 | escrow address |
+| 2 | buyer address |
+| 3 | cooperative address |
+
+Its data map contains `warehouse_operator`, `token`, `terms_hash`, and
+`wasm_hash`. `terms_hash` is SHA-256 of the XDR-encoded `CommitmentTerms`
+`ScVal`; [the shared fixture](../contracts/escrow/tests/fixtures/xdr/commitment_terms_hash.txt)
+is verified by both Rust and TypeScript tests. The canonical event shape is
+pinned in [`contracts/factory/events.snapshot`](../contracts/factory/events.snapshot).
+
+Programme calls additionally emit `programme_deployed`, with `programme_id`
+and buyer as topics and the ordered escrow-address list in the data map.
+Capacity updates emit `cooperative_capacity_set` and `buyer_region_cap_set`.
+These are factory events, not escrow events; indexers should subscribe to the
+factory contract to discover deployments made through it.
+
 ## Encoding conventions
 
 Every Soroban contract event has:
@@ -69,11 +96,14 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `payout` | `AAAADwAAAAZwYXlvdXQAAA==` |
 | `tranche_claimed` | `AAAADwAAAA90cmFuY2hlX2NsYWltZWQA` |
 | `tranche_reclaimed` | `AAAADwAAABF0cmFuY2hlX3JlY2xhaW1lZAAAAA==` |
+| `tranche_added` | `AAAADwAAAA10cmFuY2hlX2FkZGVkAAAA` |
 | `remainder_funded` | `AAAADwAAABByZW1haW5kZXJfZnVuZGVk` |
 | `fx_shortfall_funded` | `AAAADwAAABNmeF9zaG9ydGZhbGxfZnVuZGVkAA==` |
 | `buyer_reassigned` | `AAAADwAAABBidXllcl9yZWFzc2lnbmVk` |
 | `buyer_approval_set` | `AAAADwAAABJidXllcl9hcHByb3ZhbF9zZXQAAA==` |
 | `cover_set` | `AAAADwAAAAljb3Zlcl9zZXQAAAA=` |
+| `withholding_set` | `AAAADwAAAA93aXRoaG9sZGluZ19zZXQA` |
+| `tax_withheld` | `AAAADwAAAAx0YXhfd2l0aGhlbGQ=` |
 | `dispute_flagged` | `AAAADwAAAA9kaXNwdXRlX2ZsYWdnZWQA` |
 | `dispute_ended` | `AAAADwAAAA1kaXNwdXRlX2VuZGVkAAAA` |
 | `evidence_added` | `AAAADwAAAA5ldmlkZW5jZV9hZGRlZAAA` |
@@ -82,10 +112,31 @@ fewer segments than the event has topics matches the prefix. Topic `0` symbols:
 | `arbiter_fee_funded` | `AAAADwAAABJhcmJpdGVyX2ZlZV9mdW5kZWQAAA==` |
 | `arbiter_accepted` | `AAAADwAAABBhcmJpdGVyX2FjY2VwdGVk` |
 | `arbiter_bond_forfeited` | `AAAADwAAABZhcmJpdGVyX2JvbmRfZm9yZmVpdGVkAAA=` |
+| `panel_vote_committed` | `AAAADwAAABRwYW5lbF92b3RlX2NvbW1pdHRlZA==` |
+| `panel_vote_revealed` | `AAAADwAAABNwYW5lbF92b3RlX3JldmVhbGVkAA==` |
+| `panel_ruled` | `AAAADwAAAAtwYW5lbF9ydWxlZAA=` |
 | `fx_resolved` | `AAAADwAAAAtmeF9yZXNvbHZlZAA=` |
 | `fx_quote_stale_changed` | `AAAADwAAABZmeF9xdW90ZV9zdGFsZV9jaGFuZ2VkAAA=` |
+| `depeg_breaker_configured` | `AAAADwAAABhkZXBlZ19icmVha2VyX2NvbmZpZ3VyZWQ=` |
+| `peg_hold_entered` | `AAAADwAAABBwZWdfaG9sZF9lbnRlcmVk` |
+| `peg_hold_recovered` | `AAAADwAAABJwZWdfaG9sZF9yZWNvdmVyZWQAAA==` |
+| `depeg_loss_allocated` | `AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA==` |
+| `depeg_topup_required` | `AAAADwAAABRkZXBlZ190b3B1cF9yZXF1aXJlZA==` |
+| `depeg_topup_funded` | `AAAADwAAABJkZXBlZ190b3B1cF9mdW5kZWQ=` |
 | `delivery_confirmed` | `AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA==` |
 | `allocation_recorded` | `AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA==` |
+| `allocation_root_set` | `AAAADwAAABNhbGxvY2F0aW9uX3Jvb3Rfc2V0AA==` |
+| `member_pool_funded_event` | `AAAADwAAABhtZW1iZXJfcG9vbF9mdW5kZWRfZXZlbnQ=` |
+| `share_claimed` | `AAAADwAAAA1zaGFyZV9jbGFpbWVkAAAA` |
+| `share_pushed` | `AAAADwAAAAxzaGFyZV9wdXNoZWQ=` |
+| `share_to_cooperative` | `AAAADwAAABRzaGFyZV90b19jb29wZXJhdGl2ZQ==` |
+| `member_wallet_bound` | `AAAADwAAABNtZW1iZXJfd2FsbGV0X2JvdW5kAA==` |
+| `allocation_remainder` | `AAAADwAAABRhbGxvY2F0aW9uX3JlbWFpbmRlcg==` |
+| `member_pool_swept` | `AAAADwAAABFtZW1iZXJfcG9vbF9zd2VwdAAAAA==` |
+| `allocation_amended` | `AAAADwAAABJhbGxvY2F0aW9uX2FtZW5kZWQAAA==` |
+| `member_departed` | `AAAADwAAAA9tZW1iZXJfZGVwYXJ0ZWQA` |
+| `member_share_redirected` | `AAAADwAAABdtZW1iZXJfc2hhcmVfcmVkaXJlY3RlZAA=` |
+| `member_share_swept` | `AAAADwAAABJtZW1iZXJfc2hhcmVfc3dlcHQAAA==` |
 | `oracle_config_replaced` | `AAAADwAAABZvcmFjbGVfY29uZmlnX3JlcGxhY2VkAAA=` |
 | `dispute_escalated` | `AAAADwAAABFkaXNwdXRlX2VzY2FsYXRlZAAAAA==` |
 | `dispute_ruled` | `AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA` |
@@ -128,7 +179,7 @@ indexed topic you want to narrow.
 | Event | Emitted by | When |
 | --- | --- | --- |
 | `commitment_created` | `initialize` | once, carrying the immutable `CommitmentMeta` (#456) |
-| `status_changed` | every status transition via `set_status` | `lock`, `expire_draft`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `flag_dispute`, `resolve_dispute`, `resolve_dispute_split`, `arbiter_rule_split`, `expire_dispute_window` |
+| `status_changed` | every status transition via `set_status` | `lock`, `expire_draft`, `release_advance_1/2`, `mark_checkpoint`, `ready_for_delivery`, `confirm_delivery`, `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `migrate_to`, `flag_dispute`, `resolve_dispute`, `resolve_dispute_split`, `arbiter_rule_split`, `expire_dispute_window` |
 | `payout` | `settle`, `cancel`, `cancel_with_unwind`, `expire_remainder_window` (`_with_bounty`), `expire_floor_topup_window`, `expire_fx_shortfall_window` (`_with_bounty`), `reclaim_on_nondelivery`, `expire_delivery_window` (`_with_bounty`), `resolve_dispute`, `resolve_dispute_split`, `expire_dispute_window`, `arbiter_rule_split`, `forfeit_arbiter_bond` | after each non-zero transfer to a party or arbiter |
 | `tranche_claimed` | `claim_advance_1`, `claim_advance_2` | after the tranche transfer |
 | `tranche_reclaimed` | `reclaim_advance_1`, `reclaim_advance_2` | after the refund transfer |
@@ -137,6 +188,8 @@ indexed topic you want to narrow.
 | `buyer_reassigned` | `reassign_buyer`, `transfer_buyer` | after the buyer address changes |
 | `buyer_approval_set` | `set_buyer_approval` | every time the cooperative approves an address or revokes it |
 | `cover_set` | `set_cover` | every time both parties attach or detach a parametric cover |
+| `withholding_set` | `set_withholding` | every time both parties agree or clear a withholding split (#490) |
+| `tax_withheld` | `settle`, `settle_with_options` | when a withholding split took part of the settlement payment (#490) |
 | `dispute_flagged` | `flag_dispute` | after entering `Disputed` |
 | `dispute_ended` | `resolve_dispute`, `expire_dispute_window`, `resolve_dispute_split`, `arbiter_rule_split` | after restoring pre-dispute status or settling into `SettledBySplit` |
 | `evidence_added` | `flag_dispute` (when `evidence_hash` is `Some`), `add_evidence` | after anchoring a 32-byte evidence digest |
@@ -145,10 +198,24 @@ indexed topic you want to narrow.
 | `arbiter_fee_funded` | `fund_arbiter_fee` | after a party funds its share of the arbiter fee |
 | `arbiter_accepted` | `accept_arbitration` | after the arbiter posts the no-show bond and opens `ruling_deadline` |
 | `arbiter_bond_forfeited` | `forfeit_arbiter_bond` | after a no-show arbiter's bond is forfeited and fees are refunded |
+| `migrated_out` | `migrate_to` | on the old instance, after the balance moved; topic: the successor |
+| `migrated_in` | `import_snapshot` | on the successor, once the snapshot is adopted; topic: the predecessor |
 | `fx_resolved` | `resolve_fx_shortfall` | once, after the oracle conversion is recorded |
 | `fx_quote_stale_changed` | `refresh_fx_quote_status` | only when the stale flag actually flips |
-| `delivery_confirmed` | `confirm_delivery` | after the operator's attestation |
+| `delivery_confirmed` | `confirm_delivery`, `confirm_delivery_with_evidence` | after the operator's attestation |
 | `allocation_recorded` | `set_allocation` | after the ledger is stored |
+| `allocation_root_set` | `set_allocation_root` | after the member wallet root is committed (#388) |
+| `member_pool_funded_event` | `settle` (Rungs 2/3) | when the members' part of the payment is held back as a claimable pool (#388, #378) |
+| `share_claimed` | `claim_share` | after a member pulls their share (#388) |
+| `share_pushed` | `push_shares` | after a member's share is pushed to their bound wallet (#378) |
+| `share_to_cooperative` | `push_shares` | when a member with no wallet of their own is paid through the cooperative (#378) |
+| `member_wallet_bound` | `bind_member_wallet` | after a member's wallet is bound or re-bound for Rung 3 pushes (#379) |
+| `allocation_remainder` | `sweep_member_pool` | once, with the sweep: the rounding remainder and who received it (#377) |
+| `member_pool_swept` | `sweep_member_pool`, `sweep_unclaimed_member_shares` | after the claim window, when what is left in the pool goes to the cooperative (#388) |
+| `allocation_amended` | `amend_allocation` | after a joint amendment is stored; `version` counts up from 2 (#380) |
+| `member_departed` | `mark_member_departed` | after a departure is recorded (#381) |
+| `member_share_redirected` | `settle`, `mark_member_departed` | when a departed member's share is resolved under the agreed policy (#381) |
+| `member_share_swept` | `sweep_unclaimed_member_shares` | once per member whose share went to the cooperative unclaimed, paged 20 per call (#382) |
 | `oracle_config_replaced` | `replace_oracle_config` | after the consented swap |
 | `yield_configured` | `configure_yield` | once in `Draft` (#429) |
 | `yield_distributed` | every terminal path of a yield-configured commitment; `retry_withdrawal` | after yield is paid per `YieldRecipient`, zeros included (#430) |
@@ -158,12 +225,21 @@ indexed topic you want to narrow.
 | `receivable_revoked` | `revoke_receivable` | after the assignment is released (#432) |
 | `dispute_escalated` | `escalate_dispute`, `arbiter_rule` | when escalation after the negotiation window is recorded |
 | `dispute_ruled` | `arbiter_rule` | after the configured arbiter's ruling is applied |
+| `panel_vote_committed` | `commit_panel_vote` | when a panel arbiter commits a hidden vote (#442) |
+| `panel_vote_revealed` | `reveal_panel_vote` | when a panel arbiter opens its vote (#442) |
+| `panel_ruled` | `tally_panel` | after the panel's ruling is applied (#442) |
 | `escrow_rolled_over` | `initialize_rollover` (and factory `rollover`/`rollover_into`) | when a new season's commitment links to its settled predecessor |
 | `floor_topup_required` | `confirm_delivery`, `claim_advance_1/2`, `reclaim_advance_1/2` | when a floor-price guarantee requires a buyer top-up (#451) |
 | `floor_topup_funded` | `fund_floor_topup` | after the buyer's floor-price top-up (#451) |
 | `cancelled_with_unwind` | `cancel_with_unwind` | after mutual cancellation with PRD §7 unwind terms (no reputation penalty, #452) |
 | `caller_bounty_paid` | `expire_*_with_bounty`, `expire_floor_topup_window` | after paying a non-zero caller bounty out of a swept expiry balance (#453) |
 | `draft_expired` | `expire_draft` | after closing an unlocked `Draft` past `draft_deadline` (#454) |
+| `depeg_breaker_configured` | `configure_depeg_breaker` | once in `Draft` (#417) |
+| `peg_hold_entered` | `check_peg` | when the commitment's one peg hold opens (#417) |
+| `peg_hold_recovered` | `check_peg` | when a fresh in-band quote closes the open hold (#417) |
+| `depeg_loss_allocated` | `settle` | when a peg hold ran out off-peg and the loss-allocation rule moved the payout (#417, #418) |
+| `depeg_topup_required` | `check_peg`, `fund_depeg_topup` | when the buyer's share of a depeg loss exceeds the escrow balance and a buyer top-up window opens (#418) |
+| `depeg_topup_funded` | `fund_depeg_topup` | after the buyer funds the depeg top-up (#418) |
 
 `initialize` emits `commitment_created` (carrying `CommitmentMeta`, #456) and
 deliberately emits no `status_changed`: a commitment created in `Draft` is an
@@ -215,7 +291,7 @@ shortfall refund).
   | `exp_fx` | `expire_fx_shortfall_window`, `expire_fx_shortfall_with_bounty` | cooperative |
   | `forfeit` | `reclaim_on_nondelivery` | buyer |
   | `exp_del` | `expire_delivery_window`, `expire_delivery_with_bounty` | buyer |
-  | `ruling` | `arbiter_rule` | cooperative and/or buyer |
+  | `ruling` | `arbiter_rule`, `tally_panel` | cooperative and/or buyer |
   | `spl_coop` | `resolve_dispute_split`, `arbiter_rule_split` | cooperative |
   | `spl_buy` | `resolve_dispute_split`, `arbiter_rule_split` | buyer |
   | `arb_pay` | `arbiter_rule_split` | configured arbiter (fee + returned bond) |
@@ -235,16 +311,23 @@ shortfall refund).
 
 - RPC filter (all): `topics: [["AAAADwAAAAZwYXlvdXQAAA=="]]`
 
+### `tranche_added`
+
+- Topics: `[symbol("tranche_added"), tranche: u32 @topic]` (`3`, `4`, ...)
+- Data: `{ bps: u32, amount: i128, deadline: u64 }`
+- Emitted by `add_tranche` after the buyer's funding transfer and window open.
+- RPC filter (all): `topics: [["AAAADwAAAA10cmFuY2hlX2FkZGVkAAAA"]]`
+
 ### `tranche_claimed`
 
-- Topics: `[symbol("tranche_claimed"), tranche: u32 @topic]` (`1` or `2`)
+- Topics: `[symbol("tranche_claimed"), tranche: u32 @topic]` (`1`, `2`, or an added tranche index)
 - Data: `{ to: Address, amount: i128 }`
 - Emitted by `claim_advance_1` / `claim_advance_2` after the transfer.
 - RPC filter (all): `topics: [["AAAADwAAAA90cmFuY2hlX2NsYWltZWQA"]]`
 
 ### `tranche_reclaimed`
 
-- Topics: `[symbol("tranche_reclaimed"), tranche: u32 @topic]` (`1` or `2`)
+- Topics: `[symbol("tranche_reclaimed"), tranche: u32 @topic]` (`1`, `2`, or an added tranche index)
 - Data: `{ to: Address, amount: i128 }`
 - Emitted by `reclaim_advance_1` / `reclaim_advance_2` after the refund.
 - RPC filter (all): `topics: [["AAAADwAAABF0cmFuY2hlX3JlY2xhaW1lZAAAAA=="]]`
@@ -285,6 +368,23 @@ shortfall refund).
 - Emitted by `set_cover`. No funds move. The cover contract publishes its own
   `cover_activated` and `cover_paid`.
 - RPC filter (all): `topics: [["AAAADwAAAAljb3Zlcl9zZXQAAAA="]]`
+
+### `withholding_set`
+
+- Topics: `[symbol("withholding_set")]`
+- Data: `{ withholding: Option<Withholding> }`, where `Withholding` is
+  `{ bps: u32, recipient: Address }` and `None` means cleared
+- Emitted by `set_withholding` in `Draft`. No funds move.
+- RPC filter (all): `topics: [["AAAADwAAAA93aXRoaG9sZGluZ19zZXQA"]]`
+
+### `tax_withheld`
+
+- Topics: `[symbol("tax_withheld"), recipient: Address @topic]`
+- Data: `{ bps: u32, gross: i128, withheld: i128, members_part: i128, cooperative_part: i128 }`
+- Emitted by `settle` and `settle_with_options` only when something was
+  withheld. `withheld + members_part + cooperative_part == gross`; see
+  [withholding.md](./withholding.md).
+- RPC filter (all): `topics: [["AAAADwAAAAx0YXhfd2l0aGhlbGQ="]]`
 
 ### `dispute_flagged`
 
@@ -354,9 +454,12 @@ shortfall refund).
 ### `fx_resolved`
 
 - Topics: `[symbol("fx_resolved")]`
-- Data: `{ rate: i128, rate_timestamp: u64, fx_adjusted_total: i128, shortfall: i128, deadline: u64 }`
+- Data: `{ rate: i128, raw_rate: i128, rate_timestamp: u64, fx_adjusted_total: i128, shortfall: i128, deadline: u64 }`
 - Emitted once by `resolve_fx_shortfall`. `deadline` is `0` when `shortfall` is
-  `0` (no top-up window needed).
+  `0` (no top-up window needed). `raw_rate` is the oracle's quote; `rate` is
+  the rate the conversion used, i.e. `raw_rate` clamped into the FX collar
+  (`OracleConfig::fx_floor` / `fx_cap`, #421). The two are equal when no
+  collar is set or the quote is inside it.
 - RPC filter (all): `topics: [["AAAADwAAAAtmeF9yZXNvbHZlZAA="]]`
 
 ### `fx_quote_stale_changed`
@@ -370,10 +473,19 @@ shortfall refund).
 ### `delivery_confirmed`
 
 - Topics: `[symbol("delivery_confirmed"), grade_index: u32 @topic]`
-- Data: `{ delivered_quantity: u32, settlement_bps: u32 }`
-- Emitted by `confirm_delivery`. These three values are the trust anchor for
-  every downstream payout calculation; per-member allocation hashes stay
-  off-chain (see `docs/allocation-salt-analysis.md`).
+- Data: `{ delivered_quantity: u32, settlement_bps: u32, evidence: Option<DeliveryEvidence> }`
+- Emitted by `confirm_delivery` and `confirm_delivery_with_evidence`. These
+  three values are the trust anchor for every downstream payout calculation;
+  per-member allocation hashes stay off-chain (see
+  `docs/allocation-salt-analysis.md`).
+- `evidence` (#411) is `None` after `confirm_delivery`, and the key is then
+  left out of the data map, as for any `None` field. After
+  `confirm_delivery_with_evidence` it is
+  `{ aflatoxin_ppb: u32, evidence_hash: BytesN<32>, moisture_bp: u32 }`: the
+  aflatoxin result in parts per billion, the SHA-256 of the lab sheet or other
+  documents kept off chain, and the moisture reading in basis points. Indexers
+  written before #411 that read the data map by key keep working; ones that
+  check the map's size must accept the third key.
 - RPC filter (all): `topics: [["AAAADwAAABJkZWxpdmVyeV9jb25maXJtZWQAAA=="]]`
 
 ### `allocation_recorded`
@@ -383,6 +495,109 @@ shortfall refund).
 - Emitted by `set_allocation`. Aggregate shape only — individual member hashes
   are not in the event.
 - RPC filter (all): `topics: [["AAAADwAAABNhbGxvY2F0aW9uX3JlY29yZGVkAA=="]]`
+
+### `allocation_root_set`
+
+- Topics: `[symbol("allocation_root_set")]`
+- Data: `{ member_count: u32, root: BytesN<32>, total_share_bps: u32 }`
+- The root commits to every member's salted hash, share and wallet (`transparency-ladder.md` §5). `member_count` and `total_share_bps` are copied from the recorded allocation.
+- RPC filter (all): `topics: [["AAAADwAAABNhbGxvY2F0aW9uX3Jvb3Rfc2V0AA=="]]`
+
+### `member_pool_funded_event`
+
+- Topics: `[symbol("member_pool_funded_event")]`
+- Data: `{ amount: i128, claim_deadline: u64, total_share_bps: u32 }`
+- The Rust type is `MemberPoolFundedEvent`, hence the topic. In Rung 2 `amount` is the allocated share of the payment; in Rung 3 it is the payment less the cooperative's margin (`transparency-ladder.md` §14). The rest of the payment goes to the cooperative in the same call as a `coop_pay` `payout`.
+- RPC filter (all): `topics: [["AAAADwAAABhtZW1iZXJfcG9vbF9mdW5kZWRfZXZlbnQ="]]`
+
+### `member_advance_funded`
+
+- Topics: `[symbol("member_advance_funded"), tranche: u32 @topic]`
+- Data: `{ amount: i128, pool_funded: i128 }`
+- Emitted when an advance tranche is claimed on a commitment with an allocation root (#384, `transparency-ladder.md` §7a): `amount` is the members' part of the tranche, kept in the contract for them to claim, and `pool_funded` the pool's running total. It comes just before the tranche's `tranche_claimed`, whose `amount` is still the whole tranche; the cooperative received the difference. An API issuing vouchers on observed claims sizes the cooperative's vouchers from that difference.
+- RPC filter (all): `topics: [["AAAADwAAABVtZW1iZXJfYWR2YW5jZV9mdW5kZWQAAAA="]]`
+
+### `share_claimed`
+
+- Topics: `[symbol("share_claimed"), member_hash: BytesN<32> @topic, wallet: Address @topic]`
+- Data: `{ amount: i128, pool_remaining: i128 }`
+- `amount = floor(funded × share_bps / total_share_bps)` less what the member was already paid by earlier claims of advance shares (#384). `pool_remaining` lets an indexer reconcile without replaying every claim.
+- RPC filter (all): `topics: [["AAAADwAAAA1zaGFyZV9jbGFpbWVkAAAA"]]`
+
+### `share_pushed`
+
+- Topics: `[symbol("share_pushed"), member_hash: BytesN<32> @topic, wallet: Address @topic]`
+- Data: `{ amount: i128 }`
+- Same amount a claim would pay. Only a leaf whose wallet is the member's bound wallet is pushed (`bind_member_wallet`, #379).
+- RPC filter (all): `topics: [["AAAADwAAAAxzaGFyZV9wdXNoZWQ="]]`
+
+### `share_to_cooperative`
+
+- Topics: `[symbol("share_to_cooperative"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128 }`
+- The Rung 3 fallback: the cooperative committed its own address as the member's wallet in the leaf, and now owes the member off chain. One event per member, so an auditor can see exactly who was paid through the cooperative.
+- RPC filter (all): `topics: [["AAAADwAAABRzaGFyZV90b19jb29wZXJhdGl2ZQ=="]]`
+
+### `member_wallet_bound`
+
+- Topics: `[symbol("member_wallet_bound"), member_hash: BytesN<32> @topic]`
+- Data: `{ wallet: Address }`
+- Signed by the wallet and the cooperative. Only the salted hash and the address — never PII. A binding routes no money: pushes still go only to the wallet in the member's leaf.
+- RPC filter (all): `topics: [["AAAADwAAABNtZW1iZXJfd2FsbGV0X2JvdW5kAA=="]]`
+
+### `allocation_remainder`
+
+- Topics: `[symbol("allocation_remainder")]`
+- Data: `{ amount: i128, recipient: Address }`
+- The part of the sweep that is rounding — what flooring every recorded member's share left over, under one unit per member — as opposed to unclaimed shares. Emitted with `amount: 0` too. `recipient` is the cooperative. Policy: `transparency-ladder.md` §7 and §14.
+- RPC filter (all): `topics: [["AAAADwAAABRhbGxvY2F0aW9uX3JlbWFpbmRlcg=="]]`
+
+### `member_pool_swept`
+
+- Topics: `[symbol("member_pool_swept")]`
+- Data: `{ amount: i128, unclaimed_members: u32 }`
+- `amount` includes the rounding remainder reported by `allocation_remainder` in the same call.
+- RPC filter (all): `topics: [["AAAADwAAABFtZW1iZXJfcG9vbF9zd2VwdAAAAA=="]]`
+
+### Member-level events (#383)
+
+Every member-level payout has its own event keyed by the member's salted
+hash — never PII — so members and the API's SMS layer can tell exactly when
+and how much each member was paid. The issue's `MemberPaid` is `share_pushed`
+(`share_to_cooperative` for a member without a wallet) and its
+`MemberShareClaimed` is `share_claimed`; both shipped with the member pool
+before the issue named them and keep their names. Every shape below is
+pinned in `contracts/escrow/events.snapshot`; costs are in
+[gas-costs.md](./gas-costs.md). See
+[allocation-amendments.md](./allocation-amendments.md).
+
+### `allocation_amended`
+
+- Topics: `[symbol("allocation_amended"), version: u32 @topic]`
+- Data: `{ member_count: u32, total_share_bps: u32, root: Option<BytesN<32>> }`
+- `AllocationRecorded` is version 1; each amendment is the next version, without gaps, so the history rebuilds from events alone (`tests/event_sourcing.rs`). `total_share_bps` never changes. `root` is the new allocation root, absent (`Void`) on a commitment without one.
+- RPC filter (all): `topics: [["AAAADwAAABJhbGxvY2F0aW9uX2FtZW5kZWQAAA=="]]`
+
+### `member_departed`
+
+- Topics: `[symbol("member_departed"), member_hash: BytesN<32> @topic]`
+- Data: `{ share_bps: u32, voluntary: bool, policy: DepartedMemberPolicy }`
+- `voluntary` is true when the member's own wallet signed. `policy` is the term agreed at `initialize`.
+- RPC filter (all): `topics: [["AAAADwAAAA9tZW1iZXJfZGVwYXJ0ZWQA"]]`
+
+### `member_share_redirected`
+
+- Topics: `[symbol("member_share_redirected"), member_hash: BytesN<32> @topic, recipient: Address @topic]`
+- Data: `{ amount: i128, policy: DepartedMemberPolicy }`
+- `recipient` is the cooperative (`ToCooperative`), the estate wallet (`ToEstate`), or this contract (`RedistributeProRata`, the share stays in the pool for the remaining members). `amount` is the member's floored share of the funded pool. Not emitted for an estate that could not receive at settlement; that share is disclosed by `member_share_swept` instead.
+- RPC filter (all): `topics: [["AAAADwAAABdtZW1iZXJfc2hhcmVfcmVkaXJlY3RlZAA="]]`
+
+### `member_share_swept`
+
+- Topics: `[symbol("member_share_swept"), member_hash: BytesN<32> @topic]`
+- Data: `{ amount: i128 }`
+- One per member who never claimed, emitted by `sweep_unclaimed_member_shares` in pages behind a cursor, so each member appears exactly once. The amounts plus the `allocation_remainder` equal the swept total.
+- RPC filter (all): `topics: [["AAAADwAAABJtZW1iZXJfc2hhcmVfc3dlcHQAAA=="]]`
 
 ### `oracle_config_replaced`
 
@@ -407,8 +622,30 @@ shortfall refund).
 - Data: `{ buyer_amount: i128, coop_amount: i128, outcome: RulingOutcome, target_status: Status }`
 - Emitted by `arbiter_rule` after applying a binding ruling and executing any
   payout transfers (`buyer_amount + coop_amount == balance` for terminal
-  outcomes, both `0` for `Resume`).
+  outcomes, both `0` for `Resume`). `balance` is the deal principal: arbitration
+  fees and bond are returned separately.
 - RPC filter (all): `topics: [["AAAADwAAAA1kaXNwdXRlX3J1bGVkAAAA"]]`
+
+### `panel_vote_committed`
+
+- Topics: `[symbol("panel_vote_committed"), arbiter: Address @topic]`
+- Data: `{ commitment: BytesN<32> }`
+- The hash reveals nothing about the vote if the arbiter's salt is random.
+- RPC filter (all): `topics: [["AAAADwAAABRwYW5lbF92b3RlX2NvbW1pdHRlZA=="]]`
+
+### `panel_vote_revealed`
+
+- Topics: `[symbol("panel_vote_revealed"), arbiter: Address @topic]`
+- Data: `{ coop_bps: u32, outcome: RulingOutcome }`
+- RPC filter (all): `topics: [["AAAADwAAABNwYW5lbF92b3RlX3JldmVhbGVkAA=="]]`
+
+### `panel_ruled`
+
+- Topics: `[symbol("panel_ruled"), reason: DisputeReason @topic]`
+- Data: `{ buyer_amount: i128, coop_amount: i128, outcome: RulingOutcome, target_status: Status, votes: u32 }`
+- `votes` is the number of matching revealed votes. Amounts follow the same
+  rule as `dispute_ruled`.
+- RPC filter (all): `topics: [["AAAADwAAAAtwYW5lbF9ydWxlZAA="]]`
 
 ### `escrow_rolled_over`
 
@@ -462,6 +699,62 @@ shortfall refund).
 - Emitted by `expire_draft` when an unlocked `Draft` commitment is closed
   strictly after `draft_deadline` (#454). `allocation_released` is `true` if a
   pre-lock `DataKey::Allocation` persistent entry was removed.
+
+### `depeg_breaker_configured`
+
+- Topics: `[symbol("depeg_breaker_configured")]`
+- Data: `{ oracle_contract: Address, peg_price: i128, depeg_threshold_bps: u32, max_hold_secs: u64, buyer_loss_share_bps: u32 }`
+- Emitted once by `configure_depeg_breaker`, in `Draft`, after buyer +
+  cooperative agree the breaker (#417).
+- RPC filter (all): `topics: [["AAAADwAAABhkZXBlZ19icmVha2VyX2NvbmZpZ3VyZWQ="]]`
+
+### `peg_hold_entered`
+
+- Topics: `[symbol("peg_hold_entered")]`
+- Data: `{ price: i128, expires_at: u64 }`
+- Emitted by `check_peg` when it opens the commitment's peg hold (#417).
+  `price` is the off-peg quote it read, or `0` if the oracle could not be read.
+  `settle` refuses with `PegHoldActive` while `now <= expires_at`.
+- RPC filter (all): `topics: [["AAAADwAAABBwZWdfaG9sZF9lbnRlcmVk"]]`
+
+### `peg_hold_recovered`
+
+- Topics: `[symbol("peg_hold_recovered")]`
+- Data: `price: i128` (single value)
+- Emitted by `check_peg` when a fresh quote back inside the band closes an open
+  hold (#417) — the oracle-driven exit.
+- RPC filter (all): `topics: [["AAAADwAAABJwZWdfaG9sZF9yZWNvdmVyZWQAAA=="]]`
+
+### `depeg_loss_allocated`
+
+- Topics: `[symbol("depeg_loss_allocated")]`
+- Data: `{ price: i128, unadjusted: i128, adjusted: i128 }`
+- Emitted by `settle` when the hold ran out with the token still off its peg
+  and the agreed `CommitmentTerms::depeg_loss_bearer` rule was applied (#417,
+  #418). `unadjusted` is the cooperative's face-value token payment before the
+  rule, `adjusted` after it; the difference came out of (or went back to) the
+  buyer's refund in the companion `payout` events, or was funded through the
+  buyer top-up window.
+- RPC filter (all): `topics: [["AAAADwAAABRkZXBlZ19sb3NzX2FsbG9jYXRlZA=="]]`
+
+### `depeg_topup_required`
+
+- Topics: `[symbol("depeg_topup_required")]`
+- Data: `{ amount: i128, deadline: u64 }`
+- Emitted by `check_peg` (after the one peg hold expires off-peg) or
+  `fund_depeg_topup` (on demand) when the buyer's share of the depeg
+  difference pushes the cooperative's adjusted entitlement above the escrow
+  balance (#418). `deadline` is the inclusive `fund_depeg_topup` deadline
+  (`opened_at + remainder_window_secs`).
+- RPC filter (all): `topics: [["AAAADwAAABRkZXBlZ190b3B1cF9yZXF1aXJlZA=="]]`
+
+### `depeg_topup_funded`
+
+- Topics: `[symbol("depeg_topup_funded")]`
+- Data: `{ from: Address, amount: i128 }`
+- Emitted by `fund_depeg_topup` after the buyer transfers the top-up into
+  escrow (#418). `settle` can then pay the cooperative's adjusted entitlement.
+- RPC filter (all): `topics: [["AAAADwAAABJkZXBlZ190b3B1cF9mdW5kZWQ="]]`
 
 ---
 

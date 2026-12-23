@@ -20,12 +20,23 @@ path = "src/lib.rs"
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = "1"
-soroban-sdk = { version = "29.0.1", features = ["testutils"] }
+# Must track the escrow crate's soroban-sdk major (contracts/escrow/Cargo.toml):
+# this crate links `harvestlock-escrow` as a path dependency and passes SDK
+# types (Env, Address, Vec, token::Client) across the boundary, so a mismatched
+# major would not type-check. Bumped 29 -> 30 alongside the contract (#474).
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
 harvestlock-escrow = { path = "../contracts/escrow", features = ["testutils"] }
 
 [[bin]]
 name = "entry_points"
 path = "fuzz_targets/entry_points.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lifecycle"
+path = "fuzz_targets/lifecycle.rs"
 test = false
 doc = false
 bench = false

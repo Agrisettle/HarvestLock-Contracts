@@ -158,3 +158,22 @@ cases.
   [`gas-costs.md`](./gas-costs.md#wasm-upload-vs-instantiation).
 
 [#92]: https://github.com/Agrisettle/HarvestLock-Contracts/issues/92
+
+
+## 6. Resource-cost trend over time (#480)
+
+`contracts/escrow/tests/budget.rs` compares every exported method against the
+committed `budget.snapshot`. On every push to `main`,
+[`.github/workflows/cost-trend.yml`](../.github/workflows/cost-trend.yml) runs
+the same measurements with `COST_TREND_JSON` set, appends CPU instructions,
+memory bytes, ledger entries/bytes and the SDK's fee estimate to
+[`cost-trend/data.json`](./cost-trend/data.json), and commits the updated
+history. The static page
+[`cost-trend/index.html`](./cost-trend/index.html) charts the history per
+method and is published with the rustdoc GitHub Pages artifact
+(`.github/workflows/rustdoc.yml`).
+
+The fee figure is `env.cost_estimate().fee().total` from the SDK's mainnet fee
+snapshot (native test-host metering, not a testnet quote). The workflow needs a
+token that can push to `main`; on a protected branch the commit step reports
+the diff instead of failing the measurement.

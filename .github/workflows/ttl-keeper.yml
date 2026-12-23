@@ -1,0 +1,95 @@
+name: ttl-keeper
+
+# Keeps the testnet commitments listed in tools/ttl-keeper/contracts.testnet.txt
+# from being archived, and raises an alert when it cannot (#485).
+#
+# A commitment archived mid-season is an outage for real money: every function
+# of it fails until it is restored (docs/storage-ttl.md). So this runs daily,
+# extends anything below the threshold, and then opens (or comments on) a
+# `ttl-alert` issue when a commitment is close to expiry and was not kept
+# alive. A later healthy run closes that issue.
+#
+# Secrets (all optional; set them under Settings -> Secrets and variables ->
+# Actions):
+#   TTL_KEEPER_SECRET  the secret key (S...) of a funded testnet account that
+#                      pays for the extensions. Without it the run is read-only
+#                      and any entry near expiry alerts, because nothing is
+#                      keeping it alive.
+#   TTL_ALERT_WEBHOOK  a Slack-compatible incoming-webhook URL, in addition to
+#                      the issue.
+#
+# Run it by hand with "Run workflow"; tick dry run to read TTLs and alert
+# without submitting a transaction.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Read TTLs and alert, but submit no transaction"
+        type: boolean
+        default: false
+
+# contents:read to check out; issues:write only so the keeper can open, comment
+# on and close its own alert issue.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ttl-keeper
+  cancel-in-progress: false
+
+jobs:
+  keep-alive:
+    name: Extend TTLs and alert
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tools/ttl-keeper
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/ttl-keeper/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Test the keeper
+        run: npm test
+
+      - name: Extend and alert
+        env:
+          TTL_KEEPER_SECRET: ${{ secrets.TTL_KEEPER_SECRET }}
+          TTL_ALERT_WEBHOOK: ${{ secrets.TTL_ALERT_WEBHOOK }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          mode="--secret-env TTL_KEEPER_SECRET"
+          if [ "${DRY_RUN}" = "true" ]; then
+            mode="--dry-run"
+          elif [ -z "${TTL_KEEPER_SECRET}" ]; then
+            echo "::warning::TTL_KEEPER_SECRET is not set, so this run is read-only; an entry near expiry will alert."
+            mode="--dry-run"
+          fi
+          # shellcheck disable=SC2086 # $mode is deliberately word-split into flags
+          npx tsx ttl-keeper.ts \
+            --file contracts.testnet.txt \
+            --threshold 100000 --ledgers-to-extend 500000 \
+            --alert-days 3 \
+            --report ttl-report.json --alert \
+            $mode
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ttl-report
+          path: tools/ttl-keeper/ttl-report.json
+          if-no-files-found: ignore

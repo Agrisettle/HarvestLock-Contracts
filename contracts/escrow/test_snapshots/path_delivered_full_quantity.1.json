@@ -89,47 +89,10 @@
                     },
                     {
                       "key": {
-                        "symbol": "break_clause"
+                        "symbol": "attestation_window_secs"
                       },
                       "val": {
-                        "map": [
-                          {
-                            "key": {
-                              "symbol": "cutoff_status"
-                            },
-                            "val": {
-                              "vec": [
-                                {
-                                  "symbol": "Draft"
-                                }
-                              ]
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "enabled"
-                            },
-                            "val": {
-                              "bool": false
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "penalty_bps_buyer"
-                            },
-                            "val": {
-                              "u32": 0
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "penalty_bps_cooperative"
-                            },
-                            "val": {
-                              "u32": 0
-                            }
-                          }
-                        ]
+                        "u64": "0"
                       }
                     },
                     {
@@ -158,10 +121,42 @@
                     },
                     {
                       "key": {
+                        "symbol": "coop_margin_bps"
+                      },
+                      "val": {
+                        "u32": 0
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "delivery_window_secs"
                       },
                       "val": {
                         "u64": "10368000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "departed_member_policy"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "ToCooperative"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "depeg_loss_bearer"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Cooperative"
+                          }
+                        ]
                       }
                     },
                     {
@@ -200,6 +195,32 @@
                     },
                     {
                       "key": {
+                        "symbol": "kyb_attestor"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "member_claim_window_secs"
+                      },
+                      "val": {
+                        "u64": "0"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "payout_rung"
+                      },
+                      "val": {
+                        "vec": [
+                          {
+                            "symbol": "Transparent"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "remainder_window_secs"
                       },
                       "val": {
@@ -212,6 +233,14 @@
                       },
                       "val": {
                         "i128": "1000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "wallet_rebind_cooldown_secs"
+                      },
+                      "val": {
+                        "u64": "0"
                       }
                     }
                   ]
@@ -677,10 +706,26 @@
                         "map": [
                           {
                             "key": {
+                              "symbol": "accumulated_grade_bps"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "advance1_bps"
                             },
                             "val": {
                               "u32": 3000
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "advance1_claimed"
+                            },
+                            "val": {
+                              "bool": true
                             }
                           },
                           {
@@ -693,10 +738,26 @@
                           },
                           {
                             "key": {
+                              "symbol": "advance1_expired"
+                            },
+                            "val": {
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "advance2_bps"
                             },
                             "val": {
                               "u32": 2000
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "advance2_claimed"
+                            },
+                            "val": {
+                              "bool": true
                             }
                           },
                           {
@@ -709,47 +770,26 @@
                           },
                           {
                             "key": {
-                              "symbol": "break_clause"
+                              "symbol": "advance2_expired"
                             },
                             "val": {
-                              "map": [
-                                {
-                                  "key": {
-                                    "symbol": "cutoff_status"
-                                  },
-                                  "val": {
-                                    "vec": [
-                                      {
-                                        "symbol": "Draft"
-                                      }
-                                    ]
-                                  }
-                                },
-                                {
-                                  "key": {
-                                    "symbol": "enabled"
-                                  },
-                                  "val": {
-                                    "bool": false
-                                  }
-                                },
-                                {
-                                  "key": {
-                                    "symbol": "penalty_bps_buyer"
-                                  },
-                                  "val": {
-                                    "u32": 0
-                                  }
-                                },
-                                {
-                                  "key": {
-                                    "symbol": "penalty_bps_cooperative"
-                                  },
-                                  "val": {
-                                    "u32": 0
-                                  }
-                                }
-                              ]
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "attestation_window_secs"
+                            },
+                            "val": {
+                              "u64": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "bond"
+                            },
+                            "val": {
+                              "i128": "0"
                             }
                           },
                           {
@@ -818,6 +858,26 @@
                           },
                           {
                             "key": {
+                              "symbol": "delivery_record_count"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "depeg_loss_bearer"
+                            },
+                            "val": {
+                              "vec": [
+                                {
+                                  "symbol": "Cooperative"
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "dispute_count"
                             },
                             "val": {
@@ -854,10 +914,26 @@
                           },
                           {
                             "key": {
-                              "symbol": "flags"
+                              "symbol": "excess_funded"
                             },
                             "val": {
-                              "u32": 21
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "excess_quantity"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "excess_unit_price"
+                            },
+                            "val": {
+                              "i128": "1000"
                             }
                           },
                           {
@@ -886,10 +962,26 @@
                           },
                           {
                             "key": {
+                              "symbol": "floor_topup_funded"
+                            },
+                            "val": {
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "fx_adjusted_total"
                             },
                             "val": {
                               "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fx_quote_stale"
+                            },
+                            "val": {
+                              "bool": false
                             }
                           },
                           {
@@ -910,6 +1002,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "fx_resolved"
+                            },
+                            "val": {
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "fx_shortfall_amount"
                             },
                             "val": {
@@ -926,10 +1026,26 @@
                           },
                           {
                             "key": {
+                              "symbol": "fx_shortfall_funded"
+                            },
+                            "val": {
+                              "bool": false
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "grade_index"
                             },
                             "val": {
                               "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "grade_loss_bearer"
+                            },
+                            "val": {
+                              "u32": 4
                             }
                           },
                           {
@@ -949,6 +1065,12 @@
                                 }
                               ]
                             }
+                          },
+                          {
+                            "key": {
+                              "symbol": "kyb_attestor"
+                            },
+                            "val": "void"
                           },
                           {
                             "key": {
@@ -1007,6 +1129,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "remainder_funded"
+                            },
+                            "val": {
+                              "bool": true
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "remainder_window_secs"
                             },
                             "val": {
@@ -1051,6 +1181,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "total_delivered_quantity"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "warehouse_operator"
                             },
                             "val": {
@@ -1058,6 +1196,18 @@
                             }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "ExtraTranches"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "vec": []
                       }
                     }
                   ]

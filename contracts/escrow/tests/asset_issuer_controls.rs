@@ -297,3 +297,49 @@ fn clawback_before_settle_is_absorbed_by_the_cooperative_not_the_buyer() {
     );
     assert_eq!(s.contract.get_commitment().settlement_bps, 10_000);
 }
+
+// ---------- (#494) specific errors and authorization view ----------
+
+#[test]
+fn frozen_escrow_returns_specific_error_and_view_reports_it() {
+    let s = world(1_500, 2_000);
+    let admin = enable_issuer_controls(&s);
+    s.contract.lock();
+
+    let view = s.contract.get_token_authorization();
+    assert!(view.available);
+    assert!(view.escrow_authorized);
+
+    admin.set_authorized(&s.contract.address, &false);
+    let view = s.contract.get_token_authorization();
+    assert!(view.available);
+    assert!(!view.escrow_authorized);
+
+    s.contract.release_advance_1();
+    assert_eq!(
+        s.contract.try_claim_advance_1(),
+        Err(Ok(Error::EscrowTokenUnauthorized))
+    );
+    assert!(!s.contract.get_commitment().advance1_claimed);
+
+    admin.set_authorized(&s.contract.address, &true);
+    assert!(s.contract.try_claim_advance_1().is_ok());
+}
+
+#[test]
+fn frozen_payout_recipient_returns_specific_error() {
+    let s = world(1_500, 2_000);
+    let admin = enable_issuer_controls(&s);
+    s.contract.lock();
+    admin.set_authorized(&s.cooperative, &false);
+
+    assert!(s.contract.get_token_authorization().escrow_authorized);
+    s.contract.release_advance_1();
+    assert_eq!(
+        s.contract.try_claim_advance_1(),
+        Err(Ok(Error::RecipientTokenUnauthorized))
+    );
+
+    admin.set_authorized(&s.cooperative, &true);
+    assert!(s.contract.try_claim_advance_1().is_ok());
+}
