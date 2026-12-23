@@ -108,6 +108,35 @@ construction: being named imposes no obligation and moves no money, because
 every action those parties can take requires their own later signature, and
 the only funds at risk before then are the buyer's own.
 
+## Factory capacity and concentration controls (#392–393)
+
+The factory enforces cooperative quantity capacity and exposure limits only
+for commitments deployed through that factory; a separately deployed escrow
+does not participate in its accounting. A cooperative sets its own capacity
+with a second, explicitly named co-signer, and a deployment fails closed if
+the capacity has not been set or would be exceeded. The cooperative and
+co-signer both authorize every capacity change.
+
+The buyer may set only their own `(region, token)` exposure cap. It can only
+reduce the limit: a cap below existing live exposure is rejected. An immutable
+per-factory-code regional ceiling (currently `1_000_000_000_000_000` in the
+token's smallest units) is the upper bound; it is not editable by a deployer,
+buyer, or administrator. Region and buyer exposure are tracked separately for
+each token so incomparable token denominations are never summed.
+
+Live quantity and exposure are reserved atomically with deployment. A
+terminal escrow transition authorizes its own one-time callback to release
+that reservation; callers cannot release another escrow's accounting. Factory
+storage remains subject to Soroban archival and requires the same operational
+TTL monitoring/restoration as the deployment indexes. There is no global
+administrator key or governance account that can change these limits.
+
+The factory constructor pins the trusted escrow WASM hash for its own deploy
+and programme paths. `rollover_into` is the explicit exception: it initializes
+an already-deployed escrow, so callers must supply a compatible escrow and
+both rollover parties authorize the operation. The hash and regional ceiling
+are immutable for the lifetime of that factory deployment.
+
 ## The authorization surface in one screen
 
 32 public functions, 5 shapes, **zero un-gated fund-moving paths** — 13

@@ -22,7 +22,7 @@
  */
 
 /** `COMMITMENT_VIEW_SCHEMA_VERSION` in `contracts/escrow/src/lib.rs`. */
-export const CONTRACT_SCHEMA_VERSION = 5;
+export const CONTRACT_SCHEMA_VERSION = 6;
 
 export type Status =
   | "Draft"

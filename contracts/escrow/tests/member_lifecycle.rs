@@ -743,7 +743,7 @@ fn the_policy_and_window_are_fixed_at_initialize_and_validated() {
         3 * 24 * 60 * 60,
     );
     let view = w.contract.get_commitment_view();
-    assert_eq!(view.schema_version, 5);
+    assert_eq!(view.schema_version, 6);
     assert_eq!(
         view.terms.departed_member_policy,
         DepartedMemberPolicy::ToEstate

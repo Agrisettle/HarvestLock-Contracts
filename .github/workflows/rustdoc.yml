@@ -43,6 +43,13 @@ jobs:
       - name: Build rustdoc
         run: cargo doc -p harvestlock-escrow --no-deps
 
+      # #480: publish the static resource-cost trend page beside the rustdoc
+      # site (data.json is updated on main by cost-trend.yml).
+      - name: Include cost-trend page
+        run: |
+          mkdir -p target/doc/cost-trend
+          cp -r docs/cost-trend/. target/doc/cost-trend/
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:

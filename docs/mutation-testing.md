@@ -165,10 +165,20 @@ hands cargo-mutants only the hunks it changed (`--in-diff`). A PR that does not
 touch Rust code exits green with "nothing to mutate"; a PR that changes a line
 must have tests strong enough to kill the mutants on that line.
 
+Added since (#472):
+
+- **A scheduled full-crate run.** `.github/workflows/mutation-full.yml` runs the
+  whole-crate sweep weekly (and on `workflow_dispatch`), uploading `mutants.out`
+  as an artifact. It is intentionally *not* a PR gate — the recorded 41-minute
+  runtime and the class-1/class-2 equivalent-mutant noise make count-based
+  failure premature — so it reports rather than blocks. Promoting it to a hard
+  gate still waits on the baseline-file policy below.
+
 Deliberately **not** in this PR:
 
-- **A scheduled full-crate run.** Worth adding once the equivalent-mutant
-  noise in class 1 has a policy (baseline file, or event-level assertions).
+- **A survivor-count gate on the full run.** Needs the class-1 equivalent-mutant
+  policy first (a baseline file, or event-level assertions), or every scheduled
+  run goes red on the ten documented-equivalent `amount > 0` guards.
 - **Adding the job to `REQUIRED_CHECKS`.** That list is maintainer-managed in
   `auto-merge.yml`; the PR template forbids contributors from touching it.
 

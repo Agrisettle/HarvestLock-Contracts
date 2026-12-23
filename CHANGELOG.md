@@ -21,9 +21,20 @@ anything that depends on one still existing.
 
 ## [Unreleased]
 
+**Quality evidence on delivery (#411)** — `confirm_delivery_with_evidence`
+does what `confirm_delivery` does and also commits a `DeliveryEvidence
+{ moisture_bp, aflatoxin_ppb, evidence_hash }`: the moisture reading in basis
+points (at most 10 000), the aflatoxin result in parts per billion (at most
+1 000 000 000) and the SHA-256 of the lab sheet (not all zeros). Out-of-bounds
+evidence returns the new `InvalidDeliveryEvidence` (151) before the operator's
+signature is asked for. The evidence is stored once, shown as
+`delivery.evidence` by `get_commitment_view` (schema 5 → 6), and carried in
+`delivery_confirmed`, whose data map gains `evidence` (left out of the map
+after a plain `confirm_delivery`). Settlement is unchanged.
+
 **Event-sourcing projection library (#487)** — `packages/projection` (`@harvestlock/projection`, zero dependencies) folds a commitment's decoded events into the event-derivable part of `get_commitment_view()` (status, buyer, tranche flags, remainder, delivery, FX), versioned by `COMMITMENT_VIEW_SCHEMA_VERSION`. Its golden fixtures are generated from the real contract by `contracts/escrow/tests/projection_fixtures.rs`, which fails if they drift, and the TypeScript tests require the projection to equal the view on every one. New CI job `projection-ts`. Tests and tooling only; no contract change.
 
-**Withholding-tax split on settlement payouts (#490, PRD §16.1)** — `set_withholding(Option<Withholding { bps, recipient }>)` (Draft only, buyer and cooperative auth) and `get_withholding`. At `settle`, `floor(payment × bps / 10_000)` is paid to the recipient before the member pool, the Rung 3 margin and any receivable lender are served from the rest, and `TaxWithheld` is published. Works with Rung 1–3 and receivable assignment; nothing changes for a commitment that never sets it. Adds `Error::InvalidWithholding = 149`, `PayoutParty::Withholding` and the events `withholding_set` and `tax_withheld` (an additive MINOR interface change). The rate is stored apart from `CommitmentTerms` so `initialize` keeps its shape. See [`docs/withholding.md`](./docs/withholding.md).
+**Withholding-tax split on settlement payouts (#490, PRD §16.1)** — `set_withholding(Option<Withholding { bps, recipient }>)` (Draft only, buyer and cooperative auth) and `get_withholding`. At `settle`, `floor(payment × bps / 10_000)` is paid to the recipient before the member pool, the Rung 3 margin and any receivable lender are served from the rest, and `TaxWithheld` is published. Works with Rung 1–3 and receivable assignment; nothing changes for a commitment that never sets it. Adds `Error::InvalidWithholding = 152`, `PayoutParty::Withholding` and the events `withholding_set` and `tax_withheld` (an additive MINOR interface change). The rate is stored apart from `CommitmentTerms` so `initialize` keeps its shape. See [`docs/withholding.md`](./docs/withholding.md).
 
 **KYB attestation at lock, issuer-freeze detection and registry TTL/cost tests (#491, #492, #493, #494)** — `CommitmentTerms` gains `kyb_attestor: Option<Address>`; when set, `lock`, `reassign_buyer` and `transfer_buyer` require a non-expired attestation for the incoming buyer (`KybAttestationMissing` = 145, `KybAttestationExpired` = 146), and `None` keeps the open lock. Value-moving paths check the escrow's and the payout recipient's authorization on a Stellar Asset Contract before paying, failing with `EscrowTokenUnauthorized` (147) or `RecipientTokenUnauthorized` (148) instead of a generic host error; `get_token_authorization` exposes the escrow's state. The factory's deployment index gets archival/restore and read-cost tests and its page cap is documented. Interface change: new field and view, additive errors.
 

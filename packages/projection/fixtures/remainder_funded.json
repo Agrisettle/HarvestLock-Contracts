@@ -88,7 +88,7 @@
     "parties": {
       "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
     },
-    "schema_version": 5,
+    "schema_version": 6,
     "status": "ReadyForDelivery",
     "tranches": {
       "advance1": {

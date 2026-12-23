@@ -118,7 +118,7 @@
     "parties": {
       "buyer": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
     },
-    "schema_version": 5,
+    "schema_version": 6,
     "status": "Delivered",
     "tranches": {
       "advance1": {

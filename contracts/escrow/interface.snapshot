@@ -141,6 +141,8 @@ error Error::PayoutRungMismatch = 119
 error Error::PegHoldActive = 93
 error Error::PredecessorNotSettled = 72
 error Error::PushBatchTooLarge = 123
+error Error::ReceiptRegistryAlreadySet = 149
+error Error::ReceiptRegistryBookingRequired = 150
 error Error::ReceivableAlreadyAssigned = 64
 error Error::ReceivableNotAssigned = 65
 error Error::RecipientTokenUnauthorized = 148
@@ -275,6 +277,7 @@ fn get_arbiter_config() -> Result<Option<ArbiterConfig>, Error>
 fn get_arbitration_state() -> Result<ArbitrationState, Error>
 fn get_commitment() -> Result<Commitment, Error>
 fn get_commitment_view() -> Result<CommitmentView, Error>
+fn get_cooperative() -> Result<Address, Error>
 fn get_cover() -> Option<Address>
 fn get_departed_members() -> Result<Vec<DepartedMember>, Error>
 fn get_depeg_config() -> Result<Option<DepegConfig>, Error>
@@ -294,16 +297,20 @@ fn get_peg_hold() -> Result<Option<PegHold>, Error>
 fn get_previous_escrow() -> Result<Option<Address>, Error>
 fn get_price_index_base() -> Result<Option<i128>, Error>
 fn get_price_index_config() -> Result<Option<PriceIndexConfig>, Error>
+fn get_receipt_registry() -> Result<Option<Address>, Error>
 fn get_receivable() -> Result<Option<ReceivableAssignment>, Error>
 fn get_receivable_view() -> Result<Receivable, Error>
 fn get_status() -> Result<Status, Error>
 fn get_token_authorization() -> Result<TokenAuthorization, Error>
 fn get_unwind_terms() -> Result<Option<UnwindTerms>, Error>
+fn get_warehouse_operator() -> Result<Address, Error>
 fn get_yield_config() -> Result<Option<YieldConfig>, Error>
 fn get_yield_state() -> Result<YieldState, Error>
 fn has_claimed(member_hash: BytesN<32>) -> bool
 fn initialize(buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>) -> Result<(), Error>
+fn initialize_managed(buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, meta: CommitmentMeta, oracle_config: Option<OracleConfig>, price_index_config: Option<PriceIndexConfig>, accounting_factory: Address) -> Result<(), Error>
 fn initialize_rollover(previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>) -> Result<(), Error>
+fn initialize_rollover_managed(previous_escrow: Address, buyer: Address, cooperative: Address, warehouse_operator: Address, token: Address, terms: CommitmentTerms, oracle_config: Option<OracleConfig>, accounting_factory: Address) -> Result<(), Error>
 fn is_buyer_approved(candidate: Address) -> bool
 fn lock() -> Result<(), Error>
 fn mark_checkpoint() -> Result<(), Error>
@@ -334,6 +341,7 @@ fn set_allocation_root(root: BytesN<32>) -> Result<(), Error>
 fn set_buyer_approval(candidate: Address, approved: bool) -> Result<(), Error>
 fn set_cover(cover: Option<Address>) -> Result<(), Error>
 fn set_member_registry(registry: Address) -> Result<(), Error>
+fn set_receipt_registry(registry: Address) -> Result<(), Error>
 fn settle() -> Result<(), Error>
 fn settle_with_options(payout_asset: Option<Address>, max_slippage_bps: Option<u32>) -> Result<(), Error>
 fn sweep_member_pool() -> Result<i128, Error>
