@@ -28,6 +28,10 @@ The example has its own Cargo workspace. The test imports the local Wasm
 and uses Kanatoko's `.offline()` mode. No RPC, wallet or deployment is
 needed for replay.
 
+Resource limits are off in this test. The release Wasm is larger than the
+network's 131,072-byte limit on contract code, so a passing replay does not
+show that this build can be uploaded.
+
 ## Snapshot
 
 [The fixture](reflector-6304213.json) was captured with Kanatoko 30.1.1

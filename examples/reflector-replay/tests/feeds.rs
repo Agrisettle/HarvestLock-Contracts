@@ -1,5 +1,5 @@
 use kanatoko::testnet;
-use soroban_sdk::{symbol_short, vec};
+use soroban_sdk::{symbol_short, vec, BytesN};
 
 mod escrow {
     soroban_sdk::contractimport!(
@@ -20,6 +20,9 @@ fn escrow_reads_both_reflector_feeds_offline() {
             let env = fork.env();
             assert_eq!(env.ledger().sequence(), 6_304_213);
             fork.mock_all_auths();
+            // The release Wasm is over the network's code size limit, which the
+            // host also checks on every call. This test covers oracle reads only.
+            env.cost_estimate().disable_resource_limits();
             let token = fork.contract(TOKEN);
             let terms = escrow::CommitmentTerms {
                 total_amount: 1_000_000,
@@ -30,6 +33,29 @@ fn escrow_reads_both_reflector_feeds_offline() {
                 delivery_window_secs: 10368000,
                 contracted_quantity: 1000,
                 grade_price_bps: vec![env, 10000, 9000, 7500],
+                floor_price_per_unit: 0,
+                caller_bounty_bps: 0,
+                draft_expiry_secs: 0,
+                payout_rung: escrow::PayoutRung::Transparent,
+                coop_margin_bps: 0,
+                wallet_rebind_cooldown_secs: 0,
+                departed_member_policy: escrow::DepartedMemberPolicy::ToCooperative,
+                member_claim_window_secs: 0,
+                kyb_attestor: None,
+                attestation_window_secs: 0,
+                depeg_loss_bearer: escrow::DepegLossBearer::Cooperative,
+                break_clause: escrow::BreakClause {
+                    enabled: false,
+                    cutoff_status: escrow::Status::Draft,
+                    penalty_bps_buyer: 0,
+                    penalty_bps_cooperative: 0,
+                },
+            };
+            let meta = escrow::CommitmentMeta {
+                crop: symbol_short!("MAIZE"),
+                region: symbol_short!("KADUNA"),
+                season: 2026,
+                agreement_hash: BytesN::from_array(env, &[7; 32]),
             };
             for (provider, price_asset, stellar_asset, expected) in [
                 (
@@ -65,7 +91,9 @@ fn escrow_reads_both_reflector_feeds_offline() {
                     &fork.local_account("warehouse"),
                     &token,
                     &terms,
+                    &meta,
                     &Some(config.clone()),
+                    &None,
                 );
                 assert_eq!(client.get_oracle_config(), Some(config));
                 let rate = client.oracle_rate();
