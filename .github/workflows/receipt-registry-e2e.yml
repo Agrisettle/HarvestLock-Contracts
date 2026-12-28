@@ -84,7 +84,7 @@ jobs:
         run: docker logs --tail 300 stellar || true
 
       - name: Upload execution transcript
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: receipt-registry-lifecycle
           path: ${{ runner.temp }}/receipt-registry-lifecycle.json
